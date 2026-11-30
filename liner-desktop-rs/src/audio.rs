@@ -203,6 +203,32 @@ pub async fn stream_into_engine(
         .await
         .map_err(|e| format!("Ошибка чтения HLS: {e}"))?;
 
+    let init_map_url = playlist.lines().find_map(|line| {
+        let trimmed = line.trim();
+        let rest = trimmed.strip_prefix("#EXT-X-MAP:")?;
+        let uri_start = rest.find("URI=\"")? + 5;
+        let uri_rest = &rest[uri_start..];
+        let uri_end = uri_rest.find('"')?;
+        Some(uri_rest[..uri_end].to_string())
+    });
+
+    let init_bytes: Option<Vec<u8>> = if let Some(map_url) = init_map_url {
+        let bytes = client
+            .get(&map_url)
+            .send()
+            .await
+            .map_err(|e| format!("Ошибка загрузки init.mp4: {e}"))?
+            .error_for_status()
+            .map_err(|e| format!("HTTP ошибка init.mp4: {e}"))?
+            .bytes()
+            .await
+            .map_err(|e| format!("Ошибка чтения init.mp4: {e}"))?
+            .to_vec();
+        Some(bytes)
+    } else {
+        None
+    };
+
     let segments: Vec<String> = playlist
         .lines()
         .map(str::trim)
@@ -214,7 +240,7 @@ pub async fn stream_into_engine(
         return Err("HLS плейлист не содержит сегментов".to_string());
     }
 
-    let first_bytes = client
+    let first_seg = client
         .get(&segments[0])
         .send()
         .await
@@ -223,8 +249,15 @@ pub async fn stream_into_engine(
         .map_err(|e| format!("HTTP ошибка сегмента 0: {e}"))?
         .bytes()
         .await
-        .map_err(|e| format!("Ошибка чтения сегмента 0: {e}"))?
-        .to_vec();
+        .map_err(|e| format!("Ошибка чтения сегмента 0: {e}"))?;
+
+    let mut first_bytes = Vec::with_capacity(
+        init_bytes.as_ref().map_or(0, |b| b.len()) + first_seg.len(),
+    );
+    if let Some(ref init) = init_bytes {
+        first_bytes.extend_from_slice(init);
+    }
+    first_bytes.extend_from_slice(&first_seg);
 
     if engine.current_epoch() != epoch {
         return Ok(());
@@ -242,11 +275,18 @@ pub async fn stream_into_engine(
             }
             if let Ok(res) = client.get(&seg_url).send().await {
                 if let Ok(ok_res) = res.error_for_status() {
-                    if let Ok(bytes) = ok_res.bytes().await {
+                    if let Ok(seg_bytes) = ok_res.bytes().await {
                         if engine.current_epoch() != epoch {
                             break;
                         }
-                        engine.append_chunk(epoch, bytes.to_vec());
+                        let mut combined = Vec::with_capacity(
+                            init_bytes.as_ref().map_or(0, |b| b.len()) + seg_bytes.len(),
+                        );
+                        if let Some(ref init) = init_bytes {
+                            combined.extend_from_slice(init);
+                        }
+                        combined.extend_from_slice(&seg_bytes);
+                        engine.append_chunk(epoch, combined);
                     }
                 }
             }
