@@ -42,6 +42,7 @@ import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import `fun`.tryliner.android.ui.components.LocalAppHazeState
+import `fun`.tryliner.android.ui.components.PlaybackSettingsDialog
 import `fun`.tryliner.android.ui.components.TrackListSkeleton
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,15 +55,19 @@ import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -110,6 +115,9 @@ fun HomeScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val likedIds by viewModel.likedTrackIds.collectAsStateWithLifecycle()
+    val playbackPrefs by viewModel.playbackPreferences.collectAsStateWithLifecycle()
+    val downloadedTracks by viewModel.downloadedTracks.collectAsStateWithLifecycle()
+    var isSettingsOpen by remember { mutableStateOf(false) }
     val currentPlayingTrackId by remember(viewModel) {
         viewModel.playbackState.map { it.currentTrack?.id }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = viewModel.playbackState.value.currentTrack?.id)
@@ -481,22 +489,41 @@ fun HomeScreen(
                     color = LinerColors.TextPrimary
                 )
 
-                IconButton(
+                Surface(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        viewModel.refresh()
+                        isSettingsOpen = true
                     },
-                    enabled = !state.isLoading
+                    shape = CircleShape,
+                    color = LinerColors.HeroGlass,
+                    modifier = Modifier.size(36.dp)
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_mgc_refresh_line),
-                        contentDescription = "Обновить",
-                        tint = LinerColors.TextSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Настройки",
+                            tint = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }
+    }
+
+    if (isSettingsOpen) {
+        PlaybackSettingsDialog(
+            preferences = playbackPrefs,
+            downloadedCount = downloadedTracks.size,
+            onTogglePriority = viewModel::setHasPlatformPriority,
+            onSelectPlatform = viewModel::setPreferredPlatform,
+            onRedownloadAndClearCache = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                viewModel.redownloadAllAndClearCache()
+                isSettingsOpen = false
+            },
+            onDismiss = { isSettingsOpen = false }
+        )
     }
 }
 
