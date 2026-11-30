@@ -190,7 +190,7 @@ impl LinerApi {
     }
 
     pub async fn list_liked_tracks(&self) -> Result<Vec<Track>, String> {
-        let resp: LikedTracksPage = self.get_json("/v1/me/library/likes?limit=100").await?;
+        let resp: LikedTracksPage = self.get_json("/v1/me/library/tracks?limit=200").await?;
         Ok(resp.items.into_iter().map(|i| i.track).collect())
     }
 
