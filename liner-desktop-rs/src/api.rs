@@ -1,6 +1,7 @@
 use crate::models::{
     AuthSession, DailyMixItem, DailyMixesResponse, LikedTracksPage, PlaylistsResponse,
-    PopularTracksResponse, ResolvedRelayStream, SearchResponse, Track, UserPlaylist, WaveResponse,
+    PopularTracksResponse, ResolvedRelayStream, SearchResponse, Track, UserPlaylist,
+    UserPlaylistDetailsResponse, WaveResponse,
 };
 use crate::storage;
 use reqwest::Client;
@@ -113,7 +114,12 @@ impl LinerApi {
         Ok(token)
     }
 
-    async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, String> {
+    async fn authed_request(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<reqwest::Response, String> {
         let token = self
             .session
             .read()
@@ -122,21 +128,25 @@ impl LinerApi {
             .map(|s| s.access_token.clone());
 
         let url = format!("{}{}", self.base_url, path);
-        let mut req = self.client.get(&url);
-        if let Some(ref tok) = token {
-            req = req.bearer_auth(tok);
-        }
-        let mut res = req
+        let build = |tok: Option<&str>| {
+            let mut req = self.client.request(method.clone(), &url);
+            if let Some(t) = tok {
+                req = req.bearer_auth(t);
+            }
+            if let Some(b) = body {
+                req = req.json(b);
+            }
+            req
+        };
+
+        let mut res = build(token.as_deref())
             .send()
             .await
             .map_err(|e| format!("Ошибка сети: {e}"))?;
 
         if res.status() == reqwest::StatusCode::UNAUTHORIZED {
             if let Ok(new_tok) = self.refresh_access_token().await {
-                res = self
-                    .client
-                    .get(&url)
-                    .bearer_auth(new_tok)
+                res = build(Some(new_tok.as_str()))
                     .send()
                     .await
                     .map_err(|e| format!("Ошибка сети: {e}"))?;
@@ -149,6 +159,11 @@ impl LinerApi {
             return Err(format!("HTTP {status}: {text}"));
         }
 
+        Ok(res)
+    }
+
+    async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, String> {
+        let res = self.authed_request(reqwest::Method::GET, path, None).await?;
         res.json::<T>()
             .await
             .map_err(|e| format!("Ошибка JSON ({path}): {e}"))
@@ -170,48 +185,14 @@ impl LinerApi {
         vibe: &str,
         exclude_ids: Vec<String>,
     ) -> Result<Vec<Track>, String> {
-        let token = self
-            .session
-            .read()
-            .await
-            .as_ref()
-            .map(|s| s.access_token.clone());
-
-        let url = format!("{}/v1/me/recommendations/wave", self.base_url);
         let body = json!({
             "vibe": vibe,
             "excludeIds": exclude_ids,
             "limit": 25,
         });
-
-        let mut req = self.client.post(&url).json(&body);
-        if let Some(ref tok) = token {
-            req = req.bearer_auth(tok);
-        }
-        let mut res = req
-            .send()
-            .await
-            .map_err(|e| format!("Ошибка сети (wave): {e}"))?;
-
-        if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-            if let Ok(new_tok) = self.refresh_access_token().await {
-                res = self
-                    .client
-                    .post(&url)
-                    .bearer_auth(new_tok)
-                    .json(&body)
-                    .send()
-                    .await
-                    .map_err(|e| format!("Ошибка сети (wave): {e}"))?;
-            }
-        }
-
-        if !res.status().is_success() {
-            let status = res.status();
-            let text = res.text().await.unwrap_or_default();
-            return Err(format!("HTTP {status}: {text}"));
-        }
-
+        let res = self
+            .authed_request(reqwest::Method::POST, "/v1/me/recommendations/wave", Some(&body))
+            .await?;
         let resp: WaveResponse = res
             .json()
             .await
@@ -241,6 +222,53 @@ impl LinerApi {
     pub async fn list_playlists(&self) -> Result<Vec<UserPlaylist>, String> {
         let resp: PlaylistsResponse = self.get_json("/v1/me/playlists").await?;
         Ok(resp.items)
+    }
+
+    pub async fn get_playlist_tracks(&self, playlist_id: &str) -> Result<Vec<Track>, String> {
+        let resp: UserPlaylistDetailsResponse = self
+            .get_json(&format!("/v1/me/playlists/{}", url_encode(playlist_id)))
+            .await?;
+        Ok(resp.items.into_iter().map(|i| i.track).collect())
+    }
+
+    pub async fn like_track(&self, track: &Track) -> Result<(), String> {
+        let body = json!({
+            "track": track,
+            "trackSnapshot": track,
+        });
+        self.authed_request(
+            reqwest::Method::PUT,
+            &format!("/v1/me/library/tracks/{}", url_encode(&track.id)),
+            Some(&body),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn unlike_track(&self, track_id: &str) -> Result<(), String> {
+        self.authed_request(
+            reqwest::Method::DELETE,
+            &format!("/v1/me/library/tracks/{}", url_encode(track_id)),
+            None,
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn fetch_image_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
+        let res = self
+            .client
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| format!("Ошибка загрузки обложки: {e}"))?
+            .error_for_status()
+            .map_err(|e| format!("HTTP ошибка обложки: {e}"))?;
+        let bytes = res
+            .bytes()
+            .await
+            .map_err(|e| format!("Ошибка чтения обложки: {e}"))?;
+        Ok(bytes.to_vec())
     }
 
     pub async fn resolve_stream(&self, track: &Track) -> Result<ResolvedRelayStream, String> {

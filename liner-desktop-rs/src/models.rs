@@ -118,11 +118,12 @@ pub struct LikedTracksPage {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserPlaylist {
-    #[allow(dead_code)]
     pub id: String,
     pub title: String,
     #[serde(default)]
     pub track_count: usize,
+    #[serde(default)]
+    pub cover_urls: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -130,6 +131,19 @@ pub struct UserPlaylist {
 pub struct PlaylistsResponse {
     #[serde(default)]
     pub items: Vec<UserPlaylist>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistTrackEntry {
+    pub track: Track,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserPlaylistDetailsResponse {
+    #[serde(default)]
+    pub items: Vec<PlaylistTrackEntry>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

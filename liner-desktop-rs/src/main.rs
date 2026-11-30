@@ -11,15 +11,25 @@ use audio::{
     normalization_gain, play_from_source, prepare_and_play, ActiveStreamSource, AudioEngine,
 };
 use iced::widget::{
-    button, column, container, horizontal_space, row, scrollable, slider, text, text_input,
+    button, column, container, horizontal_space, image, row, scrollable, slider, text, text_input,
     vertical_space,
 };
 use iced::{
-    Alignment, Background, Border, Color, Element, Length, Padding, Subscription, Task, Theme,
+    Alignment, Background, Border, Color, ContentFit, Element, Length, Padding, Subscription, Task,
+    Theme,
 };
 use models::{format_duration, AuthSession, DailyMixItem, Track, UserPlaylist};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
+
+const MAX_COVER_CACHE: usize = 80;
+const WAVE_VIBES: &[(&str, &str)] = &[
+    ("all", "Для меня"),
+    ("favorite", "Любимое"),
+    ("discover", "Незнакомое"),
+    ("energy", "Бодрое"),
+    ("calm", "Спокойное"),
+];
 
 const BG_CANVAS: Color = Color::from_rgb(0.051, 0.059, 0.078); // #0D0F14
 const BG_ELEVATED: Color = Color::from_rgb(0.078, 0.090, 0.122); // #14171F
@@ -67,6 +77,21 @@ enum Message {
         liked: Vec<Track>,
         playlists: Vec<UserPlaylist>,
     },
+    LikedIdsLoaded(Vec<Track>),
+    ToggleLike(Track),
+    LikeFinished {
+        track_id: String,
+        liked: bool,
+        ok: bool,
+    },
+    OpenPlaylist(String, String),
+    ClosePlaylist,
+    PlaylistLoaded {
+        playlist_id: String,
+        result: Result<Vec<Track>, String>,
+    },
+    SelectWaveVibe(String),
+    CoverLoaded(String, Option<image::Handle>),
 
     SearchQueryChanged(String),
     SubmitSearch,
@@ -115,9 +140,17 @@ struct VasyanApp {
     mixes: Vec<DailyMixItem>,
     popular: Vec<Track>,
     liked_tracks: Vec<Track>,
+    liked_ids: HashSet<String>,
     playlists: Vec<UserPlaylist>,
+    selected_playlist: Option<(String, String)>,
+    playlist_tracks: Vec<Track>,
+    playlist_loading: bool,
     home_loading: bool,
     library_loading: bool,
+    wave_vibe: String,
+    cover_cache: HashMap<String, image::Handle>,
+    cover_order: VecDeque<String>,
+    cover_loading: HashSet<String>,
 
     // Search
     search_query: String,
@@ -162,9 +195,17 @@ impl VasyanApp {
             mixes: Vec::new(),
             popular: Vec::new(),
             liked_tracks: Vec::new(),
+            liked_ids: HashSet::new(),
             playlists: Vec::new(),
+            selected_playlist: None,
+            playlist_tracks: Vec::new(),
+            playlist_loading: false,
             home_loading: is_logged_in,
             library_loading: false,
+            wave_vibe: "all".to_string(),
+            cover_cache: HashMap::new(),
+            cover_order: VecDeque::new(),
+            cover_loading: HashSet::new(),
             search_query: String::new(),
             search_results: Vec::new(),
             search_loading: false,
@@ -187,12 +228,53 @@ impl VasyanApp {
         };
 
         let init_task = if is_logged_in {
-            Self::load_home_task(api)
+            Task::batch([
+                Self::load_home_task(api.clone()),
+                Self::load_liked_ids_task(api),
+            ])
         } else {
             Task::none()
         };
 
         (app, init_task)
+    }
+
+    fn load_liked_ids_task(api: LinerApi) -> Task<Message> {
+        Task::perform(
+            async move { api.list_liked_tracks().await.unwrap_or_default() },
+            Message::LikedIdsLoaded,
+        )
+    }
+
+    fn enqueue_covers(&mut self, urls: impl IntoIterator<Item = String>) -> Task<Message> {
+        let mut tasks = Vec::new();
+        let mut seen = HashSet::new();
+        for url in urls {
+            if url.is_empty()
+                || !seen.insert(url.clone())
+                || self.cover_cache.contains_key(&url)
+                || self.cover_loading.contains(&url)
+            {
+                continue;
+            }
+            if tasks.len() >= 24 {
+                break;
+            }
+            self.cover_loading.insert(url.clone());
+            let api = self.api.clone();
+            tasks.push(Task::perform(
+                async move {
+                    let handle = api
+                        .fetch_image_bytes(&url)
+                        .await
+                        .ok()
+                        .map(image::Handle::from_bytes);
+                    (url, handle)
+                },
+                |(u, h)| Message::CoverLoaded(u, h),
+            ));
+        }
+        Task::batch(tasks)
     }
 
     fn load_home_task(api: LinerApi) -> Task<Message> {
@@ -236,8 +318,9 @@ impl VasyanApp {
         let start = self.queue.len().saturating_sub(150);
         let exclude_ids: Vec<String> = self.queue[start..].iter().map(|t| t.id.clone()).collect();
         let api = self.api.clone();
+        let vibe = self.wave_vibe.clone();
         Task::perform(
-            async move { api.get_my_wave("all", exclude_ids).await },
+            async move { api.get_my_wave(&vibe, exclude_ids).await },
             Message::WaveRefilled,
         )
     }
@@ -261,6 +344,7 @@ impl VasyanApp {
         let engine = self.audio.clone();
         let user_vol = self.volume;
         let track_dur = track.duration_ms;
+        let track_cover = track.cover.as_ref().and_then(|c| c.url.clone());
 
         let play_task = Task::perform(
             async move {
@@ -310,7 +394,9 @@ impl VasyanApp {
             },
         );
 
-        Task::batch([play_task, self.maybe_refill_wave(index)])
+        let cover_task = self.enqueue_covers(track_cover.into_iter());
+
+        Task::batch([play_task, self.maybe_refill_wave(index), cover_task])
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -344,7 +430,10 @@ impl VasyanApp {
                         self.session = Some(sess);
                         self.password.clear();
                         self.home_loading = true;
-                        Self::load_home_task(self.api.clone())
+                        Task::batch([
+                            Self::load_home_task(self.api.clone()),
+                            Self::load_liked_ids_task(self.api.clone()),
+                        ])
                     }
                     Err(err) => {
                         self.login_error = Some(err);
@@ -371,6 +460,12 @@ impl VasyanApp {
                 self.is_seeking = false;
                 self.is_wave_active = false;
                 self.wave_refilling = false;
+                self.liked_ids.clear();
+                self.liked_tracks.clear();
+                self.playlists.clear();
+                self.selected_playlist = None;
+                self.playlist_tracks.clear();
+                self.playlist_loading = false;
                 Task::none()
             }
             Message::SelectTab(tab) => {
@@ -386,14 +481,160 @@ impl VasyanApp {
             }
             Message::HomeLoaded { mixes, popular } => {
                 self.home_loading = false;
+                let urls: Vec<String> = mixes
+                    .iter()
+                    .filter_map(|m| m.tracks.first()?.cover.as_ref()?.url.clone())
+                    .chain(
+                        popular
+                            .iter()
+                            .take(25)
+                            .filter_map(|t| t.cover.as_ref()?.url.clone()),
+                    )
+                    .collect();
                 self.mixes = mixes;
                 self.popular = popular;
-                Task::none()
+                self.enqueue_covers(urls)
             }
             Message::LibraryLoaded { liked, playlists } => {
                 self.library_loading = false;
+                self.liked_ids = liked.iter().map(|t| t.id.clone()).collect();
+                let urls: Vec<String> = playlists
+                    .iter()
+                    .filter_map(|p| p.cover_urls.first().cloned())
+                    .chain(
+                        liked
+                            .iter()
+                            .take(24)
+                            .filter_map(|t| t.cover.as_ref()?.url.clone()),
+                    )
+                    .collect();
                 self.liked_tracks = liked;
                 self.playlists = playlists;
+                self.enqueue_covers(urls)
+            }
+            Message::LikedIdsLoaded(tracks) => {
+                self.liked_ids = tracks.iter().map(|t| t.id.clone()).collect();
+                let urls: Vec<String> = if self.liked_tracks.is_empty() {
+                    let u: Vec<String> = tracks
+                        .iter()
+                        .take(24)
+                        .filter_map(|t| t.cover.as_ref()?.url.clone())
+                        .collect();
+                    self.liked_tracks = tracks;
+                    u
+                } else {
+                    Vec::new()
+                };
+                self.enqueue_covers(urls)
+            }
+            Message::ToggleLike(track) => {
+                let was_liked = self.liked_ids.contains(&track.id);
+                let now_liked = !was_liked;
+                if now_liked {
+                    self.liked_ids.insert(track.id.clone());
+                    if !self.liked_tracks.iter().any(|t| t.id == track.id) {
+                        self.liked_tracks.insert(0, track.clone());
+                    }
+                } else {
+                    self.liked_ids.remove(&track.id);
+                    self.liked_tracks.retain(|t| t.id != track.id);
+                }
+                let api = self.api.clone();
+                let track_id = track.id.clone();
+                Task::perform(
+                    async move {
+                        let res = if now_liked {
+                            api.like_track(&track).await
+                        } else {
+                            api.unlike_track(&track.id).await
+                        };
+                        (track_id, now_liked, res.is_ok())
+                    },
+                    |(track_id, liked, ok)| Message::LikeFinished {
+                        track_id,
+                        liked,
+                        ok,
+                    },
+                )
+            }
+            Message::LikeFinished {
+                track_id,
+                liked,
+                ok,
+            } => {
+                if !ok {
+                    if liked {
+                        self.liked_ids.remove(&track_id);
+                        self.liked_tracks.retain(|t| t.id != track_id);
+                    } else {
+                        self.liked_ids.insert(track_id);
+                    }
+                }
+                Task::none()
+            }
+            Message::OpenPlaylist(id, title) => {
+                self.selected_playlist = Some((id.clone(), title));
+                self.playlist_tracks.clear();
+                self.playlist_loading = true;
+                let api = self.api.clone();
+                Task::perform(
+                    async move {
+                        let res = api.get_playlist_tracks(&id).await;
+                        (id, res)
+                    },
+                    |(playlist_id, result)| Message::PlaylistLoaded {
+                        playlist_id,
+                        result,
+                    },
+                )
+            }
+            Message::ClosePlaylist => {
+                self.selected_playlist = None;
+                self.playlist_tracks.clear();
+                self.playlist_loading = false;
+                Task::none()
+            }
+            Message::PlaylistLoaded {
+                playlist_id,
+                result,
+            } => {
+                if self
+                    .selected_playlist
+                    .as_ref()
+                    .map(|(id, _)| id.as_str())
+                    != Some(playlist_id.as_str())
+                {
+                    return Task::none();
+                }
+                self.playlist_loading = false;
+                if let Ok(tracks) = result {
+                    let urls: Vec<String> = tracks
+                        .iter()
+                        .take(24)
+                        .filter_map(|t| t.cover.as_ref()?.url.clone())
+                        .collect();
+                    self.playlist_tracks = tracks;
+                    return self.enqueue_covers(urls);
+                }
+                Task::none()
+            }
+            Message::SelectWaveVibe(vibe) => {
+                self.wave_vibe = vibe;
+                Task::none()
+            }
+            Message::CoverLoaded(url, handle_opt) => {
+                self.cover_loading.remove(&url);
+                if let Some(handle) = handle_opt {
+                    if !self.cover_cache.contains_key(&url) {
+                        self.cover_order.push_back(url.clone());
+                    }
+                    self.cover_cache.insert(url, handle);
+                    while self.cover_order.len() > MAX_COVER_CACHE {
+                        if let Some(oldest) = self.cover_order.pop_front() {
+                            self.cover_cache.remove(&oldest);
+                        }
+                    }
+                }
                 Task::none()
             }
             Message::SearchQueryChanged(q) => {
@@ -415,7 +656,13 @@ impl VasyanApp {
             Message::SearchFinished(res) => {
                 self.search_loading = false;
                 if let Ok(tracks) = res {
+                    let urls: Vec<String> = tracks
+                        .iter()
+                        .take(24)
+                        .filter_map(|t| t.cover.as_ref()?.url.clone())
+                        .collect();
                     self.search_results = tracks;
+                    return self.enqueue_covers(urls);
                 }
                 Task::none()
             }
@@ -425,8 +672,9 @@ impl VasyanApp {
                 self.wave_refilling = false;
                 self.player_error = None;
                 let api = self.api.clone();
+                let vibe = self.wave_vibe.clone();
                 Task::perform(
-                    async move { api.get_my_wave("all", Vec::new()).await },
+                    async move { api.get_my_wave(&vibe, Vec::new()).await },
                     Message::WaveLoaded,
                 )
             }
@@ -756,23 +1004,87 @@ impl VasyanApp {
             .into()
     }
 
+    fn view_cover_box(&self, url: Option<&str>, size: f32) -> Element<'static, Message> {
+        if let Some(handle) = url.and_then(|u| self.cover_cache.get(u)) {
+            container(
+                image(handle.clone())
+                    .width(size)
+                    .height(size)
+                    .content_fit(ContentFit::Cover),
+            )
+            .width(size)
+            .height(size)
+            .style(|_| panel_style(FILL, 6.0))
+            .into()
+        } else {
+            container(text("♪").size((size * 0.36).max(12.0)).color(TEXT_TERTIARY))
+                .width(size)
+                .height(size)
+                .center_x(size)
+                .center_y(size)
+                .style(|_| panel_style(FILL, 6.0))
+                .into()
+        }
+    }
+
     fn view_home(&self) -> Element<'_, Message> {
+        let mut vibes_row = row![].spacing(8);
+        for &(id, label) in WAVE_VIBES {
+            let selected = self.wave_vibe == id;
+            let vibe_id = id.to_string();
+            vibes_row = vibes_row.push(
+                button(text(label).size(12).color(if selected {
+                    BTN_PRIMARY_TEXT
+                } else {
+                    TEXT_SECONDARY
+                }))
+                .on_press(Message::SelectWaveVibe(vibe_id))
+                .padding(Padding::from([6, 12]))
+                .style(move |_, status| {
+                    let bg = if selected {
+                        BTN_PRIMARY_BG
+                    } else if matches!(status, button::Status::Hovered) {
+                        FILL_HOVER
+                    } else {
+                        FILL
+                    };
+                    button::Style {
+                        background: Some(Background::Color(bg)),
+                        text_color: if selected {
+                            BTN_PRIMARY_TEXT
+                        } else {
+                            TEXT_SECONDARY
+                        },
+                        border: Border {
+                            radius: 999.0.into(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }
+                }),
+            );
+        }
+
         let wave_banner = container(
-            row![
-                column![
-                    text("Моя волна").size(22).color(TEXT_PRIMARY),
-                    text("Бесконечный поток музыки по твоим лайкам и истории")
-                        .size(13)
-                        .color(TEXT_SECONDARY),
+            column![
+                row![
+                    column![
+                        text("Моя волна").size(22).color(TEXT_PRIMARY),
+                        text("Бесконечный поток музыки по твоим лайкам и истории")
+                            .size(13)
+                            .color(TEXT_SECONDARY),
+                    ]
+                    .spacing(4),
+                    horizontal_space(),
+                    button(text("Запустить").size(14).color(BTN_PRIMARY_TEXT))
+                        .on_press(Message::StartMyWave)
+                        .padding(Padding::from([10, 20]))
+                        .style(primary_pill_btn),
                 ]
-                .spacing(4),
-                horizontal_space(),
-                button(text("Запустить").size(14).color(BTN_PRIMARY_TEXT))
-                    .on_press(Message::StartMyWave)
-                    .padding(Padding::from([10, 20]))
-                    .style(primary_pill_btn),
+                .align_y(Alignment::Center),
+                vibes_row,
             ]
-            .align_y(Alignment::Center),
+            .spacing(12),
         )
         .width(Length::Fill)
         .padding(20)
@@ -785,17 +1097,28 @@ impl VasyanApp {
             let mut mixes_row = row![].spacing(12);
             for mix in self.mixes.iter().take(4) {
                 let tracks = mix.tracks.clone();
+                let cover_url = mix
+                    .tracks
+                    .first()
+                    .and_then(|t| t.cover.as_ref())
+                    .and_then(|c| c.url.as_deref());
                 let card = button(
-                    column![
-                        text(&mix.title).size(14).color(TEXT_PRIMARY),
-                        text(format!("{} треков", mix.tracks.len()))
-                            .size(12)
-                            .color(TEXT_TERTIARY),
+                    row![
+                        self.view_cover_box(cover_url, 40.0),
+                        column![
+                            text(&mix.title).size(14).color(TEXT_PRIMARY),
+                            text(format!("{} треков", mix.tracks.len()))
+                                .size(12)
+                                .color(TEXT_TERTIARY),
+                        ]
+                        .spacing(4)
+                        .width(Length::Fill),
                     ]
-                    .spacing(6),
+                    .spacing(10)
+                    .align_y(Alignment::Center),
                 )
                 .width(Length::FillPortion(1))
-                .padding(14)
+                .padding(12)
                 .on_press(Message::PlayQueue(tracks, 0))
                 .style(card_btn);
                 mixes_row = mixes_row.push(card);
@@ -865,6 +1188,48 @@ impl VasyanApp {
     }
 
     fn view_library(&self) -> Element<'_, Message> {
+        if let Some((_, ref pl_title)) = self.selected_playlist {
+            let mut content = column![].spacing(14).padding(24);
+            let header = row![
+                button(text("← Назад").size(13).color(TEXT_PRIMARY))
+                    .on_press(Message::ClosePlaylist)
+                    .padding(Padding::from([8, 14]))
+                    .style(card_btn),
+                column![
+                    text(pl_title).size(22).color(TEXT_PRIMARY),
+                    text(format!("{} треков", self.playlist_tracks.len()))
+                        .size(12)
+                        .color(TEXT_SECONDARY),
+                ]
+                .spacing(2),
+                horizontal_space(),
+                button(text("Слушать всё").size(13).color(BTN_PRIMARY_TEXT))
+                    .on_press(Message::PlayQueue(self.playlist_tracks.clone(), 0))
+                    .padding(Padding::from([10, 18]))
+                    .style(primary_pill_btn),
+            ]
+            .spacing(14)
+            .align_y(Alignment::Center);
+            content = content.push(header);
+
+            if self.playlist_loading {
+                content = content.push(text("Загрузка треков...").size(14).color(TEXT_SECONDARY));
+            } else if self.playlist_tracks.is_empty() {
+                content = content.push(text("В плейлисте пока нет треков").size(14).color(TEXT_SECONDARY));
+            } else {
+                let mut list = column![].spacing(6);
+                for (idx, track) in self.playlist_tracks.iter().enumerate() {
+                    list = list.push(self.view_track_row(track, &self.playlist_tracks, idx));
+                }
+                content = content.push(list);
+            }
+
+            return scrollable(content)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into();
+        }
+
         let mut content = column![text("Медиатека").size(22).color(TEXT_PRIMARY)]
             .spacing(14)
             .padding(24);
@@ -875,24 +1240,36 @@ impl VasyanApp {
                     .size(15)
                     .color(TEXT_SECONDARY),
             );
-            let mut pl_row = row![].spacing(10);
-            for pl in self.playlists.iter().take(4) {
-                pl_row = pl_row.push(
-                    container(
-                        column![
-                            text(&pl.title).size(14).color(TEXT_PRIMARY),
-                            text(format!("{} треков", pl.track_count))
-                                .size(12)
-                                .color(TEXT_TERTIARY),
+            for chunk in self.playlists.chunks(3) {
+                let mut pl_row = row![].spacing(10);
+                for pl in chunk {
+                    let cover_url = pl.cover_urls.first().map(|s| s.as_str());
+                    let card = button(
+                        row![
+                            self.view_cover_box(cover_url, 40.0),
+                            column![
+                                text(&pl.title).size(14).color(TEXT_PRIMARY),
+                                text(format!("{} треков", pl.track_count))
+                                    .size(12)
+                                    .color(TEXT_TERTIARY),
+                            ]
+                            .spacing(4)
+                            .width(Length::Fill),
                         ]
-                        .spacing(4),
+                        .spacing(10)
+                        .align_y(Alignment::Center),
                     )
                     .width(Length::FillPortion(1))
-                    .padding(14)
-                    .style(|_| panel_style(FILL, 12.0)),
-                );
+                    .padding(12)
+                    .on_press(Message::OpenPlaylist(pl.id.clone(), pl.title.clone()))
+                    .style(card_btn);
+                    pl_row = pl_row.push(card);
+                }
+                for _ in chunk.len()..3 {
+                    pl_row = pl_row.push(container(horizontal_space()).width(Length::FillPortion(1)));
+                }
+                content = content.push(pl_row);
             }
-            content = content.push(pl_row);
         }
 
         content = content.push(
@@ -984,43 +1361,56 @@ impl VasyanApp {
             .and_then(|i| self.queue.get(i))
             .map(|t| t.id == track.id)
             .unwrap_or(false);
+        let is_liked = self.liked_ids.contains(&track.id);
+        let cover_url = track.cover.as_ref().and_then(|c| c.url.as_deref());
 
-        let content = row![
-            column![
-                text(&track.title).size(14).color(TEXT_PRIMARY),
-                text(track.artist_names()).size(12).color(TEXT_SECONDARY),
+        let main_area = button(
+            row![
+                self.view_cover_box(cover_url, 40.0),
+                column![
+                    text(&track.title).size(14).color(TEXT_PRIMARY),
+                    text(track.artist_names()).size(12).color(TEXT_SECONDARY),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
             ]
-            .spacing(2)
-            .width(Length::Fill),
+            .align_y(Alignment::Center)
+            .spacing(12),
+        )
+        .width(Length::Fill)
+        .padding(Padding::from([8, 10]))
+        .on_press(Message::PlayQueue(source_list.to_vec(), index))
+        .style(ghost_btn);
+
+        let like_btn = button(
+            text(if is_liked { "♥" } else { "♡" })
+                .size(15)
+                .color(if is_liked { TEXT_PRIMARY } else { TEXT_TERTIARY }),
+        )
+        .on_press(Message::ToggleLike(track.clone()))
+        .padding(Padding::from([6, 10]))
+        .style(ghost_btn);
+
+        let row_content = row![
+            main_area,
+            like_btn,
             text(format_duration(track.duration_ms))
                 .size(12)
-                .color(TEXT_TERTIARY),
+                .color(TEXT_TERTIARY)
+                .width(40),
         ]
         .align_y(Alignment::Center)
-        .spacing(12);
+        .spacing(6);
 
-        button(content)
+        let bg = if is_active {
+            FILL_HOVER
+        } else {
+            Color::from_rgba(1.0, 1.0, 1.0, 0.03)
+        };
+        container(row_content)
             .width(Length::Fill)
-            .padding(Padding::from([10, 14]))
-            .on_press(Message::PlayQueue(source_list.to_vec(), index))
-            .style(move |_, status| {
-                let bg = if is_active {
-                    FILL_HOVER
-                } else if matches!(status, button::Status::Hovered) {
-                    FILL
-                } else {
-                    Color::from_rgba(1.0, 1.0, 1.0, 0.03)
-                };
-                button::Style {
-                    background: Some(Background::Color(bg)),
-                    text_color: TEXT_PRIMARY,
-                    border: Border {
-                        radius: 10.0.into(),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                }
-            })
+            .padding(Padding::from([2, 6]))
+            .style(move |_| panel_style(bg, 10.0))
             .into()
     }
 
@@ -1108,14 +1498,40 @@ impl VasyanApp {
             .align_x(Alignment::Center)
             .width(Length::FillPortion(3));
 
+        let current_cover = current
+            .and_then(|t| t.cover.as_ref())
+            .and_then(|c| c.url.as_deref());
+
+        let mut track_info = row![
+            self.view_cover_box(current_cover, 48.0),
+            column![
+                text(title).size(14).color(TEXT_PRIMARY),
+                text(subtitle).size(12).color(TEXT_SECONDARY),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+        ]
+        .align_y(Alignment::Center)
+        .spacing(12)
+        .width(Length::FillPortion(2));
+
+        if let Some(track) = current {
+            let is_liked = self.liked_ids.contains(&track.id);
+            track_info = track_info.push(
+                button(
+                    text(if is_liked { "♥" } else { "♡" })
+                        .size(16)
+                        .color(if is_liked { TEXT_PRIMARY } else { TEXT_TERTIARY }),
+                )
+                .on_press(Message::ToggleLike(track.clone()))
+                .padding(Padding::from([6, 10]))
+                .style(ghost_btn),
+            );
+        }
+
         bar_col = bar_col.push(
             row![
-                column![
-                    text(title).size(14).color(TEXT_PRIMARY),
-                    text(subtitle).size(12).color(TEXT_SECONDARY),
-                ]
-                .spacing(2)
-                .width(Length::FillPortion(2)),
+                track_info,
                 center_col,
                 container(vol_control)
                     .width(Length::FillPortion(1))
