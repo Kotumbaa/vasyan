@@ -1,7 +1,9 @@
 use crate::models::AuthSession;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 fn default_volume() -> f32 {
     0.5
@@ -11,12 +13,24 @@ fn default_vibe() -> String {
     "all".to_string()
 }
 
+fn default_platform() -> String {
+    "youtube".to_string()
+}
+
+fn default_cache_mb() -> u64 {
+    512
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     #[serde(default = "default_volume")]
     pub volume: f32,
     #[serde(default = "default_vibe")]
     pub wave_vibe: String,
+    #[serde(default = "default_platform")]
+    pub preferred_platform: String,
+    #[serde(default = "default_cache_mb")]
+    pub cache_max_mb: u64,
 }
 
 impl Default for AppSettings {
@@ -24,6 +38,8 @@ impl Default for AppSettings {
         Self {
             volume: default_volume(),
             wave_vibe: default_vibe(),
+            preferred_platform: default_platform(),
+            cache_max_mb: default_cache_mb(),
         }
     }
 }
@@ -35,12 +51,24 @@ fn app_data_dir() -> PathBuf {
     base.join("vasyan-rs")
 }
 
+fn cache_dir() -> PathBuf {
+    let base = std::env::var("LOCALAPPDATA")
+        .or_else(|_| std::env::var("APPDATA"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    base.join("vasyan-rs").join("cache")
+}
+
 fn session_path() -> PathBuf {
     app_data_dir().join("session.json")
 }
 
 fn settings_path() -> PathBuf {
     app_data_dir().join("settings.json")
+}
+
+fn loudness_path() -> PathBuf {
+    app_data_dir().join("loudness.json")
 }
 
 pub fn load_settings() -> AppSettings {
@@ -81,5 +109,128 @@ pub fn save_session(session: Option<&AuthSession>) {
         None => {
             let _ = fs::remove_file(path);
         }
+    }
+}
+
+fn sanitize_track_id(track_id: &str) -> String {
+    track_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+pub fn load_cached_audio(track_id: &str) -> Option<Vec<u8>> {
+    if track_id.is_empty() {
+        return None;
+    }
+    let path = cache_dir().join(format!("{}.bin", sanitize_track_id(track_id)));
+    let bytes = fs::read(path).ok()?;
+    if bytes.is_empty() {
+        None
+    } else {
+        Some(bytes)
+    }
+}
+
+pub fn save_cached_audio(track_id: &str, bytes: &[u8], max_mb: u64) {
+    if track_id.is_empty() || bytes.is_empty() {
+        return;
+    }
+    let dir = cache_dir();
+    if fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let path = dir.join(format!("{}.bin", sanitize_track_id(track_id)));
+    if fs::write(&path, bytes).is_err() {
+        return;
+    }
+
+    let max_bytes = max_mb.max(16) * 1024 * 1024;
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return;
+    };
+    let mut files: Vec<(PathBuf, u64, SystemTime)> = entries
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let meta = e.metadata().ok()?;
+            if !meta.is_file() {
+                return None;
+            }
+            let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            Some((e.path(), meta.len(), modified))
+        })
+        .collect();
+
+    let mut total: u64 = files.iter().map(|(_, len, _)| *len).sum();
+    if total <= max_bytes {
+        return;
+    }
+    files.sort_by_key(|(_, _, modified)| *modified);
+    for (p, len, _) in files {
+        if total <= max_bytes {
+            break;
+        }
+        if p != path && fs::remove_file(&p).is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
+}
+
+pub fn audio_cache_stats() -> (usize, u64) {
+    let dir = cache_dir();
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return (0, 0);
+    };
+    let mut count = 0usize;
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_file() {
+                count += 1;
+                total += meta.len();
+            }
+        }
+    }
+    (count, total)
+}
+
+pub fn clear_audio_cache() -> usize {
+    let dir = cache_dir();
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_file() && fs::remove_file(entry.path()).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
+pub fn load_loudness_map() -> HashMap<String, f32> {
+    let path = loudness_path();
+    let Ok(content) = fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    serde_json::from_str(&content).unwrap_or_default()
+}
+
+pub fn save_loudness_map(map: &HashMap<String, f32>) {
+    let path = loudness_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let trimmed: HashMap<&String, &f32> = map.iter().take(2000).collect();
+    if let Ok(json) = serde_json::to_string(&trimmed) {
+        let _ = fs::write(path, json);
     }
 }

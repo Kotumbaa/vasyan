@@ -281,6 +281,19 @@ impl LinerApi {
         );
         self.get_json(&path).await
     }
+
+    pub async fn report_track_loudness(&self, track_id: &str, loudness_db: f32) {
+        if track_id.is_empty() || !loudness_db.is_finite() {
+            return;
+        }
+        let body = json!({
+            "trackId": track_id,
+            "loudnessDb": loudness_db.clamp(-24.0, 18.0),
+        });
+        let _ = self
+            .authed_request(reqwest::Method::POST, "/v1/stream/loudness", Some(&body))
+            .await;
+    }
 }
 
 fn url_encode(input: &str) -> String {

@@ -129,7 +129,97 @@ impl Source for CountingSource {
     }
 }
 
-fn decode_chunk(bytes: Vec<u8>, skip_ms: u64) -> Result<SamplesBuffer<f32>, String> {
+struct DecodedChunk {
+    buffer: SamplesBuffer<f32>,
+    measured_loudness_db: Option<f32>,
+}
+
+pub fn measure_samples_loudness_db(samples: &[f32], sample_rate: u32, channels: u16) -> Option<f32> {
+    let ch = (channels.max(1)) as usize;
+    let sr = sample_rate.max(1) as usize;
+    let total_frames = samples.len() / ch;
+    if total_frames < (sr / 2).max(1) {
+        return None;
+    }
+
+    let block_frames = ((sr as f64 * 0.4).round() as usize).max(1);
+    let step_frames = (block_frames / 4).max(1);
+    if total_frames < block_frames {
+        return None;
+    }
+
+    let mut block_energies = Vec::with_capacity(total_frames / step_frames + 1);
+    let mut ring = [0.0_f64; 4];
+    let mut ring_pos = 0usize;
+    let mut cur_energy = 0.0_f64;
+    let mut frames_in_step = 0usize;
+    let mut frames_done = 0usize;
+
+    for frame in samples.chunks_exact(ch) {
+        let mut frame_power = 0.0_f64;
+        for &s in frame {
+            let v = s as f64;
+            frame_power += v * v;
+        }
+        cur_energy += frame_power;
+        frames_in_step += 1;
+        frames_done += 1;
+
+        if frames_in_step >= step_frames {
+            ring[ring_pos] = cur_energy / (step_frames as f64);
+            ring_pos = (ring_pos + 1) % 4;
+            cur_energy = 0.0;
+            frames_in_step = 0;
+            if frames_done >= block_frames {
+                let mean_block = (ring[0] + ring[1] + ring[2] + ring[3]) * 0.25;
+                block_energies.push(mean_block);
+            }
+        }
+    }
+
+    if block_energies.is_empty() {
+        return None;
+    }
+
+    let abs_gate = 10_f64.powf((-70.0 + 0.691) / 10.0);
+    let mut abs_sum = 0.0_f64;
+    let mut abs_count = 0usize;
+    for &e in &block_energies {
+        if e > abs_gate {
+            abs_sum += e;
+            abs_count += 1;
+        }
+    }
+    if abs_count == 0 {
+        return None;
+    }
+
+    let ungated_mean = abs_sum / (abs_count as f64);
+    let ungated_lufs = -0.691 + 10.0 * ungated_mean.log10();
+    let rel_gate = 10_f64.powf(((ungated_lufs - 10.0) + 0.691) / 10.0);
+
+    let mut rel_sum = 0.0_f64;
+    let mut rel_count = 0usize;
+    for &e in &block_energies {
+        if e > abs_gate && e > rel_gate {
+            rel_sum += e;
+            rel_count += 1;
+        }
+    }
+    if rel_count == 0 {
+        return None;
+    }
+
+    let rel_mean = rel_sum / (rel_count as f64);
+    let integrated_lufs = -0.691 + 10.0 * rel_mean.log10();
+    if !integrated_lufs.is_finite() {
+        return None;
+    }
+
+    Some(((integrated_lufs - (-14.0)) as f32).clamp(-24.0, 18.0))
+}
+
+fn decode_chunk(bytes: Vec<u8>, skip_ms: u64) -> Result<DecodedChunk, String> {
     let result = std::panic::catch_unwind(move || decode_chunk_inner(bytes, skip_ms));
     match result {
         Ok(res) => res,
@@ -146,7 +236,7 @@ fn decode_chunk(bytes: Vec<u8>, skip_ms: u64) -> Result<SamplesBuffer<f32>, Stri
     }
 }
 
-fn decode_chunk_inner(bytes: Vec<u8>, skip_ms: u64) -> Result<SamplesBuffer<f32>, String> {
+fn decode_chunk_inner(bytes: Vec<u8>, skip_ms: u64) -> Result<DecodedChunk, String> {
     let len = bytes.len();
     let is_mp4 = bytes.len() >= 8 && &bytes[4..8] == b"ftyp";
     let mut hint = Hint::new();
@@ -223,6 +313,12 @@ fn decode_chunk_inner(bytes: Vec<u8>, skip_ms: u64) -> Result<SamplesBuffer<f32>
         }
     }
 
+    let measured_loudness_db = if skip_ms == 0 {
+        measure_samples_loudness_db(&all_samples, sample_rate, channels)
+    } else {
+        None
+    };
+
     if skip_ms > 0 {
         let skip_samples = ((skip_ms as u128 * sample_rate as u128 / 1000) as usize)
             .saturating_mul(channels as usize);
@@ -239,7 +335,10 @@ fn decode_chunk_inner(bytes: Vec<u8>, skip_ms: u64) -> Result<SamplesBuffer<f32>
         ));
     }
 
-    Ok(SamplesBuffer::new(channels, sample_rate, all_samples))
+    Ok(DecodedChunk {
+        buffer: SamplesBuffer::new(channels, sample_rate, all_samples),
+        measured_loudness_db,
+    })
 }
 
 #[derive(Clone)]
@@ -512,6 +611,31 @@ pub fn effective_audio_volume(slider_value: f32, norm_gain: f32) -> f32 {
     (v.powf(2.2) * norm_gain).clamp(0.0, 1.0)
 }
 
+pub async fn play_cached_bytes(
+    engine: AudioEngine,
+    bytes: Vec<u8>,
+    epoch: u64,
+    effective_volume: f32,
+    fallback_duration_ms: u64,
+) -> Result<(ActiveStreamSource, u64, Option<f32>), String> {
+    let raw = bytes.clone();
+    let decoded = tokio::task::spawn_blocking(move || decode_chunk(raw, 0))
+        .await
+        .map_err(|e| format!("Ошибка потока декодирования: {e}"))??;
+    if engine.current_epoch() != epoch {
+        return Err("Прервано переключением трека".to_string());
+    }
+    let measured = decoded.measured_loudness_db;
+    engine.start_with_decoded(epoch, decoded.buffer, effective_volume, 0, true)?;
+    let arc_bytes = Arc::new(bytes);
+    let source = ActiveStreamSource::Progressive {
+        bytes: arc_bytes,
+        duration_ms: fallback_duration_ms,
+    };
+    let dur = source.duration_ms();
+    Ok((source, dur, measured))
+}
+
 pub async fn prepare_and_play(
     client: Client,
     engine: AudioEngine,
@@ -519,7 +643,7 @@ pub async fn prepare_and_play(
     epoch: u64,
     effective_volume: f32,
     fallback_duration_ms: u64,
-) -> Result<(ActiveStreamSource, u64), String> {
+) -> Result<(ActiveStreamSource, u64, Option<f32>, Option<Arc<Vec<u8>>>), String> {
     logger::log(
         "stream",
         format!(
@@ -547,12 +671,12 @@ pub async fn prepare_and_play(
             return Err("Прервано переключением трека".to_string());
         }
         let source = ActiveStreamSource::Progressive {
-            bytes,
+            bytes: Arc::clone(&bytes),
             duration_ms: fallback_duration_ms,
         };
-        play_from_source(client, engine, &source, epoch, 0, effective_volume).await?;
+        let measured = play_from_source_inner(client, engine, &source, epoch, 0, effective_volume).await?;
         let dur = source.duration_ms();
-        return Ok((source, dur));
+        return Ok((source, dur, measured, Some(bytes)));
     }
 
     let playlist = client
@@ -633,9 +757,9 @@ pub async fn prepare_and_play(
         total_duration_ms,
     };
 
-    play_from_source(client, engine, &source, epoch, 0, effective_volume).await?;
+    let measured = play_from_source_inner(client, engine, &source, epoch, 0, effective_volume).await?;
     let dur = source.duration_ms();
-    Ok((source, dur))
+    Ok((source, dur, measured, None))
 }
 
 pub async fn play_from_source(
@@ -646,19 +770,33 @@ pub async fn play_from_source(
     target_ms: u64,
     effective_volume: f32,
 ) -> Result<(), String> {
+    play_from_source_inner(client, engine, source, epoch, target_ms, effective_volume).await?;
+    Ok(())
+}
+
+async fn play_from_source_inner(
+    client: Client,
+    engine: AudioEngine,
+    source: &ActiveStreamSource,
+    epoch: u64,
+    target_ms: u64,
+    effective_volume: f32,
+) -> Result<Option<f32>, String> {
     match source {
         ActiveStreamSource::Progressive { bytes, .. } => {
             if engine.current_epoch() != epoch {
-                return Ok(());
+                return Ok(None);
             }
             let raw = (**bytes).clone();
             let decoded = tokio::task::spawn_blocking(move || decode_chunk(raw, target_ms))
                 .await
                 .map_err(|e| format!("Ошибка потока декодирования: {e}"))??;
             if engine.current_epoch() != epoch {
-                return Ok(());
+                return Ok(None);
             }
-            engine.start_with_decoded(epoch, decoded, effective_volume, target_ms, true)
+            let measured = decoded.measured_loudness_db;
+            engine.start_with_decoded(epoch, decoded.buffer, effective_volume, target_ms, true)?;
+            Ok(measured)
         }
         ActiveStreamSource::Hls {
             init_bytes,
@@ -709,12 +847,13 @@ pub async fn play_from_source(
                 .await
                 .map_err(|e| format!("Ошибка потока декодирования: {e}"))??;
             if engine.current_epoch() != epoch {
-                return Ok(());
+                return Ok(None);
             }
+            let measured = decoded.measured_loudness_db;
             let all_loaded = start_idx + 1 >= segments.len();
             engine.start_with_decoded(
                 epoch,
-                decoded,
+                decoded.buffer,
                 effective_volume,
                 target_ms,
                 all_loaded,
@@ -756,7 +895,7 @@ pub async fn play_from_source(
                                         if engine.current_epoch() != epoch {
                                             return;
                                         }
-                                        engine.append_decoded(epoch, decoded_seg);
+                                        engine.append_decoded(epoch, decoded_seg.buffer);
                                     }
                                 }
                             }
@@ -768,7 +907,7 @@ pub async fn play_from_source(
                 });
             }
 
-            Ok(())
+            Ok(measured)
         }
     }
 }

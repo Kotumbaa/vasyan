@@ -2,15 +2,18 @@
 
 mod api;
 mod audio;
+mod innertube;
 mod logger;
 mod models;
 mod storage;
 
 use api::LinerApi;
 use audio::{
-    effective_audio_volume, normalization_gain, play_from_source, prepare_and_play,
-    ActiveStreamSource, AudioEngine,
+    effective_audio_volume, normalization_gain, play_cached_bytes, play_from_source,
+    prepare_and_play, ActiveStreamSource, AudioEngine,
 };
+use iced::keyboard::key::Named;
+use iced::keyboard::{Key, Modifiers};
 use iced::widget::{
     button, column, container, horizontal_space, image, row, scrollable, slider, text, text_input,
     vertical_space,
@@ -57,7 +60,16 @@ enum Tab {
     Home,
     Search,
     Library,
+    Queue,
+    Settings,
     Debug,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RepeatMode {
+    Off,
+    All,
+    One,
 }
 
 #[derive(Debug, Clone)]
@@ -104,10 +116,12 @@ enum Message {
     PlayQueue(Vec<Track>, usize),
     StreamStarted {
         epoch: u64,
+        track_id: String,
         source_label: String,
         norm_gain: f32,
         duration_ms: u64,
         active_stream: Option<ActiveStreamSource>,
+        measured_loudness_db: Option<f32>,
         result: Result<(), String>,
     },
     Tick,
@@ -120,6 +134,13 @@ enum Message {
     TogglePlayPause,
     NextTrack,
     PrevTrack,
+    ToggleShuffle,
+    CycleRepeat,
+    JumpToQueueIndex(usize),
+    ClearQueue,
+    SetPreferredPlatform(String),
+    ClearAudioCache,
+    KeyPressed(Key, Modifiers),
     VolumeChanged(f32),
     VolumeCommit,
     RefreshLogs,
@@ -150,6 +171,10 @@ struct VasyanApp {
     home_loading: bool,
     library_loading: bool,
     wave_vibe: String,
+    preferred_platform: String,
+    cache_max_mb: u64,
+    cache_stats: (usize, u64),
+    loudness_map: HashMap<String, f32>,
     cover_cache: HashMap<String, image::Handle>,
     cover_order: VecDeque<String>,
     cover_loading: HashSet<String>,
@@ -161,7 +186,10 @@ struct VasyanApp {
 
     // Player
     queue: Vec<Track>,
+    original_queue: Vec<Track>,
     current_index: Option<usize>,
+    repeat_mode: RepeatMode,
+    is_shuffled: bool,
     is_playing: bool,
     is_buffering: bool,
     volume: f32,
@@ -206,6 +234,10 @@ impl VasyanApp {
             home_loading: is_logged_in,
             library_loading: false,
             wave_vibe: settings.wave_vibe,
+            preferred_platform: settings.preferred_platform,
+            cache_max_mb: settings.cache_max_mb,
+            cache_stats: storage::audio_cache_stats(),
+            loudness_map: storage::load_loudness_map(),
             cover_cache: HashMap::new(),
             cover_order: VecDeque::new(),
             cover_loading: HashSet::new(),
@@ -213,7 +245,10 @@ impl VasyanApp {
             search_results: Vec::new(),
             search_loading: false,
             queue: Vec::new(),
+            original_queue: Vec::new(),
             current_index: None,
+            repeat_mode: RepeatMode::Off,
+            is_shuffled: false,
             is_playing: false,
             is_buffering: false,
             volume: settings.volume.clamp(0.0, 1.0),
@@ -303,11 +338,50 @@ impl VasyanApp {
     }
 
     fn subscription(&self) -> Subscription<Message> {
+        let mut subs = vec![iced::keyboard::on_key_press(|key, modifiers| {
+            Some(Message::KeyPressed(key, modifiers))
+        })];
         if self.is_playing {
-            iced::time::every(Duration::from_millis(250)).map(|_| Message::Tick)
-        } else {
-            Subscription::none()
+            subs.push(iced::time::every(Duration::from_millis(250)).map(|_| Message::Tick));
         }
+        Subscription::batch(subs)
+    }
+
+    fn save_settings_state(&self) {
+        storage::save_settings(&storage::AppSettings {
+            volume: self.volume,
+            wave_vibe: self.wave_vibe.clone(),
+            preferred_platform: self.preferred_platform.clone(),
+            cache_max_mb: self.cache_max_mb,
+        });
+    }
+
+    fn seek_to(&mut self, target_ms: u64) -> Task<Message> {
+        self.position_ms = target_ms;
+        self.seek_preview_ms = target_ms;
+        if let Some(src) = self.active_stream.clone() {
+            let epoch = self.audio.next_epoch();
+            self.is_buffering = true;
+            let api = self.api.clone();
+            let engine = self.audio.clone();
+            let effective_vol = effective_audio_volume(self.volume, self.current_norm_gain);
+            return Task::perform(
+                async move {
+                    let res = play_from_source(
+                        api.http().clone(),
+                        engine,
+                        &src,
+                        epoch,
+                        target_ms,
+                        effective_vol,
+                    )
+                    .await;
+                    (epoch, res)
+                },
+                |(epoch, result)| Message::SeekFinished { epoch, result },
+            );
+        }
+        Task::none()
     }
 
     fn maybe_refill_wave(&mut self, index: usize) -> Task<Message> {
@@ -348,13 +422,69 @@ impl VasyanApp {
         let user_vol = self.volume;
         let track_dur = track.duration_ms;
         let track_cover = track.cover.as_ref().and_then(|c| c.url.clone());
+        let track_id = track.id.clone();
+        let preferred_platform = self.preferred_platform.clone();
+        let cache_max_mb = self.cache_max_mb;
+        let known_loudness = self.loudness_map.get(&track.id).copied();
 
         let play_task = Task::perform(
             async move {
-                let resolved = match api.resolve_stream(&track).await {
+                let cached_opt = tokio::task::spawn_blocking({
+                    let id = track_id.clone();
+                    move || storage::load_cached_audio(&id)
+                })
+                .await
+                .ok()
+                .flatten();
+
+                if let Some(cached_bytes) = cached_opt {
+                    let norm_gain = normalization_gain(known_loudness);
+                    let effective_vol = effective_audio_volume(user_vol, norm_gain);
+                    match play_cached_bytes(engine.clone(), cached_bytes, epoch, effective_vol, track_dur).await {
+                        Ok((src, resolved_dur, measured)) => {
+                            let final_measured = if known_loudness.is_none() {
+                                if let Some(db) = measured {
+                                    let rep_api = api.clone();
+                                    let rep_id = track_id.clone();
+                                    tokio::spawn(async move {
+                                        rep_api.report_track_loudness(&rep_id, db).await;
+                                    });
+                                }
+                                measured
+                            } else {
+                                None
+                            };
+                            return (
+                                epoch,
+                                track_id,
+                                "CACHE".to_string(),
+                                normalization_gain(known_loudness.or(measured)),
+                                resolved_dur.max(track_dur),
+                                Some(src),
+                                final_measured,
+                                Ok(()),
+                            );
+                        }
+                        Err(e) => {
+                            logger::log("cache", format!("Cached decode failed ({track_id}): {e}"));
+                        }
+                    }
+                }
+
+                let resolved = resolve_with_priority(&api, &track, &preferred_platform).await;
+                let resolved = match resolved {
                     Ok(s) => s,
                     Err(e) => {
-                        return (epoch, String::new(), 0.90_f32, track_dur, None, Err(e));
+                        return (
+                            epoch,
+                            track_id,
+                            String::new(),
+                            0.90_f32,
+                            track_dur,
+                            None,
+                            None,
+                            Err(e),
+                        );
                     }
                 };
                 let source_label = if resolved.source == "soundcloud" {
@@ -362,8 +492,10 @@ impl VasyanApp {
                 } else {
                     "YT".to_string()
                 };
-                let norm_gain = normalization_gain(resolved.loudness_db);
+                let initial_loudness = resolved.loudness_db.or(known_loudness);
+                let norm_gain = normalization_gain(initial_loudness);
                 let effective_vol = effective_audio_volume(user_vol, norm_gain);
+                let resolved_loudness = resolved.loudness_db;
                 match prepare_and_play(
                     api.http().clone(),
                     engine,
@@ -374,24 +506,66 @@ impl VasyanApp {
                 )
                 .await
                 {
-                    Ok((src, resolved_dur)) => (
+                    Ok((src, resolved_dur, measured, prog_bytes)) => {
+                        if let Some(bytes) = prog_bytes {
+                            let save_id = track_id.clone();
+                            tokio::task::spawn_blocking(move || {
+                                storage::save_cached_audio(&save_id, &bytes, cache_max_mb);
+                            });
+                        }
+                        let store_db = if initial_loudness.is_some() {
+                            resolved_loudness
+                        } else {
+                            if let Some(db) = measured {
+                                let rep_api = api.clone();
+                                let rep_id = track_id.clone();
+                                tokio::spawn(async move {
+                                    rep_api.report_track_loudness(&rep_id, db).await;
+                                });
+                            }
+                            measured
+                        };
+                        (
+                            epoch,
+                            track_id,
+                            source_label,
+                            norm_gain,
+                            resolved_dur.max(track_dur),
+                            Some(src),
+                            store_db,
+                            Ok(()),
+                        )
+                    }
+                    Err(e) => (
                         epoch,
+                        track_id,
                         source_label,
                         norm_gain,
-                        resolved_dur.max(track_dur),
-                        Some(src),
-                        Ok(()),
+                        track_dur,
+                        None,
+                        None,
+                        Err(e),
                     ),
-                    Err(e) => (epoch, source_label, norm_gain, track_dur, None, Err(e)),
                 }
             },
-            |(epoch, source_label, norm_gain, duration_ms, active_stream, result)| {
+            |(
+                epoch,
+                track_id,
+                source_label,
+                norm_gain,
+                duration_ms,
+                active_stream,
+                measured_loudness_db,
+                result,
+            )| {
                 Message::StreamStarted {
                     epoch,
+                    track_id,
                     source_label,
                     norm_gain,
                     duration_ms,
                     active_stream,
+                    measured_loudness_db,
                     result,
                 }
             },
@@ -454,6 +628,7 @@ impl VasyanApp {
             Message::LogoutFinished => {
                 self.session = None;
                 self.queue.clear();
+                self.original_queue.clear();
                 self.current_index = None;
                 self.is_playing = false;
                 self.is_buffering = false;
@@ -463,6 +638,7 @@ impl VasyanApp {
                 self.is_seeking = false;
                 self.is_wave_active = false;
                 self.wave_refilling = false;
+                self.is_shuffled = false;
                 self.liked_ids.clear();
                 self.liked_tracks.clear();
                 self.playlists.clear();
@@ -475,6 +651,9 @@ impl VasyanApp {
                 self.active_tab = tab;
                 if tab == Tab::Debug {
                     self.debug_logs = logger::snapshot();
+                }
+                if tab == Tab::Settings {
+                    self.cache_stats = storage::audio_cache_stats();
                 }
                 if tab == Tab::Library && self.liked_tracks.is_empty() && !self.library_loading {
                     self.library_loading = true;
@@ -623,10 +802,7 @@ impl VasyanApp {
             }
             Message::SelectWaveVibe(vibe) => {
                 self.wave_vibe = vibe;
-                storage::save_settings(&storage::AppSettings {
-                    volume: self.volume,
-                    wave_vibe: self.wave_vibe.clone(),
-                });
+                self.save_settings_state();
                 Task::none()
             }
             Message::CoverLoaded(url, handle_opt) => {
@@ -687,6 +863,8 @@ impl VasyanApp {
             }
             Message::WaveLoaded(res) => match res {
                 Ok(tracks) if !tracks.is_empty() => {
+                    self.is_shuffled = false;
+                    self.original_queue = tracks.clone();
                     self.queue = tracks;
                     self.play_index(0)
                 }
@@ -708,6 +886,7 @@ impl VasyanApp {
                         self.queue.iter().map(|t| t.id.clone()).collect();
                     for t in tracks {
                         if existing.insert(t.id.clone()) {
+                            self.original_queue.push(t.clone());
                             self.queue.push(t);
                         }
                     }
@@ -720,15 +899,19 @@ impl VasyanApp {
                 }
                 self.is_wave_active = false;
                 self.wave_refilling = false;
+                self.is_shuffled = false;
+                self.original_queue = tracks.clone();
                 self.queue = tracks;
                 self.play_index(idx.min(self.queue.len() - 1))
             }
             Message::StreamStarted {
                 epoch,
+                track_id,
                 source_label,
                 norm_gain,
                 duration_ms,
                 active_stream,
+                measured_loudness_db,
                 result,
             } => {
                 if epoch != self.audio.current_epoch() {
@@ -740,12 +923,24 @@ impl VasyanApp {
                         self.is_playing = true;
                         self.active_source = Some(source_label);
                         self.current_norm_gain = norm_gain;
+                        if let Some(db) = measured_loudness_db {
+                            self.loudness_map.insert(track_id, db);
+                            storage::save_loudness_map(&self.loudness_map);
+                            let updated_norm = normalization_gain(Some(db));
+                            if (updated_norm - self.current_norm_gain).abs() > 0.01 {
+                                self.current_norm_gain = updated_norm;
+                                self.audio.set_volume(effective_audio_volume(
+                                    self.volume,
+                                    self.current_norm_gain,
+                                ));
+                            }
+                        }
                         if duration_ms > 0 {
                             self.duration_ms = duration_ms;
                         }
                         self.active_stream = active_stream;
                         self.player_error = None;
-                        logger::log("player", format!("StreamStarted OK (norm={norm_gain:.2})"));
+                        logger::log("player", format!("StreamStarted OK (norm={:.2})", self.current_norm_gain));
                     }
                     Err(err) => {
                         self.is_playing = false;
@@ -775,30 +970,7 @@ impl VasyanApp {
             Message::SeekCommit => {
                 self.is_seeking = false;
                 let target_ms = self.seek_preview_ms;
-                self.position_ms = target_ms;
-                if let Some(src) = self.active_stream.clone() {
-                    let epoch = self.audio.next_epoch();
-                    self.is_buffering = true;
-                    let api = self.api.clone();
-                    let engine = self.audio.clone();
-                    let effective_vol = effective_audio_volume(self.volume, self.current_norm_gain);
-                    return Task::perform(
-                        async move {
-                            let res = play_from_source(
-                                api.http().clone(),
-                                engine,
-                                &src,
-                                epoch,
-                                target_ms,
-                                effective_vol,
-                            )
-                            .await;
-                            (epoch, res)
-                        },
-                        |(epoch, result)| Message::SeekFinished { epoch, result },
-                    );
-                }
-                Task::none()
+                self.seek_to(target_ms)
             }
             Message::SeekFinished { epoch, result } => {
                 if epoch != self.audio.current_epoch() {
@@ -832,9 +1004,15 @@ impl VasyanApp {
                 Task::none()
             }
             Message::NextTrack => {
-                if let Some(idx) = self.current_index {
+                if self.repeat_mode == RepeatMode::One {
+                    if let Some(idx) = self.current_index {
+                        return self.play_index(idx);
+                    }
+                } else if let Some(idx) = self.current_index {
                     if idx + 1 < self.queue.len() {
                         return self.play_index(idx + 1);
+                    } else if self.repeat_mode == RepeatMode::All && !self.queue.is_empty() {
+                        return self.play_index(0);
                     }
                 }
                 self.is_playing = false;
@@ -847,6 +1025,118 @@ impl VasyanApp {
                 }
                 Task::none()
             }
+            Message::ToggleShuffle => {
+                if self.queue.is_empty() {
+                    return Task::none();
+                }
+                if !self.is_shuffled {
+                    self.original_queue = self.queue.clone();
+                    let cur_track = self.current_index.and_then(|i| self.queue.get(i).cloned());
+                    let cur_id = cur_track.as_ref().map(|t| t.id.clone());
+                    let mut rest: Vec<Track> = self
+                        .queue
+                        .iter()
+                        .filter(|t| cur_id.as_ref() != Some(&t.id))
+                        .cloned()
+                        .collect();
+                    let mut seed = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_nanos() as u64)
+                        .unwrap_or(0x9E37_79B9_7F4A_7C15)
+                        | 1;
+                    for i in (1..rest.len()).rev() {
+                        seed ^= seed << 13;
+                        seed ^= seed >> 7;
+                        seed ^= seed << 17;
+                        let j = (seed as usize) % (i + 1);
+                        rest.swap(i, j);
+                    }
+                    let mut new_queue = Vec::with_capacity(self.queue.len());
+                    if let Some(cur) = cur_track {
+                        new_queue.push(cur);
+                        self.current_index = Some(0);
+                    }
+                    new_queue.extend(rest);
+                    self.queue = new_queue;
+                    self.is_shuffled = true;
+                } else {
+                    let cur_id = self
+                        .current_index
+                        .and_then(|i| self.queue.get(i))
+                        .map(|t| t.id.clone());
+                    self.queue = self.original_queue.clone();
+                    self.current_index =
+                        cur_id.and_then(|cid| self.queue.iter().position(|t| t.id == cid));
+                    self.is_shuffled = false;
+                }
+                Task::none()
+            }
+            Message::CycleRepeat => {
+                self.repeat_mode = match self.repeat_mode {
+                    RepeatMode::Off => RepeatMode::All,
+                    RepeatMode::All => RepeatMode::One,
+                    RepeatMode::One => RepeatMode::Off,
+                };
+                Task::none()
+            }
+            Message::JumpToQueueIndex(idx) => {
+                if idx < self.queue.len() {
+                    return self.play_index(idx);
+                }
+                Task::none()
+            }
+            Message::ClearQueue => {
+                self.audio.stop();
+                self.queue.clear();
+                self.original_queue.clear();
+                self.current_index = None;
+                self.is_playing = false;
+                self.is_buffering = false;
+                self.active_stream = None;
+                self.active_source = None;
+                self.position_ms = 0;
+                self.duration_ms = 0;
+                self.is_shuffled = false;
+                self.is_wave_active = false;
+                Task::none()
+            }
+            Message::SetPreferredPlatform(p) => {
+                self.preferred_platform = p;
+                self.save_settings_state();
+                Task::none()
+            }
+            Message::ClearAudioCache => {
+                storage::clear_audio_cache();
+                self.cache_stats = storage::audio_cache_stats();
+                Task::none()
+            }
+            Message::KeyPressed(key, modifiers) => {
+                if self.session.is_none() {
+                    return Task::none();
+                }
+                if modifiers.control() {
+                    match key {
+                        Key::Named(Named::ArrowRight) => return self.update(Message::NextTrack),
+                        Key::Named(Named::ArrowLeft) => return self.update(Message::PrevTrack),
+                        _ => {}
+                    }
+                }
+                if self.active_tab != Tab::Search {
+                    match key {
+                        Key::Named(Named::Space) => return self.update(Message::TogglePlayPause),
+                        Key::Named(Named::ArrowRight) => {
+                            let target = (self.position_ms + 5000).min(self.duration_ms);
+                            return self.seek_to(target);
+                        }
+                        Key::Named(Named::ArrowLeft) => {
+                            let target = self.position_ms.saturating_sub(5000);
+                            return self.seek_to(target);
+                        }
+                        _ => {}
+                    }
+                }
+                Task::none()
+            }
             Message::VolumeChanged(v) => {
                 self.volume = v.clamp(0.0, 1.0);
                 self.audio
@@ -854,10 +1144,7 @@ impl VasyanApp {
                 Task::none()
             }
             Message::VolumeCommit => {
-                storage::save_settings(&storage::AppSettings {
-                    volume: self.volume,
-                    wave_vibe: self.wave_vibe.clone(),
-                });
+                self.save_settings_state();
                 Task::none()
             }
             Message::RefreshLogs => {
@@ -882,6 +1169,8 @@ impl VasyanApp {
             Tab::Home => self.view_home(),
             Tab::Search => self.view_search(),
             Tab::Library => self.view_library(),
+            Tab::Queue => self.view_queue(),
+            Tab::Settings => self.view_settings(),
             Tab::Debug => self.view_debug(),
         };
         let player_bar = self.view_player_bar();
@@ -991,6 +1280,8 @@ impl VasyanApp {
             nav_btn("Главная", Tab::Home),
             nav_btn("Поиск", Tab::Search),
             nav_btn("Медиатека", Tab::Library),
+            nav_btn("Очередь", Tab::Queue),
+            nav_btn("Настройки", Tab::Settings),
             nav_btn("Дебаг", Tab::Debug),
             button(
                 container(text("Моя волна").size(14).color(BTN_PRIMARY_TEXT))
@@ -1365,6 +1656,175 @@ impl VasyanApp {
         .into()
     }
 
+    fn view_queue(&self) -> Element<'_, Message> {
+        let header = row![
+            column![
+                text("Очередь воспроизведения").size(22).color(TEXT_PRIMARY),
+                text(format!("{} треков", self.queue.len()))
+                    .size(12)
+                    .color(TEXT_SECONDARY),
+            ]
+            .spacing(2),
+            horizontal_space(),
+            button(text("Очистить").size(13).color(TEXT_SECONDARY))
+                .on_press(Message::ClearQueue)
+                .padding(Padding::from([8, 14]))
+                .style(card_btn),
+        ]
+        .align_y(Alignment::Center);
+
+        let mut list = column![].spacing(6);
+        if self.queue.is_empty() {
+            list = list.push(text("Очередь пуста").size(14).color(TEXT_SECONDARY));
+        } else {
+            for (idx, track) in self.queue.iter().enumerate() {
+                list = list.push(self.render_track_row(
+                    track,
+                    Message::JumpToQueueIndex(idx),
+                    self.current_index == Some(idx),
+                ));
+            }
+        }
+
+        column![
+            container(header).padding(Padding {
+                top: 24.0,
+                right: 24.0,
+                bottom: 12.0,
+                left: 24.0,
+            }),
+            scrollable(
+                container(list).padding(Padding {
+                    top: 0.0,
+                    right: 24.0,
+                    bottom: 24.0,
+                    left: 24.0,
+                }),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill),
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+    }
+
+    fn view_settings(&self) -> Element<'_, Message> {
+        let platforms = [
+            ("youtube", "YouTube"),
+            ("auto", "Авто"),
+            ("soundcloud", "SoundCloud"),
+        ];
+        let mut platform_row = row![].spacing(8);
+        for (id, label) in platforms {
+            let selected = self.preferred_platform == id;
+            platform_row = platform_row.push(
+                button(text(label).size(13).color(if selected {
+                    BTN_PRIMARY_TEXT
+                } else {
+                    TEXT_PRIMARY
+                }))
+                .on_press(Message::SetPreferredPlatform(id.to_string()))
+                .padding(Padding::from([9, 16]))
+                .style(move |_, status| {
+                    let bg = if selected {
+                        BTN_PRIMARY_BG
+                    } else if matches!(status, button::Status::Hovered) {
+                        FILL_HOVER
+                    } else {
+                        FILL
+                    };
+                    button::Style {
+                        background: Some(Background::Color(bg)),
+                        text_color: if selected {
+                            BTN_PRIMARY_TEXT
+                        } else {
+                            TEXT_PRIMARY
+                        },
+                        border: Border {
+                            radius: 999.0.into(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }
+                }),
+            );
+        }
+
+        let source_card = container(
+            column![
+                text("Приоритет источника").size(16).color(TEXT_PRIMARY),
+                text("YouTube (128–256 kbps AAC) напрямую или запасной SoundCloud через воркер")
+                    .size(12)
+                    .color(TEXT_SECONDARY),
+                platform_row,
+            ]
+            .spacing(10),
+        )
+        .width(Length::Fill)
+        .padding(18)
+        .style(|_| panel_style(BG_PANEL, 14.0));
+
+        let (cache_count, cache_bytes) = self.cache_stats;
+        let cache_mb = (cache_bytes as f64) / (1024.0 * 1024.0);
+        let cache_card = container(
+            row![
+                column![
+                    text("Кэш аудио").size(16).color(TEXT_PRIMARY),
+                    text(format!(
+                        "{cache_count} треков · {cache_mb:.1} МБ / {} МБ",
+                        self.cache_max_mb
+                    ))
+                    .size(12)
+                    .color(TEXT_SECONDARY),
+                ]
+                .spacing(4),
+                horizontal_space(),
+                button(text("Очистить кэш").size(13).color(TEXT_PRIMARY))
+                    .on_press(Message::ClearAudioCache)
+                    .padding(Padding::from([9, 16]))
+                    .style(card_btn),
+            ]
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .padding(18)
+        .style(|_| panel_style(BG_PANEL, 14.0));
+
+        let hotkeys_card = container(
+            column![
+                text("Горячие клавиши").size(16).color(TEXT_PRIMARY),
+                text("Space — пауза / воспроизведение (вне поля поиска)")
+                    .size(13)
+                    .color(TEXT_SECONDARY),
+                text("← / → — перемотка на ±5 сек")
+                    .size(13)
+                    .color(TEXT_SECONDARY),
+                text("Ctrl + ← / Ctrl + → — предыдущий / следующий трек")
+                    .size(13)
+                    .color(TEXT_SECONDARY),
+            ]
+            .spacing(6),
+        )
+        .width(Length::Fill)
+        .padding(18)
+        .style(|_| panel_style(BG_PANEL, 14.0));
+
+        scrollable(
+            column![
+                text("Настройки").size(22).color(TEXT_PRIMARY),
+                source_card,
+                cache_card,
+                hotkeys_card,
+            ]
+            .spacing(14)
+            .padding(24),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+    }
+
     fn view_track_row<'a>(
         &self,
         track: &'a Track,
@@ -1376,6 +1836,15 @@ impl VasyanApp {
             .and_then(|i| self.queue.get(i))
             .map(|t| t.id == track.id)
             .unwrap_or(false);
+        self.render_track_row(track, Message::PlayQueue(source_list.to_vec(), index), is_active)
+    }
+
+    fn render_track_row<'a>(
+        &self,
+        track: &'a Track,
+        on_play: Message,
+        is_active: bool,
+    ) -> Element<'a, Message> {
         let is_liked = self.liked_ids.contains(&track.id);
         let cover_url = track.cover.as_ref().and_then(|c| c.url.as_deref());
 
@@ -1394,7 +1863,7 @@ impl VasyanApp {
         )
         .width(Length::Fill)
         .padding(Padding::from([8, 10]))
-        .on_press(Message::PlayQueue(source_list.to_vec(), index))
+        .on_press(on_play)
         .style(ghost_btn);
 
         let like_btn = button(
@@ -1453,7 +1922,43 @@ impl VasyanApp {
             "Играть"
         };
 
+        let repeat_label = match self.repeat_mode {
+            RepeatMode::Off => "Повтор",
+            RepeatMode::All => "Все",
+            RepeatMode::One => "1",
+        };
+        let repeat_active = self.repeat_mode != RepeatMode::Off;
+
         let controls = row![
+            button(text("Микс").size(11).color(if self.is_shuffled {
+                TEXT_PRIMARY
+            } else {
+                TEXT_TERTIARY
+            }))
+            .on_press(Message::ToggleShuffle)
+            .padding(Padding::from([6, 10]))
+            .style(move |_, status| {
+                let bg = if self.is_shuffled {
+                    FILL_HOVER
+                } else if matches!(status, button::Status::Hovered) {
+                    FILL
+                } else {
+                    Color::TRANSPARENT
+                };
+                button::Style {
+                    background: Some(Background::Color(bg)),
+                    text_color: if self.is_shuffled {
+                        TEXT_PRIMARY
+                    } else {
+                        TEXT_TERTIARY
+                    },
+                    border: Border {
+                        radius: 8.0.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }
+            }),
             button(text("<<").size(13).color(TEXT_PRIMARY))
                 .on_press(Message::PrevTrack)
                 .padding(Padding::from([8, 12]))
@@ -1466,6 +1971,35 @@ impl VasyanApp {
                 .on_press(Message::NextTrack)
                 .padding(Padding::from([8, 12]))
                 .style(ghost_btn),
+            button(text(repeat_label).size(11).color(if repeat_active {
+                TEXT_PRIMARY
+            } else {
+                TEXT_TERTIARY
+            }))
+            .on_press(Message::CycleRepeat)
+            .padding(Padding::from([6, 10]))
+            .style(move |_, status| {
+                let bg = if repeat_active {
+                    FILL_HOVER
+                } else if matches!(status, button::Status::Hovered) {
+                    FILL
+                } else {
+                    Color::TRANSPARENT
+                };
+                button::Style {
+                    background: Some(Background::Color(bg)),
+                    text_color: if repeat_active {
+                        TEXT_PRIMARY
+                    } else {
+                        TEXT_TERTIARY
+                    },
+                    border: Border {
+                        radius: 8.0.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }
+            }),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
@@ -1570,6 +2104,43 @@ impl VasyanApp {
                 ..Default::default()
             })
             .into()
+    }
+}
+
+async fn resolve_with_priority(
+    api: &LinerApi,
+    track: &models::Track,
+    preferred_platform: &str,
+) -> Result<models::ResolvedRelayStream, String> {
+    let allow_direct_yt = !track.id.starts_with("sp:") && !track.id.starts_with("sc:");
+    if !allow_direct_yt {
+        return api.resolve_stream(track).await;
+    }
+
+    match preferred_platform {
+        "youtube" => match innertube::resolve_youtube_audio(api.http(), &track.id).await {
+            Ok(yt) => Ok(yt),
+            Err(yt_err) => {
+                logger::log("resolve", format!("YouTube fallback to relay: {yt_err}"));
+                api.resolve_stream(track).await
+            }
+        },
+        "soundcloud" => match api.resolve_stream(track).await {
+            Ok(sc) => Ok(sc),
+            Err(sc_err) => {
+                logger::log("resolve", format!("Relay fallback to YouTube: {sc_err}"));
+                innertube::resolve_youtube_audio(api.http(), &track.id).await
+            }
+        },
+        _ => match tokio::time::timeout(
+            Duration::from_millis(2500),
+            innertube::resolve_youtube_audio(api.http(), &track.id),
+        )
+        .await
+        {
+            Ok(Ok(yt)) => Ok(yt),
+            _ => api.resolve_stream(track).await,
+        },
     }
 }
 
