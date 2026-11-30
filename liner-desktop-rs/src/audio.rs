@@ -1,3 +1,4 @@
+use crate::logger;
 use crate::models::ResolvedRelayStream;
 use reqwest::Client;
 use rodio::{Decoder, OutputStream, Sink};
@@ -12,6 +13,7 @@ enum AudioCmd {
         epoch: u64,
         first_chunk: Vec<u8>,
         volume: f32,
+        reply: mpsc::Sender<Result<(), String>>,
     },
     AppendChunk {
         epoch: u64,
@@ -21,6 +23,21 @@ enum AudioCmd {
     Resume,
     Stop,
     SetVolume(f32),
+}
+
+fn decode_chunk(bytes: Vec<u8>) -> Result<Decoder<Cursor<Vec<u8>>>, String> {
+    let len = bytes.len();
+    let head: Vec<String> = bytes.iter().take(12).map(|b| format!("{b:02X}")).collect();
+    match Decoder::new(Cursor::new(bytes.clone())) {
+        Ok(src) => Ok(src),
+        Err(e1) => match Decoder::new_mp4(Cursor::new(bytes), rodio::decoder::Mp4Type::Mp4) {
+            Ok(src) => Ok(src),
+            Err(e2) => Err(format!(
+                "Decoder failed (len={len}, head={}): auto={e1}; mp4={e2}",
+                head.join(" ")
+            )),
+        },
+    }
 }
 
 #[derive(Clone)]
@@ -38,8 +55,20 @@ impl AudioEngine {
         let queued_len_thread = Arc::clone(&queued_len);
 
         thread::spawn(move || {
-            let Ok((_stream, stream_handle)) = OutputStream::try_default() else {
-                return;
+            let (_stream, stream_handle) = match OutputStream::try_default() {
+                Ok(pair) => {
+                    logger::log("audio", "Audio OutputStream initialized OK");
+                    pair
+                }
+                Err(e) => {
+                    logger::log("audio", format!("OutputStream::try_default FAILED: {e}"));
+                    while let Ok(cmd) = rx.recv() {
+                        if let AudioCmd::StartTrack { reply, .. } = cmd {
+                            let _ = reply.send(Err(format!("Аудиоустройство недоступно: {e}")));
+                        }
+                    }
+                    return;
+                }
             };
             let mut sink: Option<Sink> = None;
             let mut active_epoch: u64 = 0;
@@ -51,18 +80,42 @@ impl AudioEngine {
                             epoch,
                             first_chunk,
                             volume,
+                            reply,
                         } => {
                             if let Some(old) = sink.take() {
                                 old.stop();
                             }
                             active_epoch = epoch;
-                            if let Ok(new_sink) = Sink::try_new(&stream_handle) {
-                                new_sink.set_volume(volume.clamp(0.0, 1.0));
-                                if let Ok(src) = Decoder::new(Cursor::new(first_chunk)) {
-                                    new_sink.append(src);
-                                    new_sink.play();
-                                    queued_len_thread.store(new_sink.len(), Ordering::Relaxed);
-                                    sink = Some(new_sink);
+                            match Sink::try_new(&stream_handle) {
+                                Ok(new_sink) => {
+                                    new_sink.set_volume(volume.clamp(0.0, 1.0));
+                                    match decode_chunk(first_chunk) {
+                                        Ok(src) => {
+                                            new_sink.append(src);
+                                            new_sink.play();
+                                            queued_len_thread
+                                                .store(new_sink.len(), Ordering::Relaxed);
+                                            logger::log(
+                                                "audio",
+                                                format!(
+                                                    "Sink playing epoch={epoch} vol={:.2} queue={}",
+                                                    volume,
+                                                    new_sink.len()
+                                                ),
+                                            );
+                                            sink = Some(new_sink);
+                                            let _ = reply.send(Ok(()));
+                                        }
+                                        Err(err) => {
+                                            logger::log("audio", &err);
+                                            let _ = reply.send(Err(err));
+                                        }
+                                    }
+                                }
+                                Err(e) => {
+                                    let msg = format!("Sink::try_new failed: {e}");
+                                    logger::log("audio", &msg);
+                                    let _ = reply.send(Err(msg));
                                 }
                             }
                         }
@@ -71,9 +124,14 @@ impl AudioEngine {
                                 continue;
                             }
                             if let Some(ref s) = sink {
-                                if let Ok(src) = Decoder::new(Cursor::new(chunk)) {
-                                    s.append(src);
-                                    queued_len_thread.store(s.len(), Ordering::Relaxed);
+                                match decode_chunk(chunk) {
+                                    Ok(src) => {
+                                        s.append(src);
+                                        queued_len_thread.store(s.len(), Ordering::Relaxed);
+                                    }
+                                    Err(err) => {
+                                        logger::log("audio", format!("AppendChunk err: {err}"));
+                                    }
                                 }
                             }
                         }
@@ -128,12 +186,24 @@ impl AudioEngine {
         self.epoch.load(Ordering::SeqCst)
     }
 
-    pub fn start_with_chunk(&self, epoch: u64, first_chunk: Vec<u8>, volume: f32) {
-        let _ = self.tx.send(AudioCmd::StartTrack {
-            epoch,
-            first_chunk,
-            volume,
-        });
+    pub fn start_with_chunk(
+        &self,
+        epoch: u64,
+        first_chunk: Vec<u8>,
+        volume: f32,
+    ) -> Result<(), String> {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.tx
+            .send(AudioCmd::StartTrack {
+                epoch,
+                first_chunk,
+                volume,
+                reply: reply_tx,
+            })
+            .map_err(|_| "Аудиопоток остановлен".to_string())?;
+        reply_rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "Таймаут запуска декодера".to_string())?
     }
 
     pub fn append_chunk(&self, epoch: u64, chunk: Vec<u8>) {
@@ -172,6 +242,13 @@ pub async fn stream_into_engine(
     epoch: u64,
     effective_volume: f32,
 ) -> Result<(), String> {
+    logger::log(
+        "stream",
+        format!(
+            "Start stream epoch={epoch} is_hls={} source={} url={}",
+            stream.is_hls, stream.source, stream.url
+        ),
+    );
     if !stream.is_hls {
         let bytes = client
             .get(&stream.url)
@@ -185,11 +262,11 @@ pub async fn stream_into_engine(
             .map_err(|e| format!("Ошибка чтения потока: {e}"))?
             .to_vec();
 
+        logger::log("stream", format!("Downloaded progressive {} bytes", bytes.len()));
         if engine.current_epoch() != epoch {
             return Ok(());
         }
-        engine.start_with_chunk(epoch, bytes, effective_volume);
-        return Ok(());
+        return engine.start_with_chunk(epoch, bytes, effective_volume);
     }
 
     let playlist = client
@@ -259,10 +336,19 @@ pub async fn stream_into_engine(
     }
     first_bytes.extend_from_slice(&first_seg);
 
+    logger::log(
+        "stream",
+        format!(
+            "HLS ready: init={} bytes, seg0={} bytes, total_segs={}",
+            init_bytes.as_ref().map_or(0, |b| b.len()),
+            first_seg.len(),
+            segments.len()
+        ),
+    );
     if engine.current_epoch() != epoch {
         return Ok(());
     }
-    engine.start_with_chunk(epoch, first_bytes, effective_volume);
+    engine.start_with_chunk(epoch, first_bytes, effective_volume)?;
 
     let rest = segments.into_iter().skip(1).collect::<Vec<_>>();
     tokio::spawn(async move {

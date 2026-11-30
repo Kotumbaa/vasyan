@@ -2,6 +2,7 @@
 
 mod api;
 mod audio;
+mod logger;
 mod models;
 mod storage;
 
@@ -38,6 +39,7 @@ enum Tab {
     Home,
     Search,
     Library,
+    Debug,
 }
 
 #[derive(Debug, Clone)]
@@ -76,6 +78,8 @@ enum Message {
     NextTrack,
     PrevTrack,
     VolumeChanged(f32),
+    RefreshLogs,
+    ClearLogs,
 }
 
 struct VasyanApp {
@@ -112,6 +116,7 @@ struct VasyanApp {
     current_norm_gain: f32,
     active_source: Option<String>,
     player_error: Option<String>,
+    debug_logs: Vec<String>,
 }
 
 impl VasyanApp {
@@ -147,6 +152,7 @@ impl VasyanApp {
             current_norm_gain: 0.90,
             active_source: None,
             player_error: None,
+            debug_logs: logger::snapshot(),
         };
 
         let init_task = if is_logged_in {
@@ -188,6 +194,7 @@ impl VasyanApp {
         self.is_buffering = true;
         self.is_playing = false;
         self.player_error = None;
+        logger::log("player", format!("play_index({index}): {} — {}", track.artist_names(), track.title));
 
         let epoch = self.audio.next_epoch();
         let api = self.api.clone();
@@ -284,6 +291,9 @@ impl VasyanApp {
             }
             Message::SelectTab(tab) => {
                 self.active_tab = tab;
+                if tab == Tab::Debug {
+                    self.debug_logs = logger::snapshot();
+                }
                 if tab == Tab::Library && self.liked_tracks.is_empty() && !self.library_loading {
                     self.library_loading = true;
                     return Self::load_library_task(self.api.clone());
@@ -373,11 +383,16 @@ impl VasyanApp {
                         self.active_source = Some(source_label);
                         self.current_norm_gain = norm_gain;
                         self.player_error = None;
+                        logger::log("player", format!("StreamStarted OK (norm={norm_gain:.2})"));
                     }
                     Err(err) => {
                         self.is_playing = false;
+                        logger::log("player", format!("StreamStarted ERROR: {err}"));
                         self.player_error = Some(err);
                     }
+                }
+                if self.active_tab == Tab::Debug {
+                    self.debug_logs = logger::snapshot();
                 }
                 Task::none()
             }
@@ -415,6 +430,15 @@ impl VasyanApp {
                     .set_volume((self.volume * self.current_norm_gain).clamp(0.0, 1.0));
                 Task::none()
             }
+            Message::RefreshLogs => {
+                self.debug_logs = logger::snapshot();
+                Task::none()
+            }
+            Message::ClearLogs => {
+                logger::clear();
+                self.debug_logs.clear();
+                Task::none()
+            }
         }
     }
 
@@ -428,6 +452,7 @@ impl VasyanApp {
             Tab::Home => self.view_home(),
             Tab::Search => self.view_search(),
             Tab::Library => self.view_library(),
+            Tab::Debug => self.view_debug(),
         };
         let player_bar = self.view_player_bar();
 
@@ -536,6 +561,7 @@ impl VasyanApp {
             nav_btn("Главная", Tab::Home),
             nav_btn("Поиск", Tab::Search),
             nav_btn("Медиатека", Tab::Library),
+            nav_btn("Дебаг", Tab::Debug),
             button(
                 container(text("Моя волна").size(14).color(BTN_PRIMARY_TEXT))
                     .width(Length::Fill)
@@ -722,6 +748,62 @@ impl VasyanApp {
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
+    }
+
+    fn view_debug(&self) -> Element<'_, Message> {
+        let header = row![
+            text("Дебаг-лог").size(22).color(TEXT_PRIMARY),
+            horizontal_space(),
+            button(text("Обновить").size(13).color(TEXT_PRIMARY))
+                .on_press(Message::RefreshLogs)
+                .padding(Padding::from([8, 14]))
+                .style(card_btn),
+            button(text("Очистить").size(13).color(TEXT_SECONDARY))
+                .on_press(Message::ClearLogs)
+                .padding(Padding::from([8, 14]))
+                .style(ghost_btn),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+
+        let mut lines = column![].spacing(4);
+        if self.debug_logs.is_empty() {
+            lines = lines.push(
+                text("Лог пуст. Запусти трек и нажми «Обновить».")
+                    .size(13)
+                    .color(TEXT_SECONDARY),
+            );
+        } else {
+            for line in self.debug_logs.iter().rev() {
+                lines = lines.push(text(line).size(12).color(TEXT_PRIMARY));
+            }
+        }
+
+        column![
+            container(header).padding(Padding {
+                top: 24.0,
+                right: 24.0,
+                bottom: 12.0,
+                left: 24.0,
+            }),
+            scrollable(
+                container(lines)
+                    .width(Length::Fill)
+                    .padding(16)
+                    .style(|_| panel_style(BG_PANEL, 12.0)),
+            )
+            .height(Length::Fill)
+            .width(Length::Fill),
+        ]
+        .padding(Padding {
+            top: 0.0,
+            right: 24.0,
+            bottom: 24.0,
+            left: 24.0,
+        })
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
     }
 
     fn view_track_row<'a>(
