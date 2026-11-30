@@ -817,7 +817,7 @@ impl VasyanApp {
                 .color(TEXT_SECONDARY)
                 .width(36),
             slider(0.0..=1.0, self.volume, Message::VolumeChanged)
-                .step(0.01)
+                .step(0.01_f32)
                 .width(120),
         ]
         .spacing(8)

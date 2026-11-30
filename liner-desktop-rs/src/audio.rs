@@ -2,9 +2,10 @@ use crate::models::ResolvedRelayStream;
 use reqwest::Client;
 use rodio::{Decoder, OutputStream, Sink};
 use std::io::Cursor;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread;
+use std::time::Duration;
 
 enum AudioCmd {
     StartTrack {
@@ -26,12 +27,15 @@ enum AudioCmd {
 pub struct AudioEngine {
     tx: mpsc::Sender<AudioCmd>,
     epoch: Arc<AtomicU64>,
+    queued_len: Arc<AtomicUsize>,
 }
 
 impl AudioEngine {
     pub fn new() -> Self {
         let (tx, rx) = mpsc::channel::<AudioCmd>();
         let epoch = Arc::new(AtomicU64::new(0));
+        let queued_len = Arc::new(AtomicUsize::new(0));
+        let queued_len_thread = Arc::clone(&queued_len);
 
         thread::spawn(move || {
             let Ok((_stream, stream_handle)) = OutputStream::try_default() else {
@@ -40,62 +44,80 @@ impl AudioEngine {
             let mut sink: Option<Sink> = None;
             let mut active_epoch: u64 = 0;
 
-            while let Ok(cmd) = rx.recv() {
-                match cmd {
-                    AudioCmd::StartTrack {
-                        epoch,
-                        first_chunk,
-                        volume,
-                    } => {
-                        if let Some(old) = sink.take() {
-                            old.stop();
-                        }
-                        active_epoch = epoch;
-                        if let Ok(new_sink) = Sink::try_new(&stream_handle) {
-                            new_sink.set_volume(volume.clamp(0.0, 1.0));
-                            if let Ok(src) = Decoder::new(Cursor::new(first_chunk)) {
-                                new_sink.append(src);
-                                new_sink.play();
-                                sink = Some(new_sink);
+            loop {
+                match rx.recv_timeout(Duration::from_millis(200)) {
+                    Ok(cmd) => match cmd {
+                        AudioCmd::StartTrack {
+                            epoch,
+                            first_chunk,
+                            volume,
+                        } => {
+                            if let Some(old) = sink.take() {
+                                old.stop();
+                            }
+                            active_epoch = epoch;
+                            if let Ok(new_sink) = Sink::try_new(&stream_handle) {
+                                new_sink.set_volume(volume.clamp(0.0, 1.0));
+                                if let Ok(src) = Decoder::new(Cursor::new(first_chunk)) {
+                                    new_sink.append(src);
+                                    new_sink.play();
+                                    queued_len_thread.store(new_sink.len(), Ordering::Relaxed);
+                                    sink = Some(new_sink);
+                                }
                             }
                         }
-                    }
-                    AudioCmd::AppendChunk { epoch, chunk } => {
-                        if epoch != active_epoch {
-                            continue;
-                        }
-                        if let Some(ref s) = sink {
-                            if let Ok(src) = Decoder::new(Cursor::new(chunk)) {
-                                s.append(src);
+                        AudioCmd::AppendChunk { epoch, chunk } => {
+                            if epoch != active_epoch {
+                                continue;
+                            }
+                            if let Some(ref s) = sink {
+                                if let Ok(src) = Decoder::new(Cursor::new(chunk)) {
+                                    s.append(src);
+                                    queued_len_thread.store(s.len(), Ordering::Relaxed);
+                                }
                             }
                         }
-                    }
-                    AudioCmd::Pause => {
-                        if let Some(ref s) = sink {
-                            s.pause();
+                        AudioCmd::Pause => {
+                            if let Some(ref s) = sink {
+                                s.pause();
+                            }
                         }
-                    }
-                    AudioCmd::Resume => {
-                        if let Some(ref s) = sink {
-                            s.play();
+                        AudioCmd::Resume => {
+                            if let Some(ref s) = sink {
+                                s.play();
+                            }
                         }
-                    }
-                    AudioCmd::Stop => {
-                        active_epoch = 0;
-                        if let Some(old) = sink.take() {
-                            old.stop();
+                        AudioCmd::Stop => {
+                            active_epoch = 0;
+                            queued_len_thread.store(0, Ordering::Relaxed);
+                            if let Some(old) = sink.take() {
+                                old.stop();
+                            }
                         }
-                    }
-                    AudioCmd::SetVolume(vol) => {
-                        if let Some(ref s) = sink {
-                            s.set_volume(vol.clamp(0.0, 1.0));
+                        AudioCmd::SetVolume(vol) => {
+                            if let Some(ref s) = sink {
+                                s.set_volume(vol.clamp(0.0, 1.0));
+                            }
                         }
+                    },
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        let len = sink.as_ref().map(|s| s.len()).unwrap_or(0);
+                        queued_len_thread.store(len, Ordering::Relaxed);
                     }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             }
         });
 
-        Self { tx, epoch }
+        Self {
+            tx,
+            epoch,
+            queued_len,
+        }
+    }
+
+    pub fn queued_len(&self) -> usize {
+        self.queued_len.load(Ordering::Relaxed)
     }
 
     pub fn next_epoch(&self) -> u64 {
@@ -212,6 +234,9 @@ pub async fn stream_into_engine(
     let rest = segments.into_iter().skip(1).collect::<Vec<_>>();
     tokio::spawn(async move {
         for seg_url in rest {
+            while engine.current_epoch() == epoch && engine.queued_len() >= 2 {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
             if engine.current_epoch() != epoch {
                 break;
             }

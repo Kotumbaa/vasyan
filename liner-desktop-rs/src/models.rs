@@ -81,6 +81,7 @@ pub struct PopularTracksResponse {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DailyMixItem {
+    #[allow(dead_code)]
     pub id: String,
     pub title: String,
     #[serde(default)]
@@ -117,6 +118,7 @@ pub struct LikedTracksPage {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserPlaylist {
+    #[allow(dead_code)]
     pub id: String,
     pub title: String,
     #[serde(default)]
