@@ -11,6 +11,7 @@ import { isSavedTrack } from "@/shared/media/saved";
 import { pitchShifter } from "./pitchShifter";
 import { FLAT_EQ, isEqActive } from "./equalizer";
 import { resolvePlaybackStream, type PlaybackStream } from "./streamResolver";
+import { reportTrackLoudness, sampleTrackLoudnessDb } from "./loudnessSampler";
 import { logNowPlaying } from "./nowPlayingLog";
 import {
   downloadAudioBytes,
@@ -977,6 +978,31 @@ export class PlayerRuntime {
           180,
         );
         this.cacheAudioInBackground(track, stream, bgCacheController.signal);
+        if (
+          stream.loudnessDb === undefined &&
+          !this.trackLoudnessDb.has(track.id)
+        ) {
+          void sampleTrackLoudnessDb(
+            url,
+            stream.blob,
+            bgCacheController.signal,
+          ).then((sampled) => {
+            if (sampled === undefined) return;
+            this.rememberTrackLoudness(track.id, sampled);
+            if (
+              epoch === this.loadEpoch &&
+              this.currentTrackId === track.id &&
+              usePlayerStore.getState().status === "playing" &&
+              !this.audio.paused
+            ) {
+              this.fadeVolume(
+                this.effectiveVolume(usePlayerStore.getState().volume, track.id),
+                180,
+              );
+            }
+            void reportTrackLoudness(track.id, sampled);
+          });
+        }
       }
       logNowPlaying(track, false, audioStartLatencyMs);
 
