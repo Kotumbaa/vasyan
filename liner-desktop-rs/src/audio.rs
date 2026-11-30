@@ -2,7 +2,7 @@ use crate::logger;
 use crate::models::ResolvedRelayStream;
 use reqwest::Client;
 use rodio::buffer::SamplesBuffer;
-use rodio::{OutputStream, Sink};
+use rodio::{OutputStream, Sink, Source};
 use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
@@ -50,16 +50,15 @@ impl ActiveStreamSource {
 enum AudioCmd {
     StartTrack {
         epoch: u64,
-        first_chunk: Vec<u8>,
+        decoded: SamplesBuffer<f32>,
         volume: f32,
         base_pos_ms: u64,
-        skip_ms: u64,
         all_loaded: bool,
         reply: mpsc::Sender<Result<(), String>>,
     },
     AppendChunk {
         epoch: u64,
-        chunk: Vec<u8>,
+        decoded: SamplesBuffer<f32>,
     },
     MarkAllLoaded {
         epoch: u64,
@@ -68,6 +67,66 @@ enum AudioCmd {
     Resume,
     Stop,
     SetVolume(f32),
+}
+
+struct CountingSource {
+    inner: SamplesBuffer<f32>,
+    played_samples: Arc<AtomicU64>,
+    local_samples: u64,
+}
+
+impl CountingSource {
+    fn new(inner: SamplesBuffer<f32>, played_samples: Arc<AtomicU64>) -> Self {
+        Self {
+            inner,
+            played_samples,
+            local_samples: 0,
+        }
+    }
+}
+
+impl Iterator for CountingSource {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self.inner.next() {
+            Some(sample) => {
+                self.local_samples += 1;
+                if self.local_samples >= 1024 {
+                    self.played_samples
+                        .fetch_add(self.local_samples, Ordering::Relaxed);
+                    self.local_samples = 0;
+                }
+                Some(sample)
+            }
+            None => {
+                if self.local_samples > 0 {
+                    self.played_samples
+                        .fetch_add(self.local_samples, Ordering::Relaxed);
+                    self.local_samples = 0;
+                }
+                None
+            }
+        }
+    }
+}
+
+impl Source for CountingSource {
+    fn current_frame_len(&self) -> Option<usize> {
+        self.inner.current_frame_len()
+    }
+
+    fn channels(&self) -> u16 {
+        self.inner.channels()
+    }
+
+    fn sample_rate(&self) -> u32 {
+        self.inner.sample_rate()
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        self.inner.total_duration()
+    }
 }
 
 fn decode_chunk(bytes: Vec<u8>, skip_ms: u64) -> Result<SamplesBuffer<f32>, String> {
@@ -226,16 +285,18 @@ impl AudioEngine {
             let mut sink: Option<Sink> = None;
             let mut active_epoch: u64 = 0;
             let mut base_pos_ms: u64 = 0;
+            let played_samples = Arc::new(AtomicU64::new(0));
+            let mut active_sample_rate: u32 = 44_100;
+            let mut active_channels: u16 = 2;
 
             loop {
                 match rx.recv_timeout(Duration::from_millis(200)) {
                     Ok(cmd) => match cmd {
                         AudioCmd::StartTrack {
                             epoch,
-                            first_chunk,
+                            decoded,
                             volume,
                             base_pos_ms: start_base_ms,
-                            skip_ms,
                             all_loaded: start_all_loaded,
                             reply,
                         } => {
@@ -244,6 +305,9 @@ impl AudioEngine {
                             }
                             active_epoch = epoch;
                             base_pos_ms = start_base_ms;
+                            played_samples.store(0, Ordering::Relaxed);
+                            active_sample_rate = decoded.sample_rate().max(1);
+                            active_channels = decoded.channels().max(1);
                             position_ms_thread.store(base_pos_ms, Ordering::Relaxed);
                             all_loaded_thread.store(start_all_loaded, Ordering::Relaxed);
                             finished_thread.store(false, Ordering::SeqCst);
@@ -251,30 +315,24 @@ impl AudioEngine {
                             match Sink::try_new(&stream_handle) {
                                 Ok(new_sink) => {
                                     new_sink.set_volume(volume.clamp(0.0, 1.0));
-                                    match decode_chunk(first_chunk, skip_ms) {
-                                        Ok(src) => {
-                                            new_sink.append(src);
-                                            new_sink.play();
-                                            queued_len_thread
-                                                .store(new_sink.len(), Ordering::Relaxed);
-                                            logger::log(
-                                                "audio",
-                                                format!(
-                                                    "Sink playing epoch={epoch} vol={:.2} base={}ms queue={}",
-                                                    volume,
-                                                    base_pos_ms,
-                                                    new_sink.len()
-                                                ),
-                                            );
-                                            sink = Some(new_sink);
-                                            let _ = reply.send(Ok(()));
-                                        }
-                                        Err(err) => {
-                                            logger::log("audio", &err);
-                                            active_epoch = 0;
-                                            let _ = reply.send(Err(err));
-                                        }
-                                    }
+                                    let counting =
+                                        CountingSource::new(decoded, Arc::clone(&played_samples));
+                                    new_sink.append(counting);
+                                    new_sink.play();
+                                    queued_len_thread.store(new_sink.len(), Ordering::Relaxed);
+                                    logger::log(
+                                        "audio",
+                                        format!(
+                                            "Sink playing epoch={epoch} vol={:.3} base={}ms rate={}Hz ch={} queue={}",
+                                            volume,
+                                            base_pos_ms,
+                                            active_sample_rate,
+                                            active_channels,
+                                            new_sink.len()
+                                        ),
+                                    );
+                                    sink = Some(new_sink);
+                                    let _ = reply.send(Ok(()));
                                 }
                                 Err(e) => {
                                     let msg = format!("Sink::try_new failed: {e}");
@@ -284,20 +342,15 @@ impl AudioEngine {
                                 }
                             }
                         }
-                        AudioCmd::AppendChunk { epoch, chunk } => {
+                        AudioCmd::AppendChunk { epoch, decoded } => {
                             if epoch != active_epoch {
                                 continue;
                             }
                             if let Some(ref s) = sink {
-                                match decode_chunk(chunk, 0) {
-                                    Ok(src) => {
-                                        s.append(src);
-                                        queued_len_thread.store(s.len(), Ordering::Relaxed);
-                                    }
-                                    Err(err) => {
-                                        logger::log("audio", format!("AppendChunk err: {err}"));
-                                    }
-                                }
+                                let counting =
+                                    CountingSource::new(decoded, Arc::clone(&played_samples));
+                                s.append(counting);
+                                queued_len_thread.store(s.len(), Ordering::Relaxed);
                             }
                         }
                         AudioCmd::MarkAllLoaded { epoch } => {
@@ -318,6 +371,7 @@ impl AudioEngine {
                         AudioCmd::Stop => {
                             active_epoch = 0;
                             base_pos_ms = 0;
+                            played_samples.store(0, Ordering::Relaxed);
                             position_ms_thread.store(0, Ordering::Relaxed);
                             all_loaded_thread.store(false, Ordering::Relaxed);
                             finished_thread.store(false, Ordering::SeqCst);
@@ -332,27 +386,31 @@ impl AudioEngine {
                             }
                         }
                     },
-                    Err(mpsc::RecvTimeoutError::Timeout) => {
-                        if let Some(ref s) = sink {
-                            queued_len_thread.store(s.len(), Ordering::Relaxed);
-                            let elapsed_ms = s.get_pos().as_millis() as u64;
-                            position_ms_thread.store(
-                                base_pos_ms.saturating_add(elapsed_ms),
-                                Ordering::Relaxed,
-                            );
-                            if active_epoch != 0
-                                && all_loaded_thread.load(Ordering::Relaxed)
-                                && s.empty()
-                                && !s.is_paused()
-                            {
-                                finished_thread.store(true, Ordering::SeqCst);
-                                active_epoch = 0;
-                            }
-                        } else {
-                            queued_len_thread.store(0, Ordering::Relaxed);
-                        }
-                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+
+                if let Some(ref s) = sink {
+                    queued_len_thread.store(s.len(), Ordering::Relaxed);
+                    let samples = played_samples.load(Ordering::Relaxed);
+                    let denom = (active_sample_rate as u128) * (active_channels as u128);
+                    let elapsed_ms = if denom > 0 {
+                        ((samples as u128 * 1000) / denom) as u64
+                    } else {
+                        0
+                    };
+                    position_ms_thread
+                        .store(base_pos_ms.saturating_add(elapsed_ms), Ordering::Relaxed);
+                    if active_epoch != 0
+                        && all_loaded_thread.load(Ordering::Relaxed)
+                        && s.empty()
+                        && !s.is_paused()
+                    {
+                        finished_thread.store(true, Ordering::SeqCst);
+                        active_epoch = 0;
+                    }
+                } else {
+                    queued_len_thread.store(0, Ordering::Relaxed);
                 }
             }
         });
@@ -393,34 +451,32 @@ impl AudioEngine {
         self.epoch.load(Ordering::SeqCst)
     }
 
-    pub fn start_with_chunk(
+    pub fn start_with_decoded(
         &self,
         epoch: u64,
-        first_chunk: Vec<u8>,
+        decoded: SamplesBuffer<f32>,
         volume: f32,
         base_pos_ms: u64,
-        skip_ms: u64,
         all_loaded: bool,
     ) -> Result<(), String> {
         let (reply_tx, reply_rx) = mpsc::channel();
         self.tx
             .send(AudioCmd::StartTrack {
                 epoch,
-                first_chunk,
+                decoded,
                 volume,
                 base_pos_ms,
-                skip_ms,
                 all_loaded,
                 reply: reply_tx,
             })
             .map_err(|_| "Аудиопоток остановлен".to_string())?;
         reply_rx
             .recv_timeout(Duration::from_secs(5))
-            .map_err(|_| "Таймаут запуска декодера".to_string())?
+            .map_err(|_| "Таймаут запуска аудиопотока".to_string())?
     }
 
-    pub fn append_chunk(&self, epoch: u64, chunk: Vec<u8>) {
-        let _ = self.tx.send(AudioCmd::AppendChunk { epoch, chunk });
+    pub fn append_decoded(&self, epoch: u64, decoded: SamplesBuffer<f32>) {
+        let _ = self.tx.send(AudioCmd::AppendChunk { epoch, decoded });
     }
 
     pub fn pause(&self) {
@@ -446,6 +502,14 @@ pub fn normalization_gain(loudness_db: Option<f32>) -> f32 {
         Some(db) if db.is_finite() => 10_f32.powf(-db / 20.0).clamp(0.25, 1.0),
         _ => 0.90,
     }
+}
+
+pub fn effective_audio_volume(slider_value: f32, norm_gain: f32) -> f32 {
+    let v = slider_value.clamp(0.0, 1.0);
+    if v <= 0.001 {
+        return 0.0;
+    }
+    (v.powf(2.2) * norm_gain).clamp(0.0, 1.0)
 }
 
 pub async fn prepare_and_play(
@@ -482,11 +546,11 @@ pub async fn prepare_and_play(
         if engine.current_epoch() != epoch {
             return Err("Прервано переключением трека".to_string());
         }
-        engine.start_with_chunk(epoch, (*bytes).clone(), effective_volume, 0, 0, true)?;
         let source = ActiveStreamSource::Progressive {
             bytes,
             duration_ms: fallback_duration_ms,
         };
+        play_from_source(client, engine, &source, epoch, 0, effective_volume).await?;
         let dur = source.duration_ms();
         return Ok((source, dur));
     }
@@ -587,14 +651,14 @@ pub async fn play_from_source(
             if engine.current_epoch() != epoch {
                 return Ok(());
             }
-            engine.start_with_chunk(
-                epoch,
-                (**bytes).clone(),
-                effective_volume,
-                target_ms,
-                target_ms,
-                true,
-            )
+            let raw = (**bytes).clone();
+            let decoded = tokio::task::spawn_blocking(move || decode_chunk(raw, target_ms))
+                .await
+                .map_err(|e| format!("Ошибка потока декодирования: {e}"))??;
+            if engine.current_epoch() != epoch {
+                return Ok(());
+            }
+            engine.start_with_decoded(epoch, decoded, effective_volume, target_ms, true)
         }
         ActiveStreamSource::Hls {
             init_bytes,
@@ -641,16 +705,18 @@ pub async fn play_from_source(
                     first_seg.len()
                 ),
             );
+            let decoded = tokio::task::spawn_blocking(move || decode_chunk(first_bytes, skip_ms))
+                .await
+                .map_err(|e| format!("Ошибка потока декодирования: {e}"))??;
             if engine.current_epoch() != epoch {
                 return Ok(());
             }
             let all_loaded = start_idx + 1 >= segments.len();
-            engine.start_with_chunk(
+            engine.start_with_decoded(
                 epoch,
-                first_bytes,
+                decoded,
                 effective_volume,
                 target_ms,
-                skip_ms,
                 all_loaded,
             )?;
 
@@ -662,8 +728,8 @@ pub async fn play_from_source(
                 let init_clone = init_bytes.clone();
                 tokio::spawn(async move {
                     for seg_url in rest {
-                        while engine.current_epoch() == epoch && engine.queued_len() >= 2 {
-                            tokio::time::sleep(Duration::from_millis(250)).await;
+                        while engine.current_epoch() == epoch && engine.queued_len() >= 3 {
+                            tokio::time::sleep(Duration::from_millis(200)).await;
                         }
                         if engine.current_epoch() != epoch {
                             return;
@@ -681,7 +747,17 @@ pub async fn play_from_source(
                                         combined.extend_from_slice(init);
                                     }
                                     combined.extend_from_slice(&seg_bytes);
-                                    engine.append_chunk(epoch, combined);
+                                    if let Ok(Ok(decoded_seg)) =
+                                        tokio::task::spawn_blocking(move || {
+                                            decode_chunk(combined, 0)
+                                        })
+                                        .await
+                                    {
+                                        if engine.current_epoch() != epoch {
+                                            return;
+                                        }
+                                        engine.append_decoded(epoch, decoded_seg);
+                                    }
                                 }
                             }
                         }

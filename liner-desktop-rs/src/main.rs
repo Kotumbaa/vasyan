@@ -8,7 +8,8 @@ mod storage;
 
 use api::LinerApi;
 use audio::{
-    normalization_gain, play_from_source, prepare_and_play, ActiveStreamSource, AudioEngine,
+    effective_audio_volume, normalization_gain, play_from_source, prepare_and_play,
+    ActiveStreamSource, AudioEngine,
 };
 use iced::widget::{
     button, column, container, horizontal_space, image, row, scrollable, slider, text, text_input,
@@ -120,6 +121,7 @@ enum Message {
     NextTrack,
     PrevTrack,
     VolumeChanged(f32),
+    VolumeCommit,
     RefreshLogs,
     ClearLogs,
 }
@@ -179,6 +181,7 @@ struct VasyanApp {
 impl VasyanApp {
     fn new() -> (Self, Task<Message>) {
         let saved_session = storage::load_session();
+        let settings = storage::load_settings();
         let api = LinerApi::new(saved_session.clone());
         let audio = AudioEngine::new();
         let is_logged_in = saved_session.is_some();
@@ -202,7 +205,7 @@ impl VasyanApp {
             playlist_loading: false,
             home_loading: is_logged_in,
             library_loading: false,
-            wave_vibe: "all".to_string(),
+            wave_vibe: settings.wave_vibe,
             cover_cache: HashMap::new(),
             cover_order: VecDeque::new(),
             cover_loading: HashSet::new(),
@@ -213,7 +216,7 @@ impl VasyanApp {
             current_index: None,
             is_playing: false,
             is_buffering: false,
-            volume: 0.85,
+            volume: settings.volume.clamp(0.0, 1.0),
             current_norm_gain: 0.90,
             active_source: None,
             active_stream: None,
@@ -360,7 +363,7 @@ impl VasyanApp {
                     "YT".to_string()
                 };
                 let norm_gain = normalization_gain(resolved.loudness_db);
-                let effective_vol = (user_vol * norm_gain).clamp(0.0, 1.0);
+                let effective_vol = effective_audio_volume(user_vol, norm_gain);
                 match prepare_and_play(
                     api.http().clone(),
                     engine,
@@ -620,6 +623,10 @@ impl VasyanApp {
             }
             Message::SelectWaveVibe(vibe) => {
                 self.wave_vibe = vibe;
+                storage::save_settings(&storage::AppSettings {
+                    volume: self.volume,
+                    wave_vibe: self.wave_vibe.clone(),
+                });
                 Task::none()
             }
             Message::CoverLoaded(url, handle_opt) => {
@@ -752,7 +759,7 @@ impl VasyanApp {
                 Task::none()
             }
             Message::Tick => {
-                if !self.is_seeking {
+                if !self.is_seeking && !self.is_buffering {
                     self.position_ms = self.audio.position_ms();
                 }
                 if self.audio.take_finished() {
@@ -774,7 +781,7 @@ impl VasyanApp {
                     self.is_buffering = true;
                     let api = self.api.clone();
                     let engine = self.audio.clone();
-                    let effective_vol = (self.volume * self.current_norm_gain).clamp(0.0, 1.0);
+                    let effective_vol = effective_audio_volume(self.volume, self.current_norm_gain);
                     return Task::perform(
                         async move {
                             let res = play_from_source(
@@ -801,6 +808,7 @@ impl VasyanApp {
                 match result {
                     Ok(()) => {
                         self.is_playing = true;
+                        self.position_ms = self.seek_preview_ms;
                         self.player_error = None;
                     }
                     Err(err) => {
@@ -842,7 +850,14 @@ impl VasyanApp {
             Message::VolumeChanged(v) => {
                 self.volume = v.clamp(0.0, 1.0);
                 self.audio
-                    .set_volume((self.volume * self.current_norm_gain).clamp(0.0, 1.0));
+                    .set_volume(effective_audio_volume(self.volume, self.current_norm_gain));
+                Task::none()
+            }
+            Message::VolumeCommit => {
+                storage::save_settings(&storage::AppSettings {
+                    volume: self.volume,
+                    wave_vibe: self.wave_vibe.clone(),
+                });
                 Task::none()
             }
             Message::RefreshLogs => {
@@ -1397,7 +1412,7 @@ impl VasyanApp {
             text(format_duration(track.duration_ms))
                 .size(12)
                 .color(TEXT_TERTIARY)
-                .width(40),
+                .width(44),
         ]
         .align_y(Alignment::Center)
         .spacing(6);
@@ -1409,7 +1424,12 @@ impl VasyanApp {
         };
         container(row_content)
             .width(Length::Fill)
-            .padding(Padding::from([2, 6]))
+            .padding(Padding {
+                top: 2.0,
+                right: 14.0,
+                bottom: 2.0,
+                left: 6.0,
+            })
             .style(move |_| panel_style(bg, 10.0))
             .into()
     }
@@ -1456,6 +1476,7 @@ impl VasyanApp {
                 .color(TEXT_SECONDARY)
                 .width(36),
             slider(0.0..=1.0, self.volume, Message::VolumeChanged)
+                .on_release(Message::VolumeCommit)
                 .step(0.01_f32)
                 .width(120),
         ]
