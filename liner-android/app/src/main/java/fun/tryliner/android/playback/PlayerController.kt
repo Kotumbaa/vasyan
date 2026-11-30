@@ -705,7 +705,26 @@ class PlayerController(
                 val playUri = Uri.parse(resolvedPlayable.url)
                 val controller = ensureController()
                 onBeforeLocalPlayback?.invoke()
-                onApplyLoudnessDb?.invoke(resolvedPlayable.loudnessDb ?: loudnessStore?.get(track.id))
+                val knownLoudness = resolvedPlayable.loudnessDb ?: loudnessStore?.get(track.id)
+                onApplyLoudnessDb?.invoke(knownLoudness)
+                if (knownLoudness == null && resolvedPlayable.url.startsWith("http")) {
+                    scope.launch(Dispatchers.IO) {
+                        val measured = AudioLoudnessAnalyzer.measureRemoteSampledLoudnessDb(
+                            streamUrl = resolvedPlayable.url,
+                            isHls = resolvedPlayable.isHls,
+                            tempDir = context.cacheDir,
+                        )
+                        if (measured != null) {
+                            loudnessStore?.put(track.id, measured)
+                            withContext(Dispatchers.Main) {
+                                if (_state.value.currentTrack?.id == track.id) {
+                                    onApplyLoudnessDb?.invoke(measured)
+                                }
+                            }
+                            apiClient.reportTrackLoudness(track.id, measured)
+                        }
+                    }
+                }
                 val metadata = MediaMetadata.Builder()
                     .setTitle(track.title)
                     .setArtist(track.artistNames)
@@ -894,7 +913,8 @@ class PlayerController(
             url = resolved.url,
             isHls = resolved.isHls,
             sourceLabel = if (resolved.source == "soundcloud") "SC" else "YT",
-            expiresAtMs = now + 12L * 60L * 1000L
+            expiresAtMs = now + 12L * 60L * 1000L,
+            loudnessDb = resolved.loudnessDb
         )
     }
 

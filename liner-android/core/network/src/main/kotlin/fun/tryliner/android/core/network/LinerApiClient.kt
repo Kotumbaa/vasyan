@@ -81,6 +81,13 @@ data class ResolvedRelayStream(
     val url: String,
     val isHls: Boolean = false,
     val source: String = "relay",
+    val loudnessDb: Float? = null,
+)
+
+@Serializable
+private data class ReportLoudnessRequest(
+    val trackId: String,
+    val loudnessDb: Float,
 )
 
 @Serializable
@@ -418,6 +425,16 @@ class LinerApiClient(
             }
         }
         return request("GET", "/v1/stream/resolve?$query")
+    }
+
+    suspend fun reportTrackLoudness(trackId: String, loudnessDb: Float) {
+        if (trackId.isBlank() || !loudnessDb.isFinite()) return
+        runCatching {
+            val body = json.encodeToString(
+                ReportLoudnessRequest(trackId = trackId, loudnessDb = loudnessDb),
+            )
+            requestUnit("POST", "/v1/stream/loudness", body = body)
+        }
     }
 
     // ---- Lyrics ----
