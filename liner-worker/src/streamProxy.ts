@@ -1,4 +1,11 @@
-import { baseHeaders, errorResponse, jsonResponse } from "./http";
+import {
+  baseHeaders,
+  errorResponse,
+  jsonResponse,
+  noContentResponse,
+  readJsonObject,
+  readOptionalString,
+} from "./http";
 import type { RequestContext, SubRouterHandler } from "./types";
 
 interface CachedStream {
@@ -505,7 +512,18 @@ export const handleStreamProxyRequest: SubRouterHandler = async (
     }
 
     const diag: string[] = [];
-    const stream = await resolveStreamForRelay(rawVideoId, title, artist, diag, durationMs);
+    const loudnessKey = scTrackId ? `sc:${scTrackId}` : (videoId ?? rawVideoId.trim());
+    const [stream, loudnessRow] = await Promise.all([
+      resolveStreamForRelay(rawVideoId, title, artist, diag, durationMs),
+      loudnessKey
+        ? ctx.env.DB.prepare(
+            "SELECT loudness_db FROM track_loudness WHERE track_id = ? LIMIT 1",
+          )
+            .bind(loudnessKey)
+            .first<{ loudness_db: number }>()
+            .catch(() => null)
+        : Promise.resolve(null),
+    ]);
     if (!stream) {
       return errorResponse(
         502,
@@ -523,15 +541,51 @@ export const handleStreamProxyRequest: SubRouterHandler = async (
     if (artist) params.set("artist", artist);
     if (durationMs > 0) params.set("durationMs", String(Math.round(durationMs)));
 
+    const cachedLoudness =
+      loudnessRow && typeof loudnessRow.loudness_db === "number" && Number.isFinite(loudnessRow.loudness_db)
+        ? loudnessRow.loudness_db
+        : undefined;
+
     return jsonResponse(
       {
         url: `${ctx.url.origin}${playPath}?${params.toString()}`,
         mimeType: stream.mimeType,
         source: stream.source,
         isHls: stream.isHls,
+        ...(cachedLoudness !== undefined ? { loudnessDb: cachedLoudness } : {}),
       },
       ctx.requestId,
     );
+  }
+
+  if (method === "POST" && path === "/v1/stream/loudness") {
+    if (!ctx.userId) {
+      return errorResponse(401, "Unauthorized.", ctx.requestId, "UNAUTHORIZED");
+    }
+    const body = await readJsonObject(ctx.request);
+    if (!body) {
+      return errorResponse(400, "Invalid JSON body.", ctx.requestId, "BAD_REQUEST");
+    }
+    const trackIdField = readOptionalString(body, "trackId");
+    const trackId = trackIdField.valid ? trackIdField.value?.trim() : undefined;
+    const rawLoudness = body.loudnessDb;
+    if (!trackId || trackId.length > 128) {
+      return errorResponse(400, "Invalid trackId.", ctx.requestId, "BAD_REQUEST");
+    }
+    if (typeof rawLoudness !== "number" || !Number.isFinite(rawLoudness)) {
+      return errorResponse(400, "Invalid loudnessDb.", ctx.requestId, "BAD_REQUEST");
+    }
+    const clamped = Math.max(-24, Math.min(18, rawLoudness));
+    await ctx.env.DB.prepare(
+      `INSERT INTO track_loudness (track_id, loudness_db, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(track_id) DO UPDATE SET
+         loudness_db = excluded.loudness_db,
+         updated_at = excluded.updated_at`,
+    )
+      .bind(trackId, clamped, new Date().toISOString())
+      .run();
+    return noContentResponse(ctx.requestId);
   }
 
   // 3. Audio stream playback endpoint (progressive MP3 or rewritten HLS .m3u8)

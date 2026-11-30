@@ -97,3 +97,9 @@ CREATE TABLE IF NOT EXISTS daily_mix_cache (
   generated_at TEXT NOT NULL,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS track_loudness (
+  track_id TEXT PRIMARY KEY,
+  loudness_db REAL NOT NULL,
+  updated_at TEXT NOT NULL
+);
