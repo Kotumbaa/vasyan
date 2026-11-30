@@ -89,12 +89,26 @@ pub async fn resolve_youtube_audio(
                     "yt",
                     format!("{} failed for {video_id}: {err}", profile.client_name),
                 );
+                let is_network = err.starts_with("network:");
                 failures.push(format!("{}: {err}", profile.client_name));
+                if is_network {
+                    break;
+                }
             }
         }
     }
 
     Err(format!("YouTube Innertube failed ({})", failures.join("; ")))
+}
+
+fn format_reqwest_err(err: &reqwest::Error) -> String {
+    let mut parts = vec![err.to_string()];
+    let mut cur: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(err);
+    while let Some(src) = cur {
+        parts.push(src.to_string());
+        cur = src.source();
+    }
+    parts.join(": ")
 }
 
 async fn try_profile(
@@ -136,7 +150,7 @@ async fn try_profile(
         .json(&body)
         .send()
         .await
-        .map_err(|e| format!("network: {e}"))?
+        .map_err(|e| format!("network: {}", format_reqwest_err(&e)))?
         .error_for_status()
         .map_err(|e| format!("http: {e}"))?;
 

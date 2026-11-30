@@ -7,7 +7,7 @@ description = "vasyan native desktop music player (Rust + iced + rodio)"
 [dependencies]
 iced = { version = "0.13", default-features = false, features = ["tiny-skia", "tokio", "image"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "http2", "system-proxy", "socks"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rodio = { version = "0.20", default-features = false }
