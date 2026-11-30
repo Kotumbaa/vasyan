@@ -1,12 +1,20 @@
 use crate::logger;
 use crate::models::ResolvedRelayStream;
 use reqwest::Client;
-use rodio::{Decoder, OutputStream, Sink};
+use rodio::buffer::SamplesBuffer;
+use rodio::{OutputStream, Sink};
 use std::io::Cursor;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::Duration;
+use symphonia::core::audio::SampleBuffer;
+use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
+use symphonia::core::errors::Error as SymphoniaError;
+use symphonia::core::formats::FormatOptions;
+use symphonia::core::io::MediaSourceStream;
+use symphonia::core::meta::MetadataOptions;
+use symphonia::core::probe::Hint;
 
 enum AudioCmd {
     StartTrack {
@@ -25,19 +33,107 @@ enum AudioCmd {
     SetVolume(f32),
 }
 
-fn decode_chunk(bytes: Vec<u8>) -> Result<Decoder<Cursor<Vec<u8>>>, String> {
-    let len = bytes.len();
-    let head: Vec<String> = bytes.iter().take(12).map(|b| format!("{b:02X}")).collect();
-    match Decoder::new(Cursor::new(bytes.clone())) {
-        Ok(src) => Ok(src),
-        Err(e1) => match Decoder::new_mp4(Cursor::new(bytes), rodio::decoder::Mp4Type::Mp4) {
-            Ok(src) => Ok(src),
-            Err(e2) => Err(format!(
-                "Decoder failed (len={len}, head={}): auto={e1}; mp4={e2}",
-                head.join(" ")
-            )),
-        },
+fn decode_chunk(bytes: Vec<u8>) -> Result<SamplesBuffer<f32>, String> {
+    let result = std::panic::catch_unwind(move || decode_chunk_inner(bytes));
+    match result {
+        Ok(res) => res,
+        Err(panic_val) => {
+            let msg = if let Some(s) = panic_val.downcast_ref::<&str>() {
+                (*s).to_string()
+            } else if let Some(s) = panic_val.downcast_ref::<String>() {
+                s.clone()
+            } else {
+                "unknown panic".to_string()
+            };
+            Err(format!("Decoder panic: {msg}"))
+        }
     }
+}
+
+fn decode_chunk_inner(bytes: Vec<u8>) -> Result<SamplesBuffer<f32>, String> {
+    let len = bytes.len();
+    let is_mp4 = bytes.len() >= 8 && &bytes[4..8] == b"ftyp";
+    let mut hint = Hint::new();
+    if is_mp4 {
+        hint.with_extension("mp4");
+    }
+
+    let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
+    let probed = symphonia::default::get_probe()
+        .format(
+            &hint,
+            mss,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
+        .map_err(|e| format!("Symphonia probe error (len={len}, mp4={is_mp4}): {e}"))?;
+
+    let mut format = probed.format;
+    let track = format
+        .tracks()
+        .iter()
+        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        .ok_or_else(|| "В потоке не найдена аудиодорожка".to_string())?;
+    let track_id = track.id;
+    let codec_params = track.codec_params.clone();
+
+    let mut decoder = symphonia::default::get_codecs()
+        .make(&codec_params, &DecoderOptions::default())
+        .map_err(|e| format!("Symphonia codec error: {e}"))?;
+
+    let mut sample_rate: u32 = codec_params.sample_rate.unwrap_or(44_100);
+    let mut channels: u16 = codec_params
+        .channels
+        .map(|c| c.count() as u16)
+        .unwrap_or(2);
+    let mut all_samples: Vec<f32> = Vec::new();
+    let mut sample_buf: Option<SampleBuffer<f32>> = None;
+
+    loop {
+        let packet = match format.next_packet() {
+            Ok(p) => p,
+            Err(SymphoniaError::IoError(ref e))
+                if e.kind() == std::io::ErrorKind::UnexpectedEof =>
+            {
+                break;
+            }
+            Err(SymphoniaError::ResetRequired) => {
+                decoder.reset();
+                continue;
+            }
+            Err(_) => break,
+        };
+
+        if packet.track_id() != track_id {
+            continue;
+        }
+
+        match decoder.decode(&packet) {
+            Ok(decoded) => {
+                let spec = *decoded.spec();
+                sample_rate = spec.rate;
+                channels = spec.channels.count() as u16;
+                let duration = decoded.capacity() as u64;
+                let buf = sample_buf.get_or_insert_with(|| SampleBuffer::<f32>::new(duration, spec));
+                buf.copy_interleaved_ref(decoded);
+                all_samples.extend_from_slice(buf.samples());
+            }
+            Err(SymphoniaError::DecodeError(_)) => continue,
+            Err(SymphoniaError::ResetRequired) => {
+                decoder.reset();
+                continue;
+            }
+            Err(_) => break,
+        }
+    }
+
+    if all_samples.is_empty() {
+        return Err(format!(
+            "Декодер не выдал ни одного сэмпла (len={len}, mp4={is_mp4})"
+        ));
+    }
+
+    Ok(SamplesBuffer::new(channels, sample_rate, all_samples))
 }
 
 #[derive(Clone)]
