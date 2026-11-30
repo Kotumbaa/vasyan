@@ -165,13 +165,57 @@ impl LinerApi {
         Ok(resp.items)
     }
 
-    pub async fn get_my_wave(&self, vibe: &str) -> Result<Vec<Track>, String> {
-        let resp: WaveResponse = self
-            .get_json(&format!(
-                "/v1/me/recommendations/wave?vibe={}&limit=25",
-                url_encode(vibe)
-            ))
-            .await?;
+    pub async fn get_my_wave(
+        &self,
+        vibe: &str,
+        exclude_ids: Vec<String>,
+    ) -> Result<Vec<Track>, String> {
+        let token = self
+            .session
+            .read()
+            .await
+            .as_ref()
+            .map(|s| s.access_token.clone());
+
+        let url = format!("{}/v1/me/recommendations/wave", self.base_url);
+        let body = json!({
+            "vibe": vibe,
+            "excludeIds": exclude_ids,
+            "limit": 25,
+        });
+
+        let mut req = self.client.post(&url).json(&body);
+        if let Some(ref tok) = token {
+            req = req.bearer_auth(tok);
+        }
+        let mut res = req
+            .send()
+            .await
+            .map_err(|e| format!("Ошибка сети (wave): {e}"))?;
+
+        if res.status() == reqwest::StatusCode::UNAUTHORIZED {
+            if let Ok(new_tok) = self.refresh_access_token().await {
+                res = self
+                    .client
+                    .post(&url)
+                    .bearer_auth(new_tok)
+                    .json(&body)
+                    .send()
+                    .await
+                    .map_err(|e| format!("Ошибка сети (wave): {e}"))?;
+            }
+        }
+
+        if !res.status().is_success() {
+            let status = res.status();
+            let text = res.text().await.unwrap_or_default();
+            return Err(format!("HTTP {status}: {text}"));
+        }
+
+        let resp: WaveResponse = res
+            .json()
+            .await
+            .map_err(|e| format!("Ошибка JSON (wave): {e}"))?;
         Ok(resp.items)
     }
 
