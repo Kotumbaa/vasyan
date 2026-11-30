@@ -2,7 +2,23 @@ use crate::logger;
 use crate::models::ResolvedRelayStream;
 use reqwest::Client;
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+use tokio::sync::Mutex;
+
+const VISITOR_SESSION_TTL: Duration = Duration::from_secs(5 * 3600 + 1800);
+const VISITOR_FAILURE_COOLDOWN: Duration = Duration::from_secs(60);
+const VISITOR_FETCH_TIMEOUT: Duration = Duration::from_secs(4);
+const INNERTUBE_TIMEOUT: Duration = Duration::from_secs(12);
+
+#[derive(Default)]
+struct VisitorState {
+    value: Option<String>,
+    expires_at: Option<Instant>,
+    failed_at: Option<Instant>,
+}
+
+static VISITOR_STATE: OnceLock<Mutex<VisitorState>> = OnceLock::new();
 
 struct InnertubeProfile {
     client_name: &'static str,
@@ -70,10 +86,11 @@ pub async fn resolve_youtube_audio(
     track_id: &str,
 ) -> Result<ResolvedRelayStream, String> {
     let video_id = normalize_video_id(track_id)?;
+    let visitor_data = get_visitor_data(client).await;
     let mut failures = Vec::new();
 
     for profile in PROFILES {
-        match try_profile(client, video_id, profile).await {
+        match try_profile(client, video_id, profile, visitor_data.as_deref()).await {
             Ok(stream) => {
                 logger::log(
                     "yt",
@@ -101,6 +118,89 @@ pub async fn resolve_youtube_audio(
     Err(format!("YouTube Innertube failed ({})", failures.join("; ")))
 }
 
+fn extract_visitor_data(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i + 23 <= bytes.len() {
+        if bytes[i] == b'C' && bytes[i + 1] == b'g' && matches!(bytes[i + 2], b's'..=b'v') {
+            let mut end = i + 3;
+            while end < bytes.len()
+                && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'-')
+            {
+                end += 1;
+            }
+            if end - (i + 3) >= 20 {
+                for _ in 0..2 {
+                    if end + 3 <= bytes.len() && &bytes[end..end + 3] == b"%3D" {
+                        end += 3;
+                    } else if end < bytes.len() && bytes[end] == b'=' {
+                        end += 1;
+                    } else {
+                        break;
+                    }
+                }
+                return std::str::from_utf8(&bytes[i..end])
+                    .ok()
+                    .map(str::to_string);
+            }
+            i = end.max(i + 1);
+            continue;
+        }
+        i += 1;
+    }
+    None
+}
+
+async fn get_visitor_data(client: &Client) -> Option<String> {
+    let mutex = VISITOR_STATE.get_or_init(|| Mutex::new(VisitorState::default()));
+    let mut state = mutex.lock().await;
+    let now = Instant::now();
+
+    if let (Some(val), Some(exp)) = (&state.value, state.expires_at) {
+        if exp > now {
+            return Some(val.clone());
+        }
+    }
+    if let Some(failed) = state.failed_at {
+        if now.duration_since(failed) < VISITOR_FAILURE_COOLDOWN {
+            return state.value.clone();
+        }
+    }
+
+    let fetched = client
+        .get("https://www.youtube.com/sw.js_data")
+        .timeout(VISITOR_FETCH_TIMEOUT)
+        .header(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36",
+        )
+        .send()
+        .await;
+
+    match fetched {
+        Ok(res) if res.status().is_success() => match res.text().await {
+            Ok(body) => {
+                if let Some(vd) = extract_visitor_data(&body) {
+                    logger::log("yt", format!("Fetched visitorData ({}..)", &vd[..vd.len().min(16)]));
+                    state.value = Some(vd.clone());
+                    state.expires_at = Some(Instant::now() + VISITOR_SESSION_TTL);
+                    state.failed_at = None;
+                    return Some(vd);
+                }
+                state.failed_at = Some(Instant::now());
+            }
+            Err(_) => {
+                state.failed_at = Some(Instant::now());
+            }
+        },
+        Ok(_) | Err(_) => {
+            state.failed_at = Some(Instant::now());
+        }
+    }
+
+    state.value.clone()
+}
+
 fn format_reqwest_err(err: &reqwest::Error) -> String {
     let mut parts = vec![err.to_string()];
     let mut cur: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(err);
@@ -115,6 +215,7 @@ async fn try_profile(
     client: &Client,
     video_id: &str,
     profile: &InnertubeProfile,
+    visitor_data: Option<&str>,
 ) -> Result<ResolvedRelayStream, String> {
     let mut client_ctx = json!({
         "clientName": profile.client_name,
@@ -127,6 +228,9 @@ async fn try_profile(
         "deviceMake": profile.device_make,
         "deviceModel": profile.device_model,
     });
+    if let (Some(vd), Some(obj)) = (visitor_data, client_ctx.as_object_mut()) {
+        obj.insert("visitorData".to_string(), json!(vd));
+    }
     if let (Some(sdk), Some(obj)) = (profile.android_sdk_version, client_ctx.as_object_mut()) {
         obj.insert("androidSdkVersion".to_string(), json!(sdk));
     }
@@ -140,13 +244,19 @@ async fn try_profile(
         },
     });
 
-    let res = client
+    let mut req = client
         .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-        .timeout(Duration::from_secs(5))
+        .timeout(INNERTUBE_TIMEOUT)
         .header("Origin", "https://www.youtube.com")
+        .header("X-Origin", "https://www.youtube.com")
         .header("X-YouTube-Client-Name", profile.client_id_header)
         .header("X-YouTube-Client-Version", profile.client_version)
-        .header("User-Agent", profile.user_agent)
+        .header("User-Agent", profile.user_agent);
+    if let Some(vd) = visitor_data {
+        req = req.header("X-Goog-Visitor-Id", vd);
+    }
+
+    let res = req
         .json(&body)
         .send()
         .await
@@ -220,4 +330,32 @@ async fn try_profile(
         source: "youtube".to_string(),
         loudness_db,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[tokio::test]
+    #[ignore]
+    async fn test_live_youtube_resolve() {
+        let api = crate::api::LinerApi::new(None);
+
+        let t0 = Instant::now();
+        let res1 = resolve_youtube_audio(api.http(), "dQw4w9WgXcQ").await;
+        eprintln!(
+            "[test] dQw4w9WgXcQ elapsed={}ms result={:?}",
+            t0.elapsed().as_millis(),
+            res1
+        );
+
+        let t1 = Instant::now();
+        let res2 = resolve_youtube_audio(api.http(), "vnVUuq-Eyso").await;
+        eprintln!(
+            "[test] vnVUuq-Eyso elapsed={}ms result={:?}",
+            t1.elapsed().as_millis(),
+            res2
+        );
+    }
 }
