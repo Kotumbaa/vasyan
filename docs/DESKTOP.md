@@ -63,5 +63,6 @@ liner-desktop-rs\
 
 ### Особенности `liner-desktop-rs`
 - **Сеть и YouTube:** `reqwest` использует `system-proxy`, `http2` и `socks` (подхватывает системный прокси Windows, например `127.0.0.1:10809` для `xray`); `innertube.rs` приоритезирует `VISIONOS`, проверяет доступность потока за 1 MB, а `audio.rs` скачивает `googlevideo.com` параллельными `&range=` чанками (при ошибке потока срабатывает fallback на SoundCloud relay).
+- **Аудиовывод (WASAPI):** `audio.rs` открывает поток через `rodio::cpal` напрямую с shared-mode буфером ~150 ms (`BufferSize::Fixed`, с fallback на `Default`) и повышает приоритет рендер-потока внутри callback (`SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL)` + MMCSS `"Pro Audio"`/`"Audio"` через `avrt.dll`), обходя баги `cpal 0.15.3` (дефолтный ~10 ms буфер и `GetCurrentThreadId` вместо `GetCurrentThread`) для защиты от микрофризов при сворачивании/переключении окон.
 - **UI и кэш:** Дизайн «Atmospheric Monochrome Glass» (база `#0D0F14`, без рамок, акцент и фон от обложки, SF Pro, кэшированные SVG-иконки, безрамочное окно, GPU-рендер `wgpu` с fallback на `tiny-skia`). Поддерживается локальный кэш аудио (лимит 512 MB), очередь с перемешиванием/повтором и измерение громкости.
 - Бинарник release-сборки: `liner-desktop-rs/target/release/vasyan.exe`.
