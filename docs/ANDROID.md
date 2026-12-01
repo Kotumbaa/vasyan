@@ -1,0 +1,61 @@
+# `liner-android` — Android-клиент (Kotlin + Jetpack Compose + Media3)
+
+`applicationId = "fun.tryliner.android"`, `minSdk = 26`, `targetSdk = 35`.
+
+## Структура `liner-android/`
+
+```text
+liner-android\
+├── core\
+│   ├── model\                    # ApiError, Auth, Catalog, Cover, History, Leaderboards, Lyrics, Playlists, Pow, Recommendations, Track, Users
+│   ├── crypto\                   # Argon2id, ProofOfWorkSolver, WasmRequestSigner
+│   ├── lyrics\                   # LyricsModels, LyricsParser, SseEventParser
+│   └── network\                  # LinerApiClient, InnertubeClient, HumanCheck, SessionStorage
+└── app\src\main\java\fun\tryliner\android\
+    ├── LinerApplication.kt       # Инициализация Application и ImageLoader
+    ├── AppContainer.kt           # DI-контейнер (API, PlayerController, LanConnectManager, DownloadManager, TrackLoudnessStore, PlaybackPreferencesStore)
+    ├── MainActivity.kt           # Single-activity хост, edge-to-edge, onStart/onStop -> setUiForeground
+    ├── data\EncryptedSessionStorage.kt
+    ├── playback\
+    │   ├── LinerPlaybackService.kt          # Foreground MediaSessionService (Media3)
+    │   ├── PlayerController.kt              # Очередь, RepeatMode, воспроизведение, Local/Remote, Моя волна
+    │   ├── LanConnectManager.kt             # UDP discovery (45788) + WS клиент (45789)
+    │   ├── RemoteMediaPlayer.kt             # Прокси Media3 Player для уведомления/громкости в LAN Remote режиме
+    │   ├── LocalFirstDataSource.kt          # Чтение из SimpleCache (512 MB) / офлайн-загрузок с fallback в сеть
+    │   ├── ChunkedGoogleVideoDataSource.kt  # 4-поточная чанковая загрузка с адаптивным размером чанка
+    │   ├── TrackDownloadManager.kt          # Фоновая загрузка треков для офлайна
+    │   ├── TrackLoudnessStore.kt            # Дисковый LRU-кэш громкости (filesDir/loudness_cache.json, 2000 треков)
+    │   ├── AudioLoudnessAnalyzer.kt         # Измерение LUFS (MediaExtractor + MediaCodec + ITU-R BS.1770)
+    │   └── PlaybackPreferencesStore.kt      # Настройки приоритета и предпочитаемой платформы
+    └── ui\
+        ├── LinerApp.kt                      # Навигация (3 вложенных графа), единый LocalAppHazeState, Top/Bottom Blur
+        ├── theme\                           # Color.kt, Shape.kt, Motion.kt, Type.kt, Theme.kt
+        ├── components\                      # CoverAmbientExtractor, LinerComponents, TrackActionSheet, TrackRow, HumanCheckDialog
+        ├── home\                            # HomeScreen.kt, HomeViewModel.kt ("vasyan", миксы, Моя волна, тренды)
+        ├── search\                          # SearchScreen.kt, SearchViewModel.kt
+        ├── library\                         # LibraryScreen.kt, LibraryViewModel.kt (+ настройки источника)
+        ├── playlist\                        # PlaylistDetailScreen.kt, PlaylistDetailViewModel.kt
+        ├── artist\                          # ArtistScreen.kt, ArtistViewModel.kt
+        ├── player\                          # NowPlayingScreen.kt, MiniPlayerBar.kt
+        └── login\                           # LoginScreen.kt, LoginViewModel.kt (вход + регистрация + импорт токена)
+```
+
+## Стриминг, кэш, громкость и фон
+- **Быстрый fallback и гонка (`PlayerController.kt` + `InnertubeClient.kt`):**
+  - `InnertubeClient.resolveAudioStream` не блокируется на `sw.js_data` (запрашивает её только при `LOGIN_REQUIRED` или с таймаутом `3s`, синхронизировано через `visitorDataMutex`) и не делает лишний `assertStreamReachable`.
+  - Приоритет источника задаётся в `PlaybackPreferencesStore` (диалог в `LibraryScreen`): при выключенном приоритете работает гонка `600 ms` + `select` между YouTube и Worker relay (`apiClient.resolveStream()`), с запоминанием `preferRelayUntilMs` на 5 минут.
+  - Следующий трек очереди предзагружается в LRU `streamCache` (`MAX_STREAM_CACHE_ENTRIES = 50`) через `1s` после старта текущего.
+  - При смене сети (4G ↔ Wi-Fi) `onPlayerError` и `playIndex` автоматически повторяют резолв/воспроизведение с текущей позиции `positionMs` до 3 раз (`1.5s * attempt`).
+- **Адаптивные чанки и офлайн:**
+  - `ChunkedGoogleVideoDataSource` меняет размер чанка по запасу буфера впереди: `64 KB` → `128 KB` → `256 KB` → `512 KB` → `1 MB` → `2 MB`.
+  - `TrackDownloadManager` поддерживает `sp:*`/`sc:*` через Worker relay + `downloadHls()`, сериализует удаление под `downloadSemaphore`, а `redownloadAll()` перекачивает все офлайн-треки.
+  - `LinerPlaybackService` использует `bufferForPlaybackMs = 250 ms` и освобождает `chunkedDataSourceFactory` в `onDestroy()`.
+- **Нормализация громкости:**
+  - Статическая нормализация на уровне трека через `player.volume` (`10^(-loudnessDb/20)` в `[0.25, 1.0]`, либо `0.90f` при отсутствии `loudnessDb`), без real-time DSP (`LoudnessEnhancer` / `DynamicsProcessing`), чтобы не искажать динамику.
+  - `TrackLoudnessStore` сохраняет значения на диске, `AudioLoudnessAnalyzer` измеряет громкость как скачанных файлов, так и удалённых потоков до полного скачивания (`measureRemoteSampledLoudnessDb`) и синхронизирует с воркером (`POST /v1/stream/loudness`).
+- **Zero-CPU режим в фоне (`MainActivity.onStop -> setUiForeground(false)`):**
+  - В фоне `PlayerController` останавливает `200 ms` тикер позиции (`positionTickerJob`) и не открывает фоновые SSE-потоки лирики (`loadLyrics` вызывается лениво при возврате в UI); `LanConnectManager` не шлёт UDP broadcast'ы и не перебирает `NetworkInterface`; `AppContainer` собирает `userAgent` из `Build.VERSION.RELEASE`/`Build.MODEL` без `WebSettings.getDefaultUserAgent` (не поднимает процесс WebView на 55 МБ).
+
+## Навигация и Моя волна
+- **3 независимых вложенных графа (`LinerApp.kt`):** `TAB_HOME`, `TAB_SEARCH`, `TAB_LIBRARY` со своими back stack'ами, подсветкой через `destination.hierarchy`, симметричными переходами и переходом к альбому по тапу на название трека в `NowPlayingScreen`.
+- **Моя волна (`startMyWave` / `maybeRefillWave`):** автоподгрузка за ≤3 трека до конца очереди (`excludeIds` до 150).
