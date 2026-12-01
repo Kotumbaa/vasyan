@@ -32,6 +32,16 @@ pub(crate) const WAVE_VIBES: &[(&str, &str)] = &[
 ];
 
 fn main() -> iced::Result {
+    #[cfg(target_os = "windows")]
+    {
+        if std::env::var_os("WGPU_BACKEND").is_none() {
+            std::env::set_var("WGPU_BACKEND", "dx12");
+        }
+        if std::env::var_os("WGPU_POWER_PREF").is_none() {
+            std::env::set_var("WGPU_POWER_PREF", "low");
+        }
+    }
+
     iced::application("vasyan", VasyanApp::update, VasyanApp::view)
         .subscription(VasyanApp::subscription)
         .theme(|_| Theme::Dark)
