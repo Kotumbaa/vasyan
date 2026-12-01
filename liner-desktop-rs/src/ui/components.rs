@@ -123,7 +123,7 @@ pub fn titlebar<'a, M: Clone + 'a>(
     )
     .width(Length::Fill)
     .height(34)
-    .style(|_| theme::panel_style(theme::TITLEBAR_GLASS, 0.0))
+    .style(|_| theme::panel_style(Color::TRANSPARENT, 0.0))
     .into()
 }
 

@@ -14,9 +14,9 @@ use api::LinerApi;
 use audio::{effective_audio_volume, normalization_gain, ActiveStreamSource, AudioEngine};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{column, image, row};
+use iced::widget::{column, image, row, stack};
 use iced::{Element, Length, Subscription, Task, Theme};
-use models::{AuthSession, DailyMixItem, Track, UserPlaylist};
+use models::{AuthSession, DailyMixItem, LyricLine, Track, UserPlaylist};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -163,6 +163,13 @@ pub(crate) enum Message {
     ToggleDebugLogs,
     RefreshLogs,
     ClearLogs,
+    ToggleNowPlaying,
+    ToggleQueueDrawer,
+    SeekDirect(u64),
+    LyricsLoaded {
+        track_id: String,
+        result: Result<Vec<LyricLine>, String>,
+    },
 }
 
 pub(crate) struct VasyanApp {
@@ -224,6 +231,12 @@ pub(crate) struct VasyanApp {
     pub(crate) player_error: Option<String>,
     pub(crate) show_debug_logs: bool,
     pub(crate) debug_logs: Vec<String>,
+    pub(crate) show_now_playing: bool,
+    pub(crate) show_queue_drawer: bool,
+    pub(crate) lyrics_track_id: Option<String>,
+    pub(crate) lyrics_lines: Vec<LyricLine>,
+    pub(crate) lyrics_loading: bool,
+    pub(crate) lyrics_error: Option<String>,
     pub(crate) anim: ui::anim::UiAnimations,
 }
 
@@ -286,6 +299,12 @@ impl VasyanApp {
             player_error: None,
             show_debug_logs: false,
             debug_logs: logger::snapshot(),
+            show_now_playing: false,
+            show_queue_drawer: false,
+            lyrics_track_id: None,
+            lyrics_lines: Vec::new(),
+            lyrics_loading: false,
+            lyrics_error: None,
             anim: ui::anim::UiAnimations::new(),
         };
 
@@ -442,13 +461,20 @@ impl VasyanApp {
                 self.selected_playlist = None;
                 self.playlist_tracks.clear();
                 self.playlist_loading = false;
+                self.show_now_playing = false;
+                self.show_queue_drawer = false;
+                self.lyrics_track_id = None;
+                self.lyrics_lines.clear();
+                self.lyrics_loading = false;
+                self.lyrics_error = None;
                 self.anim.set_playing(false);
                 self.sync_ambient_animation();
                 Task::none()
             }
             Message::SelectTab(tab) => {
-                if self.active_tab != tab {
+                if self.active_tab != tab || self.show_now_playing {
                     self.active_tab = tab;
+                    self.show_now_playing = false;
                     self.anim.on_tab_changed();
                 }
                 if tab == Tab::Settings {
@@ -905,6 +931,11 @@ impl VasyanApp {
                 self.duration_ms = 0;
                 self.is_shuffled = false;
                 self.is_wave_active = false;
+                self.show_now_playing = false;
+                self.lyrics_track_id = None;
+                self.lyrics_lines.clear();
+                self.lyrics_loading = false;
+                self.lyrics_error = None;
                 self.anim.set_playing(false);
                 self.sync_ambient_animation();
                 Task::none()
@@ -972,6 +1003,35 @@ impl VasyanApp {
                 self.debug_logs.clear();
                 Task::none()
             }
+            Message::ToggleNowPlaying => {
+                self.show_now_playing = !self.show_now_playing;
+                self.anim.on_tab_changed();
+                if self.show_now_playing {
+                    return self.load_lyrics_for_current();
+                }
+                Task::none()
+            }
+            Message::ToggleQueueDrawer => {
+                self.show_queue_drawer = !self.show_queue_drawer;
+                Task::none()
+            }
+            Message::SeekDirect(ms) => self.seek_to(ms),
+            Message::LyricsLoaded { track_id, result } => {
+                if self.current_track().map(|t| t.id.as_str()) == Some(track_id.as_str()) {
+                    self.lyrics_loading = false;
+                    match result {
+                        Ok(lines) => {
+                            self.lyrics_lines = lines;
+                            self.lyrics_error = None;
+                        }
+                        Err(err) => {
+                            self.lyrics_lines.clear();
+                            self.lyrics_error = Some(err);
+                        }
+                    }
+                }
+                Task::none()
+            }
         }
     }
 
@@ -992,28 +1052,40 @@ impl VasyanApp {
         );
 
         let body: Element<'_, Message> = if is_login {
-            column![titlebar, views::login::view(self, accent)]
+            stack![views::login::view(self, accent), titlebar]
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .into()
         } else {
             let sidebar = views::sidebar::view(self, accent);
-            let content = match self.active_tab {
-                Tab::Home => views::home::view(self, accent),
-                Tab::Search => views::search::view(self, accent),
-                Tab::Library => views::library::view(self, accent),
-                Tab::Queue => views::queue::view(self, accent),
-                Tab::Settings => views::settings::view(self, accent),
+            let content = if self.show_now_playing {
+                views::now_playing::view(self, accent)
+            } else {
+                match self.active_tab {
+                    Tab::Home => views::home::view(self, accent),
+                    Tab::Search => views::search::view(self, accent),
+                    Tab::Library => views::library::view(self, accent),
+                    Tab::Queue => views::queue::view(self, accent),
+                    Tab::Settings => views::settings::view(self, accent),
+                }
             };
             let player_bar = views::player_bar::view(self, accent);
-            let main_row = row![sidebar, content]
+            let mut main_row = row![sidebar, content]
                 .height(Length::Fill)
                 .width(Length::Fill);
+            if self.show_queue_drawer {
+                main_row = main_row.push(views::queue_drawer::view(self, accent));
+            }
 
-            column![titlebar, main_row, player_bar]
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into()
+            stack![
+                column![main_row, player_bar]
+                    .width(Length::Fill)
+                    .height(Length::Fill),
+                titlebar,
+            ]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
         };
 
         ui::components::atmospheric_backdrop(

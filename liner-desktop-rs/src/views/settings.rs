@@ -233,7 +233,12 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             debug_card,
         ]
         .spacing(14)
-        .padding(24),
+        .padding(Padding {
+            top: 38.0,
+            right: 24.0,
+            bottom: 24.0,
+            left: 24.0,
+        }),
     )
     .style(theme::glass_scrollable_style)
     .width(Length::Fill)

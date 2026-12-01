@@ -1,7 +1,8 @@
 use crate::models::{
-    AuthSession, DailyMixItem, DailyMixesResponse, LikedTracksPage, PlaylistsResponse,
-    PopularTracksResponse, ResolvedRelayStream, SearchResponse, Track, UserPlaylist,
-    UserPlaylistDetailsResponse, WaveResponse,
+    parse_lyrics_lines, AuthSession, DailyMixItem, DailyMixesResponse, LikedTracksPage,
+    LyricLine, LyricsSearchResponse, PlaylistsResponse, PopularTracksResponse,
+    ResolvedRelayStream, SearchResponse, Track, UserPlaylist, UserPlaylistDetailsResponse,
+    WaveResponse,
 };
 use crate::storage;
 use reqwest::Client;
@@ -293,6 +294,28 @@ impl LinerApi {
         let _ = self
             .authed_request(reqwest::Method::POST, "/v1/stream/loudness", Some(&body))
             .await;
+    }
+
+    pub async fn search_lyrics(&self, track: &Track) -> Result<Vec<LyricLine>, String> {
+        let artist = track.artist_names();
+        let path = format!(
+            "/v1/me/lyrics/search?title={}&artist={}&durationMs={}",
+            url_encode(&track.title),
+            url_encode(&artist),
+            track.duration_ms
+        );
+        let resp: LyricsSearchResponse = self.get_json(&path).await?;
+        match resp.candidate {
+            Some(c) => {
+                let lines = parse_lyrics_lines(&c.lyrics.format, &c.lyrics.content);
+                if lines.is_empty() {
+                    Err("Текст песни не найден".to_string())
+                } else {
+                    Ok(lines)
+                }
+            }
+            None => Err("Текст песни не найден".to_string()),
+        }
     }
 }
 

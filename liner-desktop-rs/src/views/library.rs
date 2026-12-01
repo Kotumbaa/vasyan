@@ -75,7 +75,12 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         .spacing(14)
         .align_y(Alignment::Center);
 
-        let mut content = column![header].spacing(16).padding(24);
+        let mut content = column![header].spacing(16).padding(Padding {
+            top: 38.0,
+            right: 24.0,
+            bottom: 24.0,
+            left: 24.0,
+        });
         if app.playlist_loading {
             content = content.push(
                 text("Загрузка треков...")
@@ -119,7 +124,12 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             .color(theme::TEXT_PRIMARY),
     ]
     .spacing(16)
-    .padding(24);
+    .padding(Padding {
+        top: 38.0,
+        right: 24.0,
+        bottom: 24.0,
+        left: 24.0,
+    });
 
     // Featured "Мне нравится" hero tile + user playlists grid
     let liked_hero_hover = app.anim.hover(AnimTarget::LikedHero);
@@ -202,6 +212,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
                             ]
                             .spacing(3)
                             .width(Length::Fill),
+                            icons::icon(&icons::PLAY, 14.0, theme::with_alpha(accent, hover_t)),
                         ]
                         .spacing(10)
                         .align_y(Alignment::Center),

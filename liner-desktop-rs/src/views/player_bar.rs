@@ -2,6 +2,7 @@ use crate::models::format_duration;
 use crate::ui::anim::{self, AnimTarget};
 use crate::ui::{components, icons, theme};
 use crate::{Message, RepeatMode, VasyanApp};
+use iced::alignment::Horizontal;
 use iced::widget::{button, column, container, horizontal_space, row, slider, text};
 use iced::{Alignment, Color, Element, Length, Padding};
 
@@ -166,7 +167,8 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             .size(11)
             .font(theme::FONT_REGULAR)
             .color(theme::TEXT_TERTIARY)
-            .width(36),
+            .align_x(Horizontal::Right)
+            .width(38),
         slider(0.0..=max_dur, clamped_pos, Message::SeekPreview)
             .on_release(Message::SeekCommit)
             .step(1000.0_f32)
@@ -176,7 +178,8 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             .size(11)
             .font(theme::FONT_REGULAR)
             .color(theme::TEXT_TERTIARY)
-            .width(36),
+            .align_x(Horizontal::Left)
+            .width(38),
     ]
     .spacing(8)
     .align_y(Alignment::Center)
@@ -226,13 +229,33 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     };
     meta_col = meta_col.push(artist_row);
 
-    let mut track_info = row![
-        components::cover_art(current_cover, 50.0, theme::RADIUS_CONTROL),
-        meta_col,
-    ]
-    .spacing(12)
-    .align_y(Alignment::Center)
-    .width(Length::FillPortion(2));
+    let meta_hover = app.anim.hover(AnimTarget::PlayerTrackMeta);
+    let meta_btn = anim::hover_wrap(
+        button(
+            row![
+                components::cover_art(current_cover, 50.0, theme::RADIUS_CONTROL),
+                meta_col,
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+        )
+        .padding(Padding::from([4, 6]))
+        .width(Length::Fill)
+        .on_press(Message::ToggleNowPlaying)
+        .style(theme::ghost_icon_btn_anim(
+            meta_hover,
+            app.show_now_playing,
+            accent,
+            theme::RADIUS_ITEM,
+        ))
+        .into(),
+        AnimTarget::PlayerTrackMeta,
+    );
+
+    let mut track_info = row![meta_btn]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .width(Length::FillPortion(2));
 
     if let Some(track) = current {
         let is_liked = app.liked_ids.contains(&track.id);
@@ -273,15 +296,75 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     } else {
         &icons::VOLUME
     };
+    let np_hover = app.anim.hover(AnimTarget::PlayerNowPlayingToggle);
+    let np_btn = anim::hover_wrap(
+        button(
+            container(icons::icon(
+                &icons::LYRICS,
+                16.0,
+                if app.show_now_playing {
+                    accent
+                } else {
+                    anim::lerp_color(theme::TEXT_TERTIARY, theme::TEXT_PRIMARY, np_hover)
+                },
+            ))
+            .width(32)
+            .height(32)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
+        )
+        .padding(0)
+        .on_press(Message::ToggleNowPlaying)
+        .style(theme::ghost_icon_btn_anim(
+            np_hover,
+            app.show_now_playing,
+            accent,
+            theme::RADIUS_CONTROL,
+        ))
+        .into(),
+        AnimTarget::PlayerNowPlayingToggle,
+    );
+
+    let q_hover = app.anim.hover(AnimTarget::PlayerQueueToggle);
+    let q_btn = anim::hover_wrap(
+        button(
+            container(icons::icon(
+                &icons::QUEUE,
+                16.0,
+                if app.show_queue_drawer {
+                    accent
+                } else {
+                    anim::lerp_color(theme::TEXT_TERTIARY, theme::TEXT_PRIMARY, q_hover)
+                },
+            ))
+            .width(32)
+            .height(32)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
+        )
+        .padding(0)
+        .on_press(Message::ToggleQueueDrawer)
+        .style(theme::ghost_icon_btn_anim(
+            q_hover,
+            app.show_queue_drawer,
+            accent,
+            theme::RADIUS_CONTROL,
+        ))
+        .into(),
+        AnimTarget::PlayerQueueToggle,
+    );
+
     let right_col = container(
         row![
             horizontal_space(),
+            np_btn,
+            q_btn,
             icons::icon(vol_svg, 17.0, theme::TEXT_SECONDARY),
             slider(0.0..=1.0, app.volume, Message::VolumeChanged)
                 .on_release(Message::VolumeCommit)
                 .step(0.01_f32)
                 .style(theme::accent_slider_style(accent))
-                .width(115),
+                .width(105),
             text(format!("{}%", (app.volume * 100.0).round() as i32))
                 .size(11)
                 .font(theme::FONT_REGULAR)

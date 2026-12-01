@@ -1,7 +1,9 @@
 use crate::ui::anim::{self, AnimTarget};
 use crate::ui::{components, icons, theme};
 use crate::{Message, PlaySource, VasyanApp, WAVE_VIBES};
-use iced::widget::{button, column, container, horizontal_space, row, scrollable, text};
+use iced::widget::{
+    button, column, container, horizontal_space, row, scrollable, stack, text, vertical_space,
+};
 use iced::{Alignment, Color, Element, Length, Padding};
 
 pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
@@ -113,7 +115,12 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         AnimTarget::WaveBanner,
     );
 
-    let mut content = column![wave_banner].spacing(22).padding(24);
+    let mut content = column![wave_banner].spacing(22).padding(Padding {
+        top: 38.0,
+        right: 24.0,
+        bottom: 24.0,
+        left: 24.0,
+    });
 
     // Quick-access 2-column grid (6 tracks -> 3 rows x 2 columns)
     let quick_count = app.popular.len().min(6);
@@ -179,53 +186,87 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     // Daily mixes ("Твои миксы")
     if !app.mixes.is_empty() {
         content = content.push(components::section_header(&icons::SPARKLES, "Твои миксы"));
-        let mut mixes_row = row![].spacing(12);
-        for (mix_idx, mix) in app.mixes.iter().enumerate() {
-            let target = AnimTarget::MixCard(mix_idx);
-            let hover_t = app.anim.hover(target);
-            let cover = mix
-                .tracks
-                .first()
-                .and_then(|t| t.cover.as_ref())
-                .and_then(|c| c.url.as_deref())
-                .and_then(|u| app.cover_cache.get(u));
-            let card = anim::hover_wrap(
-                button(
-                    column![
-                        components::cover_art(cover, 136.0, theme::RADIUS_ITEM),
-                        text(&mix.title)
-                            .size(14)
-                            .font(theme::FONT_SEMIBOLD)
-                            .color(theme::TEXT_PRIMARY),
-                        text(format!("{} треков", mix.tracks.len()))
-                            .size(12)
-                            .font(theme::FONT_REGULAR)
-                            .color(theme::TEXT_TERTIARY),
-                    ]
-                    .spacing(6),
-                )
-                .width(160)
-                .padding(12)
-                .on_press(Message::PlayFrom(PlaySource::Mix(mix_idx), 0))
-                .style(theme::card_btn_style(
-                    false,
-                    hover_t,
-                    accent,
-                    theme::RADIUS_BIG_ART,
-                ))
-                .into(),
-                target,
-            );
-            mixes_row = mixes_row.push(card);
+        for (row_idx, chunk) in app.mixes.chunks(4).enumerate() {
+            let mut mixes_row = row![].spacing(12);
+            for (col_idx, mix) in chunk.iter().enumerate() {
+                let mix_idx = row_idx * 4 + col_idx;
+                let target = AnimTarget::MixCard(mix_idx);
+                let hover_t = app.anim.hover(target);
+                let cover = mix
+                    .tracks
+                    .first()
+                    .and_then(|t| t.cover.as_ref())
+                    .and_then(|c| c.url.as_deref())
+                    .and_then(|u| app.cover_cache.get(u));
+
+                let mut cover_stack =
+                    stack![components::cover_art(cover, 148.0, theme::RADIUS_ITEM)];
+                if hover_t > 0.01 {
+                    let badge = container(
+                        container(icons::icon(
+                            &icons::PLAY,
+                            15.0,
+                            theme::with_alpha(theme::BTN_PRIMARY_TEXT, hover_t),
+                        ))
+                        .width(34)
+                        .height(34)
+                        .align_x(Alignment::Center)
+                        .align_y(Alignment::Center)
+                        .style(move |_| {
+                            theme::panel_style(
+                                theme::with_alpha(theme::BTN_PRIMARY_BG, hover_t * 0.94),
+                                theme::RADIUS_PILL,
+                            )
+                        }),
+                    )
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .padding(8)
+                    .align_x(Alignment::End)
+                    .align_y(Alignment::End);
+                    cover_stack = cover_stack.push(badge);
+                }
+
+                let card = anim::hover_wrap(
+                    button(
+                        column![
+                            container(cover_stack)
+                                .width(Length::Fill)
+                                .align_x(Alignment::Center),
+                            text(&mix.title)
+                                .size(14)
+                                .font(theme::FONT_SEMIBOLD)
+                                .color(theme::TEXT_PRIMARY),
+                            vertical_space(),
+                            text(format!("{} треков", mix.tracks.len()))
+                                .size(12)
+                                .font(theme::FONT_REGULAR)
+                                .color(theme::TEXT_TERTIARY),
+                        ]
+                        .spacing(6)
+                        .height(Length::Fill),
+                    )
+                    .width(Length::FillPortion(1))
+                    .height(238)
+                    .padding(12)
+                    .on_press(Message::PlayFrom(PlaySource::Mix(mix_idx), 0))
+                    .style(theme::card_btn_style(
+                        false,
+                        hover_t,
+                        accent,
+                        theme::RADIUS_BIG_ART,
+                    ))
+                    .into(),
+                    target,
+                );
+                mixes_row = mixes_row.push(card);
+            }
+            for _ in chunk.len()..4 {
+                mixes_row =
+                    mixes_row.push(container(horizontal_space()).width(Length::FillPortion(1)));
+            }
+            content = content.push(mixes_row);
         }
-        content = content.push(
-            scrollable(mixes_row)
-                .direction(scrollable::Direction::Horizontal(
-                    scrollable::Scrollbar::new().width(4).scroller_width(4),
-                ))
-                .style(theme::glass_scrollable_style)
-                .width(Length::Fill),
-        );
     }
 
     // Trending ("В тренде") in 2 side-by-side FillSubtle glass panels

@@ -68,7 +68,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
 
     column![
         container(bar).padding(Padding {
-            top: 20.0,
+            top: 38.0,
             right: 24.0,
             bottom: 12.0,
             left: 24.0,

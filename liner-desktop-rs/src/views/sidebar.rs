@@ -113,7 +113,12 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     container(col)
         .width(210)
         .height(Length::Fill)
-        .padding(14)
+        .padding(Padding {
+            top: 40.0,
+            right: 14.0,
+            bottom: 14.0,
+            left: 14.0,
+        })
         .style(|_| theme::panel_style(theme::SIDEBAR_GLASS, 0.0))
         .into()
 }

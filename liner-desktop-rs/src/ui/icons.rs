@@ -138,6 +138,10 @@ pub static WIN_CLOSE: Icon = Icon::new(
     br#"<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M7 7L17 17M17 7L7 17" stroke="white" stroke-width="1.8" stroke-linecap="round"/></svg>"#,
 );
 
+pub static LYRICS: Icon = Icon::new(
+    br#"<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5 7H19M5 12H15M5 17H12" stroke="white" stroke-width="1.8" stroke-linecap="round"/><circle cx="17.5" cy="16.5" r="2.2" stroke="white" stroke-width="1.7"/></svg>"#,
+);
+
 pub fn icon<'a, M: 'a>(ic: &'static Icon, size: f32, color: Color) -> Element<'a, M> {
     svg::Svg::new(ic.handle())
         .width(size)

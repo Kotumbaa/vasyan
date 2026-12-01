@@ -189,6 +189,36 @@ impl VasyanApp {
         self.play_index(idx.min(self.queue.len() - 1))
     }
 
+    pub(crate) fn load_lyrics_for_current(&mut self) -> Task<Message> {
+        let Some(track) = self.current_track().cloned() else {
+            self.lyrics_track_id = None;
+            self.lyrics_lines.clear();
+            self.lyrics_loading = false;
+            self.lyrics_error = None;
+            return Task::none();
+        };
+
+        if self.lyrics_track_id.as_deref() == Some(track.id.as_str())
+            && (!self.lyrics_lines.is_empty()
+                || self.lyrics_loading
+                || self.lyrics_error.is_some())
+        {
+            return Task::none();
+        }
+
+        let track_id = track.id.clone();
+        self.lyrics_track_id = Some(track_id.clone());
+        self.lyrics_lines.clear();
+        self.lyrics_loading = true;
+        self.lyrics_error = None;
+        let api = self.api.clone();
+
+        Task::perform(
+            async move { (track_id, api.search_lyrics(&track).await) },
+            |(track_id, result)| Message::LyricsLoaded { track_id, result },
+        )
+    }
+
     pub(crate) fn play_index(&mut self, index: usize) -> Task<Message> {
         let Some(track) = self.queue.get(index).cloned() else {
             return Task::none();
@@ -203,6 +233,10 @@ impl VasyanApp {
         self.is_seeking = false;
         self.active_stream = None;
         self.player_error = None;
+        self.lyrics_track_id = None;
+        self.lyrics_lines.clear();
+        self.lyrics_loading = false;
+        self.lyrics_error = None;
         logger::log(
             "player",
             format!("play_index({index}): {} — {}", track.artist_names(), track.title),
@@ -410,8 +444,13 @@ impl VasyanApp {
         );
 
         let cover_task = self.enqueue_covers(track_cover.into_iter());
+        let lyrics_task = if self.show_now_playing {
+            self.load_lyrics_for_current()
+        } else {
+            Task::none()
+        };
 
-        Task::batch([play_task, self.maybe_refill_wave(index), cover_task])
+        Task::batch([play_task, self.maybe_refill_wave(index), cover_task, lyrics_task])
     }
 }
 
