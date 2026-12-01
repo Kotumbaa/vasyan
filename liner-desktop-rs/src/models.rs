@@ -195,6 +195,10 @@ pub struct ResolvedRelayStream {
     pub source: String,
     #[serde(default)]
     pub loudness_db: Option<f32>,
+    #[serde(default)]
+    pub content_length: Option<u64>,
+    #[serde(default)]
+    pub user_agent: Option<String>,
 }
 
 pub fn format_duration(ms: u64) -> String {

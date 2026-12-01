@@ -487,65 +487,101 @@ impl VasyanApp {
                         );
                     }
                 };
-                let source_label = if resolved.source == "soundcloud" {
-                    "SC".to_string()
-                } else {
-                    "YT".to_string()
-                };
-                let initial_loudness = resolved.loudness_db.or(known_loudness);
-                let norm_gain = normalization_gain(initial_loudness);
-                let effective_vol = effective_audio_volume(user_vol, norm_gain);
-                let resolved_loudness = resolved.loudness_db;
-                match prepare_and_play(
-                    api.http().clone(),
-                    engine,
-                    resolved,
-                    epoch,
-                    effective_vol,
-                    track_dur,
-                )
-                .await
-                {
-                    Ok((src, resolved_dur, measured, prog_bytes)) => {
-                        if let Some(bytes) = prog_bytes {
-                            let save_id = track_id.clone();
-                            tokio::task::spawn_blocking(move || {
-                                storage::save_cached_audio(&save_id, &bytes, cache_max_mb);
-                            });
-                        }
-                        let store_db = if initial_loudness.is_some() {
-                            resolved_loudness
-                        } else {
-                            if let Some(db) = measured {
-                                let rep_api = api.clone();
-                                let rep_id = track_id.clone();
-                                tokio::spawn(async move {
-                                    rep_api.report_track_loudness(&rep_id, db).await;
+                let mut current_stream = resolved;
+                let mut retried_relay = false;
+                loop {
+                    let source_label = if current_stream.source == "soundcloud" {
+                        "SC".to_string()
+                    } else {
+                        "YT".to_string()
+                    };
+                    let initial_loudness = current_stream.loudness_db.or(known_loudness);
+                    let norm_gain = normalization_gain(initial_loudness);
+                    let effective_vol = effective_audio_volume(user_vol, norm_gain);
+                    let resolved_loudness = current_stream.loudness_db;
+                    let stream_source = current_stream.source.clone();
+
+                    match prepare_and_play(
+                        api.http().clone(),
+                        engine.clone(),
+                        current_stream,
+                        epoch,
+                        effective_vol,
+                        track_dur,
+                    )
+                    .await
+                    {
+                        Ok((src, resolved_dur, measured, prog_bytes)) => {
+                            if let Some(bytes) = prog_bytes {
+                                let save_id = track_id.clone();
+                                tokio::task::spawn_blocking(move || {
+                                    storage::save_cached_audio(&save_id, &bytes, cache_max_mb);
                                 });
                             }
-                            measured
-                        };
-                        (
-                            epoch,
-                            track_id,
-                            source_label,
-                            norm_gain,
-                            resolved_dur.max(track_dur),
-                            Some(src),
-                            store_db,
-                            Ok(()),
-                        )
+                            let store_db = if initial_loudness.is_some() {
+                                resolved_loudness
+                            } else {
+                                if let Some(db) = measured {
+                                    let rep_api = api.clone();
+                                    let rep_id = track_id.clone();
+                                    tokio::spawn(async move {
+                                        rep_api.report_track_loudness(&rep_id, db).await;
+                                    });
+                                }
+                                measured
+                            };
+                            break (
+                                epoch,
+                                track_id,
+                                source_label,
+                                norm_gain,
+                                resolved_dur.max(track_dur),
+                                Some(src),
+                                store_db,
+                                Ok(()),
+                            );
+                        }
+                        Err(e) => {
+                            if !retried_relay
+                                && stream_source == "youtube"
+                                && engine.current_epoch() == epoch
+                            {
+                                retried_relay = true;
+                                logger::log(
+                                    "resolve",
+                                    format!("YouTube stream failed ({e}), falling back to relay"),
+                                );
+                                match api.resolve_stream(&track).await {
+                                    Ok(fb) => {
+                                        current_stream = fb;
+                                        continue;
+                                    }
+                                    Err(fb_err) => {
+                                        break (
+                                            epoch,
+                                            track_id,
+                                            source_label,
+                                            norm_gain,
+                                            track_dur,
+                                            None,
+                                            None,
+                                            Err(format!("{e}; relay fallback: {fb_err}")),
+                                        );
+                                    }
+                                }
+                            }
+                            break (
+                                epoch,
+                                track_id,
+                                source_label,
+                                norm_gain,
+                                track_dur,
+                                None,
+                                None,
+                                Err(e),
+                            );
+                        }
                     }
-                    Err(e) => (
-                        epoch,
-                        track_id,
-                        source_label,
-                        norm_gain,
-                        track_dur,
-                        None,
-                        None,
-                        Err(e),
-                    ),
                 }
             },
             |(

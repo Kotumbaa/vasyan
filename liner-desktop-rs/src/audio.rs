@@ -636,6 +636,124 @@ pub async fn play_cached_bytes(
     Ok((source, dur, measured))
 }
 
+fn is_googlevideo_url(url: &str) -> bool {
+    url.contains(".googlevideo.com/")
+}
+
+async fn fetch_chunk_with_retry(
+    client: Client,
+    url: String,
+    user_agent: Option<String>,
+    start: u64,
+    end: u64,
+) -> Result<(u64, Vec<u8>), String> {
+    let expected = (end - start + 1) as usize;
+    let chunk_url = crate::innertube::url_with_range(&url, start, end);
+    let mut last_err = String::new();
+    for _ in 0..2 {
+        let mut req = client.get(&chunk_url).timeout(Duration::from_secs(15));
+        if let Some(ref ua) = user_agent {
+            req = req.header("User-Agent", ua.as_str());
+        }
+        match req.send().await {
+            Ok(resp) => match resp.error_for_status() {
+                Ok(ok_resp) => match ok_resp.bytes().await {
+                    Ok(bytes) => {
+                        if bytes.len() == expected {
+                            return Ok((start, bytes.to_vec()));
+                        }
+                        last_err = format!(
+                            "Чанк {start}-{end}: получено {} из {expected} байт",
+                            bytes.len()
+                        );
+                    }
+                    Err(e) => {
+                        last_err = format!("Ошибка чтения чанка {start}-{end}: {e}");
+                    }
+                },
+                Err(e) => {
+                    last_err = format!("HTTP ошибка аудио: {e}");
+                }
+            },
+            Err(e) => {
+                last_err = format!("Ошибка загрузки чанка {start}-{end}: {e}");
+            }
+        }
+    }
+    Err(last_err)
+}
+
+pub(crate) async fn download_progressive_bytes(
+    client: &Client,
+    stream: &ResolvedRelayStream,
+) -> Result<Vec<u8>, String> {
+    let total = stream
+        .content_length
+        .or_else(|| crate::innertube::parse_clen_from_url(&stream.url));
+
+    if is_googlevideo_url(&stream.url) {
+        if let Some(total) = total.filter(|&n| n > 0 && n <= 128 * 1024 * 1024) {
+            const CHUNK_SIZE: u64 = 512 * 1024;
+            const CONCURRENCY: usize = 4;
+
+            let sem = Arc::new(tokio::sync::Semaphore::new(CONCURRENCY));
+            let mut join_set = tokio::task::JoinSet::new();
+            let mut chunk_count = 0usize;
+            let mut start = 0u64;
+            while start < total {
+                let end = (start + CHUNK_SIZE).min(total) - 1;
+                let permit = sem
+                    .clone()
+                    .acquire_owned()
+                    .await
+                    .map_err(|_| "Семафор загрузки закрыт".to_string())?;
+                let c = client.clone();
+                let u = stream.url.clone();
+                let ua = stream.user_agent.clone();
+                join_set.spawn(async move {
+                    let _permit = permit;
+                    fetch_chunk_with_retry(c, u, ua, start, end).await
+                });
+                chunk_count += 1;
+                start += CHUNK_SIZE;
+            }
+
+            let mut output = vec![0u8; total as usize];
+            while let Some(joined) = join_set.join_next().await {
+                let (offset, chunk_bytes) =
+                    joined.map_err(|e| format!("Ошибка задачи загрузки: {e}"))??;
+                let start_idx = offset as usize;
+                let end_idx = start_idx + chunk_bytes.len();
+                if end_idx > output.len() {
+                    return Err("Чанк выходит за пределы длины потока".to_string());
+                }
+                output[start_idx..end_idx].copy_from_slice(&chunk_bytes);
+            }
+
+            logger::log(
+                "stream",
+                format!("Downloaded googlevideo {total} bytes in {chunk_count} chunks"),
+            );
+            return Ok(output);
+        }
+    }
+
+    let mut req = client.get(&stream.url);
+    if let Some(ref ua) = stream.user_agent {
+        req = req.header("User-Agent", ua.as_str());
+    }
+    let bytes = req
+        .send()
+        .await
+        .map_err(|e| format!("Ошибка загрузки аудио: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("HTTP ошибка аудио: {e}"))?
+        .bytes()
+        .await
+        .map_err(|e| format!("Ошибка чтения потока: {e}"))?;
+    Ok(bytes.to_vec())
+}
+
 pub async fn prepare_and_play(
     client: Client,
     engine: AudioEngine,
@@ -652,19 +770,7 @@ pub async fn prepare_and_play(
         ),
     );
     if !stream.is_hls {
-        let bytes = Arc::new(
-            client
-                .get(&stream.url)
-                .send()
-                .await
-                .map_err(|e| format!("Ошибка загрузки аудио: {e}"))?
-                .error_for_status()
-                .map_err(|e| format!("HTTP ошибка аудио: {e}"))?
-                .bytes()
-                .await
-                .map_err(|e| format!("Ошибка чтения потока: {e}"))?
-                .to_vec(),
-        );
+        let bytes = Arc::new(download_progressive_bytes(&client, &stream).await?);
 
         logger::log("stream", format!("Downloaded progressive {} bytes", bytes.len()));
         if engine.current_epoch() != epoch {

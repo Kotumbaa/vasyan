@@ -34,6 +34,17 @@ struct InnertubeProfile {
 
 const PROFILES: &[InnertubeProfile] = &[
     InnertubeProfile {
+        client_name: "VISIONOS",
+        client_version: "1.02",
+        client_id_header: "101",
+        user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+        os_name: "visionOS",
+        os_version: "26.5.23O471",
+        device_make: "Apple",
+        device_model: "RealityDevice17,1",
+        android_sdk_version: None,
+    },
+    InnertubeProfile {
         client_name: "ANDROID_VR",
         client_version: "1.65.10",
         client_id_header: "28",
@@ -53,17 +64,6 @@ const PROFILES: &[InnertubeProfile] = &[
         os_version: "18.3.2.22D82",
         device_make: "Apple",
         device_model: "iPhone16,2",
-        android_sdk_version: None,
-    },
-    InnertubeProfile {
-        client_name: "VISIONOS",
-        client_version: "1.02",
-        client_id_header: "101",
-        user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
-        os_name: "visionOS",
-        os_version: "26.5.23O471",
-        device_make: "Apple",
-        device_model: "RealityDevice17,1",
         android_sdk_version: None,
     },
 ];
@@ -211,6 +211,75 @@ fn format_reqwest_err(err: &reqwest::Error) -> String {
     parts.join(": ")
 }
 
+pub(crate) fn parse_clen_from_url(url: &str) -> Option<u64> {
+    let (_, query) = url.split_once('?')?;
+    for pair in query.split('&') {
+        if let Some(val) = pair.strip_prefix("clen=") {
+            if let Ok(n) = val.parse::<u64>() {
+                if n > 0 {
+                    return Some(n);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn url_with_range(url: &str, start: u64, end: u64) -> String {
+    match url.split_once('?') {
+        Some((base, query)) => {
+            let mut out = String::with_capacity(url.len() + 24);
+            out.push_str(base);
+            out.push('?');
+            let mut first = true;
+            for pair in query.split('&') {
+                if pair.is_empty() || pair.starts_with("range=") {
+                    continue;
+                }
+                if !first {
+                    out.push('&');
+                }
+                out.push_str(pair);
+                first = false;
+            }
+            if !first {
+                out.push('&');
+            }
+            out.push_str(&format!("range={start}-{end}"));
+            out
+        }
+        None => format!("{url}?range={start}-{end}"),
+    }
+}
+
+const PROBE_OFFSET: u64 = 1_048_576 + 4096;
+
+async fn assert_stream_reachable(
+    client: &Client,
+    url: &str,
+    content_length: Option<u64>,
+    user_agent: &str,
+) -> Result<(), String> {
+    let offset = if content_length.unwrap_or(0) > PROBE_OFFSET {
+        PROBE_OFFSET
+    } else {
+        0
+    };
+    let probe_url = url_with_range(url, offset, offset);
+    let res = client
+        .get(&probe_url)
+        .timeout(Duration::from_secs(5))
+        .header("User-Agent", user_agent)
+        .send()
+        .await
+        .map_err(|e| format!("stream probe network: {}", format_reqwest_err(&e)))?;
+    let status = res.status();
+    if !status.is_success() {
+        return Err(format!("stream url rejected with {}", status.as_u16()));
+    }
+    Ok(())
+}
+
 async fn try_profile(
     client: &Client,
     video_id: &str,
@@ -285,7 +354,7 @@ async fn try_profile(
         .as_array()
         .ok_or_else(|| "no adaptiveFormats".to_string())?;
 
-    let mut mp4_candidates: Vec<(i64, u64, String)> = Vec::new();
+    let mut mp4_candidates: Vec<(i64, u64, String, Option<u64>)> = Vec::new();
     for fmt in formats {
         let mime = fmt["mimeType"].as_str().unwrap_or("");
         if !mime.starts_with("audio/mp4") {
@@ -300,7 +369,11 @@ async fn try_profile(
             .as_u64()
             .or_else(|| fmt["averageBitrate"].as_u64())
             .unwrap_or(0);
-        mp4_candidates.push((itag, bitrate, url.to_string()));
+        let content_length = fmt["contentLength"]
+            .as_u64()
+            .or_else(|| fmt["contentLength"].as_str().and_then(|s| s.parse::<u64>().ok()))
+            .or_else(|| parse_clen_from_url(url));
+        mp4_candidates.push((itag, bitrate, url.to_string(), content_length));
     }
 
     if mp4_candidates.is_empty() {
@@ -308,27 +381,31 @@ async fn try_profile(
     }
 
     let preferred_itags = [141_i64, 140, 139];
-    let chosen_url = preferred_itags
+    let (chosen_url, chosen_clen) = preferred_itags
         .iter()
         .find_map(|&wanted| {
             mp4_candidates
                 .iter()
-                .find(|(itag, _, _)| *itag == wanted)
-                .map(|(_, _, u)| u.clone())
+                .find(|(itag, _, _, _)| *itag == wanted)
+                .map(|(_, _, u, clen)| (u.clone(), *clen))
         })
         .or_else(|| {
             mp4_candidates
                 .into_iter()
-                .max_by_key(|(_, br, _)| *br)
-                .map(|(_, _, u)| u)
+                .max_by_key(|(_, br, _, _)| *br)
+                .map(|(_, _, u, clen)| (u, clen))
         })
         .ok_or_else(|| "empty candidate list".to_string())?;
+
+    assert_stream_reachable(client, &chosen_url, chosen_clen, profile.user_agent).await?;
 
     Ok(ResolvedRelayStream {
         url: chosen_url,
         is_hls: false,
         source: "youtube".to_string(),
         loudness_db,
+        content_length: chosen_clen,
+        user_agent: Some(profile.user_agent.to_string()),
     })
 }
 
@@ -342,20 +419,30 @@ mod tests {
     async fn test_live_youtube_resolve() {
         let api = crate::api::LinerApi::new(None);
 
-        let t0 = Instant::now();
-        let res1 = resolve_youtube_audio(api.http(), "dQw4w9WgXcQ").await;
-        eprintln!(
-            "[test] dQw4w9WgXcQ elapsed={}ms result={:?}",
-            t0.elapsed().as_millis(),
-            res1
-        );
-
-        let t1 = Instant::now();
-        let res2 = resolve_youtube_audio(api.http(), "vnVUuq-Eyso").await;
-        eprintln!(
-            "[test] vnVUuq-Eyso elapsed={}ms result={:?}",
-            t1.elapsed().as_millis(),
-            res2
-        );
+        for id in ["vnVUuq-Eyso", "dQw4w9WgXcQ"] {
+            let t0 = Instant::now();
+            let resolved = resolve_youtube_audio(api.http(), id)
+                .await
+                .unwrap_or_else(|e| panic!("resolve {id} failed: {e}"));
+            eprintln!(
+                "[test] {id} resolved in {}ms clen={:?} loudness={:?}",
+                t0.elapsed().as_millis(),
+                resolved.content_length,
+                resolved.loudness_db
+            );
+            let t1 = Instant::now();
+            let bytes = crate::audio::download_progressive_bytes(api.http(), &resolved)
+                .await
+                .unwrap_or_else(|e| panic!("download {id} failed: {e}"));
+            eprintln!(
+                "[test] {id} downloaded {} bytes in {}ms",
+                bytes.len(),
+                t1.elapsed().as_millis()
+            );
+            assert!(!bytes.is_empty(), "{id} downloaded empty bytes");
+            if let Some(clen) = resolved.content_length {
+                assert_eq!(bytes.len() as u64, clen, "{id} length mismatch");
+            }
+        }
     }
 }
