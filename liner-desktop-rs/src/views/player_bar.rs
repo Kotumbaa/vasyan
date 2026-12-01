@@ -1,4 +1,5 @@
 use crate::models::format_duration;
+use crate::ui::anim::{self, AnimTarget};
 use crate::ui::{components, icons, theme};
 use crate::{Message, RepeatMode, VasyanApp};
 use iced::widget::{button, column, container, horizontal_space, row, slider, text};
@@ -20,35 +21,55 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     };
     let repeat_active = app.repeat_mode != RepeatMode::Off;
 
-    let shuffle_btn = button(
-        container(icons::icon(
-            &icons::SHUFFLE,
-            16.0,
-            if app.is_shuffled {
-                accent
-            } else {
-                theme::TEXT_TERTIARY
-            },
-        ))
-        .width(32)
-        .height(32)
-        .align_x(Alignment::Center)
-        .align_y(Alignment::Center),
-    )
-    .padding(0)
-    .on_press(Message::ToggleShuffle)
-    .style(theme::ghost_icon_btn);
-
-    let prev_btn = button(
-        container(icons::icon(&icons::PREV, 18.0, theme::TEXT_PRIMARY))
-            .width(34)
-            .height(34)
+    let shuffle_hover = app.anim.hover(AnimTarget::PlayerControl(0));
+    let shuffle_btn = anim::hover_wrap(
+        button(
+            container(icons::icon(
+                &icons::SHUFFLE,
+                16.0,
+                if app.is_shuffled {
+                    accent
+                } else {
+                    anim::lerp_color(theme::TEXT_TERTIARY, theme::TEXT_PRIMARY, shuffle_hover)
+                },
+            ))
+            .width(32)
+            .height(32)
             .align_x(Alignment::Center)
             .align_y(Alignment::Center),
-    )
-    .padding(0)
-    .on_press(Message::PrevTrack)
-    .style(theme::ghost_icon_btn);
+        )
+        .padding(0)
+        .on_press(Message::ToggleShuffle)
+        .style(theme::ghost_icon_btn_anim(
+            shuffle_hover,
+            app.is_shuffled,
+            accent,
+            theme::RADIUS_CONTROL,
+        ))
+        .into(),
+        AnimTarget::PlayerControl(0),
+    );
+
+    let prev_hover = app.anim.hover(AnimTarget::PlayerControl(1));
+    let prev_btn = anim::hover_wrap(
+        button(
+            container(icons::icon(&icons::PREV, 18.0, theme::TEXT_PRIMARY))
+                .width(34)
+                .height(34)
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center),
+        )
+        .padding(0)
+        .on_press(Message::PrevTrack)
+        .style(theme::ghost_icon_btn_anim(
+            prev_hover,
+            false,
+            accent,
+            theme::RADIUS_CONTROL,
+        ))
+        .into(),
+        AnimTarget::PlayerControl(1),
+    );
 
     let play_content: Element<'a, Message> = if app.is_buffering {
         text("···")
@@ -62,46 +83,71 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         icons::icon(&icons::PLAY, 18.0, theme::BTN_PRIMARY_TEXT)
     };
 
-    let play_btn = button(
-        container(play_content)
-            .width(36)
-            .height(36)
-            .align_x(Alignment::Center)
-            .align_y(Alignment::Center),
-    )
-    .padding(0)
-    .on_press(Message::TogglePlayPause)
-    .style(theme::primary_pill_btn);
+    let play_hover = app.anim.hover(AnimTarget::PlayerPlayBtn);
+    let play_btn = anim::hover_wrap(
+        button(
+            container(play_content)
+                .width(36)
+                .height(36)
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center),
+        )
+        .padding(0)
+        .on_press(Message::TogglePlayPause)
+        .style(theme::primary_pill_btn_anim(play_hover, accent))
+        .into(),
+        AnimTarget::PlayerPlayBtn,
+    );
 
-    let next_btn = button(
-        container(icons::icon(&icons::NEXT, 18.0, theme::TEXT_PRIMARY))
-            .width(34)
-            .height(34)
-            .align_x(Alignment::Center)
-            .align_y(Alignment::Center),
-    )
-    .padding(0)
-    .on_press(Message::NextTrack)
-    .style(theme::ghost_icon_btn);
-
-    let repeat_btn = button(
-        container(icons::icon(
-            repeat_svg,
-            16.0,
-            if repeat_active {
-                accent
-            } else {
-                theme::TEXT_TERTIARY
-            },
+    let next_hover = app.anim.hover(AnimTarget::PlayerControl(2));
+    let next_btn = anim::hover_wrap(
+        button(
+            container(icons::icon(&icons::NEXT, 18.0, theme::TEXT_PRIMARY))
+                .width(34)
+                .height(34)
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center),
+        )
+        .padding(0)
+        .on_press(Message::NextTrack)
+        .style(theme::ghost_icon_btn_anim(
+            next_hover,
+            false,
+            accent,
+            theme::RADIUS_CONTROL,
         ))
-        .width(32)
-        .height(32)
-        .align_x(Alignment::Center)
-        .align_y(Alignment::Center),
-    )
-    .padding(0)
-    .on_press(Message::CycleRepeat)
-    .style(theme::ghost_icon_btn);
+        .into(),
+        AnimTarget::PlayerControl(2),
+    );
+
+    let repeat_hover = app.anim.hover(AnimTarget::PlayerControl(3));
+    let repeat_btn = anim::hover_wrap(
+        button(
+            container(icons::icon(
+                repeat_svg,
+                16.0,
+                if repeat_active {
+                    accent
+                } else {
+                    anim::lerp_color(theme::TEXT_TERTIARY, theme::TEXT_PRIMARY, repeat_hover)
+                },
+            ))
+            .width(32)
+            .height(32)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
+        )
+        .padding(0)
+        .on_press(Message::CycleRepeat)
+        .style(theme::ghost_icon_btn_anim(
+            repeat_hover,
+            repeat_active,
+            accent,
+            theme::RADIUS_CONTROL,
+        ))
+        .into(),
+        AnimTarget::PlayerControl(3),
+    );
 
     let controls = row![shuffle_btn, prev_btn, play_btn, next_btn, repeat_btn]
         .spacing(8)
@@ -190,17 +236,18 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
 
     if let Some(track) = current {
         let is_liked = app.liked_ids.contains(&track.id);
+        let like_hover = app.anim.hover(AnimTarget::PlayerLikeBtn);
         let heart_svg = if is_liked {
             &icons::HEART_FILL
         } else {
             &icons::HEART_LINE
         };
         let heart_color = if is_liked {
-            accent
+            anim::lerp_color(accent, Color::WHITE, like_hover * 0.20)
         } else {
-            theme::TEXT_TERTIARY
+            anim::lerp_color(theme::TEXT_TERTIARY, theme::TEXT_PRIMARY, like_hover)
         };
-        track_info = track_info.push(
+        track_info = track_info.push(anim::hover_wrap(
             button(
                 container(icons::icon(heart_svg, 17.0, heart_color))
                     .width(34)
@@ -209,9 +256,16 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
                     .align_y(Alignment::Center),
             )
             .padding(0)
-            .on_press(Message::ToggleLike(track.clone()))
-            .style(theme::ghost_icon_btn),
-        );
+            .on_press(Message::ToggleLike(track.id.clone()))
+            .style(theme::ghost_icon_btn_anim(
+                like_hover,
+                is_liked,
+                accent,
+                theme::RADIUS_CONTROL,
+            ))
+            .into(),
+            AnimTarget::PlayerLikeBtn,
+        ));
     }
 
     let vol_svg = if app.volume <= 0.01 {

@@ -47,8 +47,10 @@ liner-desktop-rs\
 ├── assets\fonts\                 # Встроенные шрифты sf_pro_{regular,medium,semibold,bold}.ttf
 └── src\
     ├── main.rs                   # Состояние приложения, горячие клавиши, безрамочное окно
+    ├── player.rs                 # Управление очередью, воспроизведением, перемоткой и кэшем обложек
     ├── ui\                       # Дизайн-система «Atmospheric Monochrome Glass»
-    │   ├── theme.rs              # Токены LinerColors/LinerShapes, шрифты SF Pro, стили слайдеров и стекла
+    │   ├── anim.rs               # UiAnimations: централизованный контроллер плавных hover/ambient/gradient/tab анимаций
+    │   ├── theme.rs              # Токены LinerColors/LinerShapes, шрифты SF Pro, анимированные стили кнопок и стекла
     │   ├── icons.rs              # Встроенные SVG-иконки
     │   ├── ambient.rs            # Порт CoverAmbientExtractor (160×160 скругление + 48×48 box-blur/акцент)
     │   └── components.rs         # atmospheric_backdrop, кастомный titlebar, cover_art, track_row
@@ -64,5 +66,5 @@ liner-desktop-rs\
 ### Особенности `liner-desktop-rs`
 - **Сеть и YouTube:** `reqwest` использует `system-proxy`, `http2` и `socks` (подхватывает системный прокси Windows, например `127.0.0.1:10809` для `xray`); `innertube.rs` приоритезирует `VISIONOS`, проверяет доступность потока за 1 MB, а `audio.rs` скачивает `googlevideo.com` параллельными `&range=` чанками (при ошибке потока срабатывает fallback на SoundCloud relay).
 - **Аудиовывод (WASAPI) и потоковое декодирование:** `audio.rs` декодирует треки потоково по пакетам через `SymphoniaSource` (и потоково считает BS.1770 `loudnessDb` через `LoudnessAccumulator`, не держа весь несжатый PCM в RAM); поток вывода открывается через `rodio::cpal` напрямую с shared-mode буфером ~150 ms (`BufferSize::Fixed`, с fallback на `Default`) и повышением приоритета рендер-потока внутри callback (`SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL)` + MMCSS `"Pro Audio"`/`"Audio"` через `avrt.dll`), обходя баги `cpal 0.15.3`.
-- **UI и кэш:** Дизайн «Atmospheric Monochrome Glass» (база `#0D0F14`, без рамок, акцент и фон от обложки, SF Pro, кэшированные SVG-иконки, безрамочное окно, GPU-рендер `wgpu` с fallback на `tiny-skia`; на Windows по умолчанию выставляются `WGPU_BACKEND=gl` и `WGPU_POWER_PREF=low`, чтобы не грузить дискретную GPU и избежать ~500 МБ аллокаций Intel DX12). Поддерживается локальный кэш аудио (лимит 512 MB), очередь с перемешиванием/повтором и измерение громкости.
+- **UI, анимации и кэш:** Дизайн «Atmospheric Monochrome Glass» (база `#0D0F14`, без рамок, плавно перетекающие акцент, фон и градиенты от обложки, SF Pro, кэшированные SVG-иконки, безрамочное окно, GPU-рендер `wgpu` с fallback на `tiny-skia`; на Windows по умолчанию выставляются `WGPU_BACKEND=gl` и `WGPU_POWER_PREF=low`, чтобы не грузить дискретную GPU и избежать ~500 МБ аллокаций Intel DX12). Все hover-, градиент- и цветовые переходы централизованы в `UiAnimations` (`src/ui/anim.rs`, vsync `iced::window::frames()` только пока есть активные анимации), а `PlaySource` избавляет `view()` от клонирования `Vec<Track>` на каждый кадр. Поддерживается локальный кэш аудио (лимит 512 MB), очередь с перемешиванием/повтором и измерение громкости.
 - Бинарник release-сборки: `liner-desktop-rs/target/release/vasyan.exe`.

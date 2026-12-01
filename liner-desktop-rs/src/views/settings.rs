@@ -1,3 +1,4 @@
+use crate::ui::anim::{self, AnimTarget};
 use crate::ui::{icons, theme};
 use crate::{Message, VasyanApp};
 use iced::widget::{button, column, container, horizontal_space, row, scrollable, text};
@@ -10,11 +11,13 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         ("soundcloud", "SoundCloud"),
     ];
     let mut platform_row = row![].spacing(8);
-    for (id, label) in platforms {
-        let selected = app.preferred_platform == id;
-        platform_row = platform_row.push(
+    for (i, (id, label)) in platforms.iter().enumerate() {
+        let selected = app.preferred_platform == *id;
+        let target = AnimTarget::SettingsPlatform(i);
+        let hover_t = app.anim.hover(target);
+        platform_row = platform_row.push(anim::hover_wrap(
             button(
-                text(label)
+                text(*label)
                     .size(13)
                     .font(if selected {
                         theme::FONT_SEMIBOLD
@@ -24,13 +27,15 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
                     .color(if selected {
                         theme::contrast_text_on(accent)
                     } else {
-                        theme::TEXT_PRIMARY
+                        anim::lerp_color(theme::TEXT_SECONDARY, theme::TEXT_PRIMARY, hover_t)
                     }),
             )
-            .on_press(Message::SetPreferredPlatform(id.to_string()))
+            .on_press(Message::SetPreferredPlatform((*id).to_string()))
             .padding(Padding::from([9, 16]))
-            .style(theme::pill_btn_style(selected, accent)),
-        );
+            .style(theme::pill_btn_style(selected, hover_t, accent))
+            .into(),
+            target,
+        ));
     }
 
     let source_card = container(
@@ -68,20 +73,29 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             ]
             .spacing(4),
             horizontal_space(),
-            button(
-                row![
-                    icons::icon(&icons::TRASH, 15.0, theme::TEXT_PRIMARY),
-                    text("Очистить кэш")
-                        .size(13)
-                        .font(theme::FONT_MEDIUM)
-                        .color(theme::TEXT_PRIMARY),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
-            )
-            .on_press(Message::ClearAudioCache)
-            .padding(Padding::from([9, 16]))
-            .style(theme::card_btn_style(false, accent, theme::RADIUS_CONTROL)),
+            anim::hover_wrap(
+                button(
+                    row![
+                        icons::icon(&icons::TRASH, 15.0, theme::TEXT_PRIMARY),
+                        text("Очистить кэш")
+                            .size(13)
+                            .font(theme::FONT_MEDIUM)
+                            .color(theme::TEXT_PRIMARY),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .on_press(Message::ClearAudioCache)
+                .padding(Padding::from([9, 16]))
+                .style(theme::card_btn_style(
+                    false,
+                    app.anim.hover(AnimTarget::SettingsClearCache),
+                    accent,
+                    theme::RADIUS_CONTROL,
+                ))
+                .into(),
+                AnimTarget::SettingsClearCache,
+            ),
         ]
         .align_y(Alignment::Center),
     )
@@ -146,7 +160,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             )
             .on_press(Message::ToggleDebugLogs)
             .padding(Padding::from([8, 16]))
-            .style(theme::pill_btn_style(app.show_debug_logs, accent)),
+            .style(theme::pill_btn_style(app.show_debug_logs, 0.0, accent)),
         ]
         .align_y(Alignment::Center),
     ]
@@ -165,7 +179,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             )
             .on_press(Message::RefreshLogs)
             .padding(Padding::from([6, 12]))
-            .style(theme::card_btn_style(false, accent, theme::RADIUS_CONTROL)),
+            .style(theme::card_btn_style(false, 0.0, accent, theme::RADIUS_CONTROL)),
             button(
                 row![
                     icons::icon(&icons::TRASH, 14.0, theme::TEXT_SECONDARY),
@@ -176,7 +190,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             )
             .on_press(Message::ClearLogs)
             .padding(Padding::from([6, 12]))
-            .style(theme::card_btn_style(false, accent, theme::RADIUS_CONTROL)),
+            .style(theme::card_btn_style(false, 0.0, accent, theme::RADIUS_CONTROL)),
         ]
         .spacing(8);
 

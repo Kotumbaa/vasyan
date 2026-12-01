@@ -1,6 +1,7 @@
+use crate::ui::anim::{self, AnimTarget};
 use crate::ui::{icons, theme};
 use crate::{Message, Tab, VasyanApp};
-use iced::widget::{button, container, horizontal_space, row, column, text, vertical_space};
+use iced::widget::{button, column, container, horizontal_space, row, text, vertical_space};
 use iced::{Alignment, Color, Element, Length, Padding};
 
 pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
@@ -19,10 +20,12 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
 
     let nav_item = |ic: &'static icons::Icon, label: &'static str, tab: Tab, badge: Option<usize>| {
         let active = app.active_tab == tab;
+        let target = AnimTarget::NavTab(tab);
+        let hover_t = app.anim.hover(target);
         let fg = if active {
             accent
         } else {
-            theme::TEXT_SECONDARY
+            anim::lerp_color(theme::TEXT_SECONDARY, theme::TEXT_PRIMARY, hover_t)
         };
         let mut content = row![
             icons::icon(ic, 18.0, fg),
@@ -52,30 +55,45 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             );
         }
 
-        button(content)
-            .width(Length::Fill)
-            .padding(Padding::from([10, 12]))
-            .on_press(Message::SelectTab(tab))
-            .style(theme::sidebar_nav_btn(active, accent))
+        anim::hover_wrap(
+            button(content)
+                .width(Length::Fill)
+                .padding(Padding::from([10, 12]))
+                .on_press(Message::SelectTab(tab))
+                .style(theme::sidebar_nav_btn(active, hover_t, accent))
+                .into(),
+            target,
+        )
     };
 
     let settings_btn = nav_item(&icons::SETTINGS, "Настройки", Tab::Settings, None);
 
-    let logout_btn = button(
-        row![
-            icons::icon(&icons::LOGOUT, 17.0, theme::TEXT_TERTIARY),
-            text("Выйти")
-                .size(13)
-                .font(theme::FONT_MEDIUM)
-                .color(theme::TEXT_TERTIARY),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center),
-    )
-    .width(Length::Fill)
-    .on_press(Message::Logout)
-    .padding(Padding::from([9, 12]))
-    .style(theme::ghost_icon_btn);
+    let logout_hover = app.anim.hover(AnimTarget::LogoutBtn);
+    let logout_fg = anim::lerp_color(theme::TEXT_TERTIARY, theme::TEXT_PRIMARY, logout_hover);
+    let logout_btn = anim::hover_wrap(
+        button(
+            row![
+                icons::icon(&icons::LOGOUT, 17.0, logout_fg),
+                text("Выйти")
+                    .size(13)
+                    .font(theme::FONT_MEDIUM)
+                    .color(logout_fg),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .on_press(Message::Logout)
+        .padding(Padding::from([9, 12]))
+        .style(theme::ghost_icon_btn_anim(
+            logout_hover,
+            false,
+            accent,
+            theme::RADIUS_ITEM,
+        ))
+        .into(),
+        AnimTarget::LogoutBtn,
+    );
 
     let col = column![
         brand,

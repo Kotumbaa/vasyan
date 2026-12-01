@@ -1,14 +1,17 @@
+use crate::ui::anim::{self, AnimTarget};
 use crate::ui::{components, icons, theme};
-use crate::{Message, VasyanApp, WAVE_VIBES};
+use crate::{Message, PlaySource, VasyanApp, WAVE_VIBES};
 use iced::widget::{button, column, container, horizontal_space, row, scrollable, text};
 use iced::{Alignment, Color, Element, Length, Padding};
 
 pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     let mut vibes_row = row![].spacing(8);
-    for &(id, label) in WAVE_VIBES {
+    for (i, &(id, label)) in WAVE_VIBES.iter().enumerate() {
         let selected = app.wave_vibe == id;
         let vibe_id = id.to_string();
-        vibes_row = vibes_row.push(
+        let target = AnimTarget::WaveVibe(i);
+        let hover_t = app.anim.hover(target);
+        vibes_row = vibes_row.push(anim::hover_wrap(
             button(
                 text(label)
                     .size(12)
@@ -20,13 +23,15 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
                     .color(if selected {
                         theme::contrast_text_on(accent)
                     } else {
-                        theme::TEXT_SECONDARY
+                        anim::lerp_color(theme::TEXT_SECONDARY, theme::TEXT_PRIMARY, hover_t)
                     }),
             )
             .on_press(Message::SelectWaveVibe(vibe_id))
             .padding(Padding::from([6, 13]))
-            .style(theme::pill_btn_style(selected, accent)),
-        );
+            .style(theme::pill_btn_style(selected, hover_t, accent))
+            .into(),
+            target,
+        ));
     }
 
     let wave_action_msg = if app.is_wave_active && !app.queue.is_empty() {
@@ -44,56 +49,69 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         (&icons::PLAY, "Запустить")
     };
 
-    let wave_banner = container(
-        column![
-            row![
-                column![
-                    row![
-                        icons::icon(&icons::WAVE, 22.0, accent),
-                        text("Моя волна")
-                            .size(24)
-                            .font(theme::FONT_BOLD)
-                            .color(theme::TEXT_PRIMARY),
+    let wave_btn_hover = app.anim.hover(AnimTarget::WaveActionBtn);
+    let grad_shift = app.anim.gradient_shift();
+    let wave_banner = anim::hover_wrap(
+        container(
+            column![
+                row![
+                    column![
+                        row![
+                            icons::icon(&icons::WAVE, 22.0, accent),
+                            text("Моя волна")
+                                .size(24)
+                                .font(theme::FONT_BOLD)
+                                .color(theme::TEXT_PRIMARY),
+                        ]
+                        .spacing(10)
+                        .align_y(Alignment::Center),
+                        text("Бесконечный поток музыки по твоим вкусам и настроению")
+                            .size(13)
+                            .font(theme::FONT_REGULAR)
+                            .color(theme::TEXT_SECONDARY),
                     ]
-                    .spacing(10)
-                    .align_y(Alignment::Center),
-                    text("Бесконечный поток музыки по твоим вкусам и настроению")
-                        .size(13)
-                        .font(theme::FONT_REGULAR)
-                        .color(theme::TEXT_SECONDARY),
+                    .spacing(5)
+                    .width(Length::Fill),
+                    anim::hover_wrap(
+                        button(
+                            row![
+                                icons::icon(wave_icon, 15.0, theme::BTN_PRIMARY_TEXT),
+                                text(wave_btn_label)
+                                    .size(14)
+                                    .font(theme::FONT_SEMIBOLD)
+                                    .color(theme::BTN_PRIMARY_TEXT),
+                            ]
+                            .spacing(7)
+                            .align_y(Alignment::Center),
+                        )
+                        .on_press(wave_action_msg)
+                        .padding(Padding::from([10, 20]))
+                        .style(theme::primary_pill_btn_anim(wave_btn_hover, accent))
+                        .into(),
+                        AnimTarget::WaveActionBtn,
+                    ),
                 ]
-                .spacing(5)
-                .width(Length::Fill),
-                button(
-                    row![
-                        icons::icon(wave_icon, 15.0, theme::BTN_PRIMARY_TEXT),
-                        text(wave_btn_label)
-                            .size(14)
-                            .font(theme::FONT_SEMIBOLD)
-                            .color(theme::BTN_PRIMARY_TEXT),
-                    ]
-                    .spacing(7)
-                    .align_y(Alignment::Center),
-                )
-                .on_press(wave_action_msg)
-                .padding(Padding::from([10, 20]))
-                .style(theme::primary_pill_btn),
+                .align_y(Alignment::Center),
+                vibes_row,
             ]
-            .align_y(Alignment::Center),
-            vibes_row,
-        ]
-        .spacing(14),
-    )
-    .width(Length::Fill)
-    .padding(22)
-    .style(move |_| {
-        theme::gradient_panel_style(
-            theme::with_alpha(accent, 0.20),
-            theme::with_alpha(theme::AMBIENT_VIOLET, 0.52),
-            2.35,
-            theme::RADIUS_PANEL,
+            .spacing(14),
         )
-    });
+        .width(Length::Fill)
+        .padding(22)
+        .style(move |_| {
+            let start_alpha = anim::lerp_f32(0.18, 0.34, grad_shift);
+            let end_alpha = anim::lerp_f32(0.46, 0.62, grad_shift);
+            let angle = 2.35 + anim::lerp_f32(-0.22, 0.28, grad_shift);
+            theme::gradient_panel_style(
+                theme::with_alpha(accent, start_alpha),
+                theme::with_alpha(theme::AMBIENT_VIOLET, end_alpha),
+                angle,
+                theme::RADIUS_PANEL,
+            )
+        })
+        .into(),
+        AnimTarget::WaveBanner,
+    );
 
     let mut content = column![wave_banner].spacing(22).padding(24);
 
@@ -108,34 +126,45 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
                 let idx = row_idx + col_idx;
                 if let Some(track) = app.popular.get(idx) {
                     let is_cur = current_id == Some(track.id.as_str());
+                    let target = AnimTarget::QuickTile(idx);
+                    let hover_t = app.anim.hover(target);
                     let cover = track
                         .cover
                         .as_ref()
                         .and_then(|c| c.url.as_deref())
                         .and_then(|u| app.cover_cache.get(u));
-                    let tile = button(
-                        row![
-                            components::cover_art(cover, 42.0, theme::RADIUS_CONTROL),
-                            column![
-                                text(&track.title)
-                                    .size(13)
-                                    .font(theme::FONT_MEDIUM)
-                                    .color(if is_cur { accent } else { theme::TEXT_PRIMARY }),
-                                text(track.artist_names())
-                                    .size(11)
-                                    .font(theme::FONT_REGULAR)
-                                    .color(theme::TEXT_SECONDARY),
+                    let tile = anim::hover_wrap(
+                        button(
+                            row![
+                                components::cover_art(cover, 42.0, theme::RADIUS_CONTROL),
+                                column![
+                                    text(&track.title)
+                                        .size(13)
+                                        .font(theme::FONT_MEDIUM)
+                                        .color(if is_cur { accent } else { theme::TEXT_PRIMARY }),
+                                    text(track.artist_names())
+                                        .size(11)
+                                        .font(theme::FONT_REGULAR)
+                                        .color(theme::TEXT_SECONDARY),
+                                ]
+                                .spacing(2)
+                                .width(Length::Fill),
                             ]
-                            .spacing(2)
-                            .width(Length::Fill),
-                        ]
-                        .spacing(10)
-                        .align_y(Alignment::Center),
-                    )
-                    .width(Length::FillPortion(1))
-                    .padding(Padding::from([7, 10]))
-                    .on_press(Message::PlayQueue(app.popular.clone(), idx))
-                    .style(theme::card_btn_style(is_cur, accent, theme::RADIUS_ITEM));
+                            .spacing(10)
+                            .align_y(Alignment::Center),
+                        )
+                        .width(Length::FillPortion(1))
+                        .padding(Padding::from([7, 10]))
+                        .on_press(Message::PlayFrom(PlaySource::Popular, idx))
+                        .style(theme::card_btn_style(
+                            is_cur,
+                            hover_t,
+                            accent,
+                            theme::RADIUS_ITEM,
+                        ))
+                        .into(),
+                        target,
+                    );
                     tile_row = tile_row.push(tile);
                 } else {
                     tile_row =
@@ -151,32 +180,42 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     if !app.mixes.is_empty() {
         content = content.push(components::section_header(&icons::SPARKLES, "Твои миксы"));
         let mut mixes_row = row![].spacing(12);
-        for mix in &app.mixes {
-            let tracks = mix.tracks.clone();
+        for (mix_idx, mix) in app.mixes.iter().enumerate() {
+            let target = AnimTarget::MixCard(mix_idx);
+            let hover_t = app.anim.hover(target);
             let cover = mix
                 .tracks
                 .first()
                 .and_then(|t| t.cover.as_ref())
                 .and_then(|c| c.url.as_deref())
                 .and_then(|u| app.cover_cache.get(u));
-            let card = button(
-                column![
-                    components::cover_art(cover, 136.0, theme::RADIUS_ITEM),
-                    text(&mix.title)
-                        .size(14)
-                        .font(theme::FONT_SEMIBOLD)
-                        .color(theme::TEXT_PRIMARY),
-                    text(format!("{} треков", mix.tracks.len()))
-                        .size(12)
-                        .font(theme::FONT_REGULAR)
-                        .color(theme::TEXT_TERTIARY),
-                ]
-                .spacing(6),
-            )
-            .width(160)
-            .padding(12)
-            .on_press(Message::PlayQueue(tracks, 0))
-            .style(theme::card_btn_style(false, accent, theme::RADIUS_BIG_ART));
+            let card = anim::hover_wrap(
+                button(
+                    column![
+                        components::cover_art(cover, 136.0, theme::RADIUS_ITEM),
+                        text(&mix.title)
+                            .size(14)
+                            .font(theme::FONT_SEMIBOLD)
+                            .color(theme::TEXT_PRIMARY),
+                        text(format!("{} треков", mix.tracks.len()))
+                            .size(12)
+                            .font(theme::FONT_REGULAR)
+                            .color(theme::TEXT_TERTIARY),
+                    ]
+                    .spacing(6),
+                )
+                .width(160)
+                .padding(12)
+                .on_press(Message::PlayFrom(PlaySource::Mix(mix_idx), 0))
+                .style(theme::card_btn_style(
+                    false,
+                    hover_t,
+                    accent,
+                    theme::RADIUS_BIG_ART,
+                ))
+                .into(),
+                target,
+            );
             mixes_row = mixes_row.push(card);
         }
         content = content.push(
@@ -205,7 +244,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         for (idx, track) in app.popular.iter().enumerate() {
             let row_el = app.render_track_row_el(
                 track,
-                Message::PlayQueue(app.popular.clone(), idx),
+                Message::PlayFrom(PlaySource::Popular, idx),
                 accent,
             );
             if idx < mid {

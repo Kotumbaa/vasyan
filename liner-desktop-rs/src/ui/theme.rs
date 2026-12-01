@@ -1,3 +1,4 @@
+use crate::ui::anim::{lerp_color, lerp_f32};
 use iced::border;
 use iced::font::{Family, Weight};
 use iced::gradient;
@@ -108,16 +109,25 @@ pub fn gradient_panel_style(start: Color, end: Color, angle_rad: f32, radius: f3
     }
 }
 
-pub fn sidebar_nav_btn(active: bool, accent: Color) -> impl Fn(&Theme, button::Status) -> button::Style {
+pub fn sidebar_nav_btn(
+    active: bool,
+    hover_t: f32,
+    accent: Color,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
+        let pressed = matches!(status, button::Status::Pressed);
         let bg = if active {
-            with_alpha(accent, 0.20)
-        } else if matches!(status, button::Status::Hovered) {
-            FILL
+            let a = if pressed { 0.28 } else { lerp_f32(0.18, 0.25, hover_t) };
+            with_alpha(accent, a)
         } else {
-            Color::TRANSPARENT
+            let a = if pressed { 0.12 } else { lerp_f32(0.0, 0.08, hover_t) };
+            with_alpha(Color::WHITE, a)
         };
-        let fg = if active { accent } else { TEXT_SECONDARY };
+        let fg = if active {
+            accent
+        } else {
+            lerp_color(TEXT_SECONDARY, TEXT_PRIMARY, hover_t)
+        };
         button::Style {
             background: Some(Background::Color(bg)),
             text_color: fg,
@@ -127,19 +137,21 @@ pub fn sidebar_nav_btn(active: bool, accent: Color) -> impl Fn(&Theme, button::S
     }
 }
 
-pub fn track_row_btn(is_playing: bool, accent: Color) -> impl Fn(&Theme, button::Status) -> button::Style {
+pub fn track_row_btn(
+    is_playing: bool,
+    hover_t: f32,
+    accent: Color,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
+        let pressed = matches!(status, button::Status::Pressed);
         let bg = if is_playing {
-            match status {
-                button::Status::Hovered => with_alpha(accent, 0.22),
-                _ => with_alpha(accent, 0.16),
-            }
+            let a = if pressed { 0.28 } else { lerp_f32(0.15, 0.24, hover_t) };
+            with_alpha(accent, a)
+        } else if pressed {
+            FILL_STRONG
         } else {
-            match status {
-                button::Status::Hovered => FILL_HOVER,
-                button::Status::Pressed => FILL_STRONG,
-                _ => Color::TRANSPARENT,
-            }
+            let hover_target = lerp_color(FILL_HOVER, with_alpha(accent, 0.14), 0.25);
+            lerp_color(Color::TRANSPARENT, hover_target, hover_t)
         };
         button::Style {
             background: Some(Background::Color(bg)),
@@ -150,16 +162,22 @@ pub fn track_row_btn(is_playing: bool, accent: Color) -> impl Fn(&Theme, button:
     }
 }
 
-pub fn card_btn_style(is_active: bool, accent: Color, radius: f32) -> impl Fn(&Theme, button::Status) -> button::Style {
+pub fn card_btn_style(
+    is_active: bool,
+    hover_t: f32,
+    accent: Color,
+    radius: f32,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
+        let pressed = matches!(status, button::Status::Pressed);
         let bg = if is_active {
-            with_alpha(accent, 0.20)
+            let a = if pressed { 0.28 } else { lerp_f32(0.18, 0.26, hover_t) };
+            with_alpha(accent, a)
+        } else if pressed {
+            FILL_STRONG
         } else {
-            match status {
-                button::Status::Hovered => FILL_HOVER,
-                button::Status::Pressed => FILL_STRONG,
-                _ => FILL,
-            }
+            let hover_target = lerp_color(FILL_HOVER, with_alpha(accent, 0.18), 0.30);
+            lerp_color(FILL, hover_target, hover_t)
         };
         button::Style {
             background: Some(Background::Color(bg)),
@@ -170,26 +188,31 @@ pub fn card_btn_style(is_active: bool, accent: Color, radius: f32) -> impl Fn(&T
     }
 }
 
-pub fn pill_btn_style(selected: bool, accent: Color) -> impl Fn(&Theme, button::Status) -> button::Style {
+pub fn pill_btn_style(
+    selected: bool,
+    hover_t: f32,
+    accent: Color,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
+        let pressed = matches!(status, button::Status::Pressed);
         let bg = if selected {
-            match status {
-                button::Status::Hovered => with_alpha(accent, 0.90),
-                _ => accent,
+            if pressed {
+                with_alpha(accent, 0.82)
+            } else {
+                lerp_color(accent, Color::WHITE, hover_t * 0.18)
             }
+        } else if pressed {
+            FILL_STRONG
         } else {
-            match status {
-                button::Status::Hovered => FILL_HOVER,
-                button::Status::Pressed => FILL_STRONG,
-                _ => FILL,
-            }
+            let hover_target = lerp_color(FILL_HOVER, with_alpha(accent, 0.22), 0.35);
+            lerp_color(FILL, hover_target, hover_t)
         };
         button::Style {
             background: Some(Background::Color(bg)),
             text_color: if selected {
                 contrast_text_on(accent)
             } else {
-                TEXT_PRIMARY
+                lerp_color(TEXT_SECONDARY, TEXT_PRIMARY, hover_t)
             },
             border: border::rounded(RADIUS_PILL),
             ..Default::default()
@@ -211,17 +234,51 @@ pub fn primary_pill_btn(_theme: &Theme, status: button::Status) -> button::Style
     }
 }
 
-pub fn ghost_icon_btn(_theme: &Theme, status: button::Status) -> button::Style {
-    let bg = match status {
-        button::Status::Hovered => FILL_HOVER,
-        button::Status::Pressed => FILL_STRONG,
-        _ => Color::TRANSPARENT,
-    };
-    button::Style {
-        background: Some(Background::Color(bg)),
-        text_color: TEXT_PRIMARY,
-        border: border::rounded(RADIUS_CONTROL),
-        ..Default::default()
+pub fn primary_pill_btn_anim(
+    hover_t: f32,
+    accent: Color,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let pressed = matches!(status, button::Status::Pressed);
+        let hover_tint = lerp_color(accent, Color::WHITE, 0.68);
+        let bg = if pressed {
+            Color::from_rgba(1.0, 1.0, 1.0, 0.78)
+        } else {
+            lerp_color(BTN_PRIMARY_BG, hover_tint, hover_t)
+        };
+        button::Style {
+            background: Some(Background::Color(bg)),
+            text_color: BTN_PRIMARY_TEXT,
+            border: border::rounded(RADIUS_PILL),
+            ..Default::default()
+        }
+    }
+}
+
+pub fn ghost_icon_btn_anim(
+    hover_t: f32,
+    active: bool,
+    accent: Color,
+    radius: f32,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let pressed = matches!(status, button::Status::Pressed);
+        let base_a = if active { 0.10 } else { 0.0 };
+        let target_a = if pressed {
+            0.22
+        } else if active {
+            0.20
+        } else {
+            0.12
+        };
+        let col = if active { accent } else { Color::WHITE };
+        let bg = with_alpha(col, lerp_f32(base_a, target_a, hover_t));
+        button::Style {
+            background: Some(Background::Color(bg)),
+            text_color: TEXT_PRIMARY,
+            border: border::rounded(radius),
+            ..Default::default()
+        }
     }
 }
 

@@ -1,9 +1,11 @@
+use crate::ui::anim::{self, AnimTarget};
 use crate::ui::{icons, theme};
-use crate::{Message, VasyanApp};
+use crate::{Message, PlaySource, VasyanApp};
 use iced::widget::{button, column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Color, Element, Length, Padding};
 
 pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
+    let submit_hover = app.anim.hover(AnimTarget::SearchSubmit);
     let bar = row![
         container(icons::icon(&icons::SEARCH, 18.0, theme::TEXT_TERTIARY))
             .padding(Padding::from([0, 4])),
@@ -13,15 +15,19 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             .padding(12)
             .style(theme::glass_input_style(accent))
             .width(Length::Fill),
-        button(
-            text("Найти")
-                .size(14)
-                .font(theme::FONT_SEMIBOLD)
-                .color(theme::BTN_PRIMARY_TEXT),
-        )
-        .on_press(Message::SubmitSearch)
-        .padding(Padding::from([12, 22]))
-        .style(theme::primary_pill_btn),
+        anim::hover_wrap(
+            button(
+                text("Найти")
+                    .size(14)
+                    .font(theme::FONT_SEMIBOLD)
+                    .color(theme::BTN_PRIMARY_TEXT),
+            )
+            .on_press(Message::SubmitSearch)
+            .padding(Padding::from([12, 22]))
+            .style(theme::primary_pill_btn_anim(submit_hover, accent))
+            .into(),
+            AnimTarget::SearchSubmit,
+        ),
     ]
     .spacing(10)
     .align_y(Alignment::Center);
@@ -49,7 +55,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         for (idx, track) in app.search_results.iter().enumerate() {
             list = list.push(app.render_track_row_el(
                 track,
-                Message::PlayQueue(app.search_results.clone(), idx),
+                Message::PlayFrom(PlaySource::Search, idx),
                 accent,
             ));
         }

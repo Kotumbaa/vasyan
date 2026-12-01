@@ -1,30 +1,37 @@
 use crate::models::{format_duration, Track};
-use crate::ui::ambient::CoverAmbient;
+use crate::ui::anim::{self, AnimTarget};
 use crate::ui::{icons, theme};
+use crate::Message;
 use iced::gradient;
 use iced::widget::{
     button, column, container, horizontal_space, image, mouse_area, row, stack, text,
 };
 use iced::{
-    border, Alignment, Background, Color, ContentFit, Element, Gradient, Length, Padding, Radians,
+    Alignment, Background, Color, ContentFit, Element, Gradient, Length, Padding, Radians,
 };
 
-pub fn atmospheric_backdrop<'a, M: 'a>(
-    ambient: &CoverAmbient,
-    content: Element<'a, M>,
-) -> Element<'a, M> {
+pub fn atmospheric_backdrop<'a>(
+    backdrop_col: Color,
+    blurred: Option<&image::Handle>,
+    art_opacity: f32,
+    gradient_shift: f32,
+    tab_progress: f32,
+    content: Element<'a, Message>,
+) -> Element<'a, Message> {
     let base_layer = container(horizontal_space())
         .width(Length::Fill)
         .height(Length::Fill)
         .style(|_| theme::panel_style(theme::BG_CANVAS, 0.0));
 
-    let backdrop_col = ambient.backdrop_color;
     let scrim = container(horizontal_space())
         .width(Length::Fill)
         .height(Length::Fill)
         .style(move |_| {
-            let grad = gradient::Linear::new(Radians(std::f32::consts::PI))
-                .add_stop(0.0, theme::with_alpha(backdrop_col, 0.58))
+            let top_alpha = anim::lerp_f32(0.48, 0.66, gradient_shift)
+                * anim::lerp_f32(0.84, 1.0, tab_progress);
+            let angle = std::f32::consts::PI + anim::lerp_f32(-0.18, 0.18, gradient_shift);
+            let grad = gradient::Linear::new(Radians(angle))
+                .add_stop(0.0, theme::with_alpha(backdrop_col, top_alpha))
                 .add_stop(0.45, theme::with_alpha(theme::BG_CANVAS, 0.86))
                 .add_stop(1.0, theme::with_alpha(theme::BG_CANVAS, 0.98));
             container::Style {
@@ -33,13 +40,13 @@ pub fn atmospheric_backdrop<'a, M: 'a>(
             }
         });
 
-    if let Some(ref blurred) = ambient.blurred_handle {
+    if let Some(blurred_handle) = blurred {
         let art_layer = container(
-            image(blurred.clone())
+            image(blurred_handle.clone())
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .content_fit(ContentFit::Cover)
-                .opacity(0.30_f32),
+                .opacity(art_opacity),
         )
         .width(Length::Fill)
         .height(Length::Fill);
@@ -160,19 +167,23 @@ pub fn section_header<'a, M: 'a>(ic: &'static icons::Icon, title: &'a str) -> El
     .into()
 }
 
-pub fn track_row<'a, M: Clone + 'a>(
+pub fn track_row<'a>(
     track: &'a Track,
     cover: Option<&image::Handle>,
     is_playing: bool,
     is_liked: bool,
     accent: Color,
-    on_play: M,
-    on_like: M,
-) -> Element<'a, M> {
+    row_hover: f32,
+    like_hover: f32,
+    on_play: Message,
+    on_like: Message,
+    row_target: AnimTarget,
+    like_target: AnimTarget,
+) -> Element<'a, Message> {
     let title_color = if is_playing {
         accent
     } else {
-        theme::TEXT_PRIMARY
+        anim::lerp_color(theme::TEXT_PRIMARY, Color::WHITE, row_hover)
     };
     let heart_ic = if is_liked {
         &icons::HEART_FILL
@@ -180,57 +191,62 @@ pub fn track_row<'a, M: Clone + 'a>(
         &icons::HEART_LINE
     };
     let heart_color = if is_liked {
-        accent
+        anim::lerp_color(accent, Color::WHITE, like_hover * 0.20)
     } else {
-        theme::TEXT_TERTIARY
+        anim::lerp_color(theme::TEXT_TERTIARY, theme::TEXT_PRIMARY, like_hover)
     };
 
-    let main_btn = button(
-        row![
-            cover_art(cover, 44.0, theme::RADIUS_CONTROL),
-            column![
-                text(&track.title)
-                    .size(14)
-                    .font(theme::FONT_MEDIUM)
-                    .color(title_color),
-                text(track.artist_names())
+    let main_btn = anim::hover_wrap(
+        button(
+            row![
+                cover_art(cover, 44.0, theme::RADIUS_CONTROL),
+                column![
+                    text(&track.title)
+                        .size(14)
+                        .font(theme::FONT_MEDIUM)
+                        .color(title_color),
+                    text(track.artist_names())
+                        .size(12)
+                        .font(theme::FONT_REGULAR)
+                        .color(theme::TEXT_SECONDARY),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
+                text(format_duration(track.duration_ms))
                     .size(12)
                     .font(theme::FONT_REGULAR)
-                    .color(theme::TEXT_SECONDARY),
+                    .color(theme::TEXT_TERTIARY),
             ]
-            .spacing(2)
-            .width(Length::Fill),
-            text(format_duration(track.duration_ms))
-                .size(12)
-                .font(theme::FONT_REGULAR)
-                .color(theme::TEXT_TERTIARY),
-        ]
-        .spacing(12)
-        .align_y(Alignment::Center),
-    )
-    .on_press(on_play)
-    .padding(Padding::from([7, 10]))
-    .width(Length::Fill)
-    .style(theme::track_row_btn(is_playing, accent));
-
-    let like_btn = button(
-        container(icons::icon(heart_ic, 16.0, heart_color))
-            .width(34)
-            .height(34)
-            .align_x(Alignment::Center)
+            .spacing(12)
             .align_y(Alignment::Center),
-    )
-    .on_press(on_like)
-    .padding(0)
-    .style(|_, status| button::Style {
-        background: Some(Background::Color(match status {
-            button::Status::Hovered => theme::FILL,
-            _ => Color::TRANSPARENT,
-        })),
-        text_color: theme::TEXT_PRIMARY,
-        border: border::rounded(theme::RADIUS_CONTROL),
-        ..Default::default()
-    });
+        )
+        .on_press(on_play)
+        .padding(Padding::from([7, 10]))
+        .width(Length::Fill)
+        .style(theme::track_row_btn(is_playing, row_hover, accent))
+        .into(),
+        row_target,
+    );
+
+    let like_btn = anim::hover_wrap(
+        button(
+            container(icons::icon(heart_ic, 16.0, heart_color))
+                .width(34)
+                .height(34)
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center),
+        )
+        .on_press(on_like)
+        .padding(0)
+        .style(theme::ghost_icon_btn_anim(
+            like_hover,
+            is_liked,
+            accent,
+            theme::RADIUS_CONTROL,
+        ))
+        .into(),
+        like_target,
+    );
 
     row![main_btn, like_btn]
         .spacing(4)
