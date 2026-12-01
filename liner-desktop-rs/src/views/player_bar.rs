@@ -1,0 +1,268 @@
+use crate::models::format_duration;
+use crate::ui::{components, icons, theme};
+use crate::{Message, RepeatMode, VasyanApp};
+use iced::widget::{button, column, container, horizontal_space, row, slider, text};
+use iced::{Alignment, Color, Element, Length, Padding};
+
+pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
+    let current = app.current_track();
+    let title = current
+        .map(|t| t.title.as_str())
+        .unwrap_or("Ничего не играет");
+    let artist = current
+        .map(|t| t.artist_names())
+        .unwrap_or_else(|| "Выберите трек".to_string());
+
+    let repeat_svg = if app.repeat_mode == RepeatMode::One {
+        icons::REPEAT_ONE
+    } else {
+        icons::REPEAT
+    };
+    let repeat_active = app.repeat_mode != RepeatMode::Off;
+
+    let shuffle_btn = button(
+        container(icons::icon(
+            icons::SHUFFLE,
+            16.0,
+            if app.is_shuffled {
+                accent
+            } else {
+                theme::TEXT_TERTIARY
+            },
+        ))
+        .width(32)
+        .height(32)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center),
+    )
+    .padding(0)
+    .on_press(Message::ToggleShuffle)
+    .style(theme::ghost_icon_btn);
+
+    let prev_btn = button(
+        container(icons::icon(icons::PREV, 18.0, theme::TEXT_PRIMARY))
+            .width(34)
+            .height(34)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
+    )
+    .padding(0)
+    .on_press(Message::PrevTrack)
+    .style(theme::ghost_icon_btn);
+
+    let play_content: Element<'a, Message> = if app.is_buffering {
+        text("···")
+            .size(15)
+            .font(theme::FONT_BOLD)
+            .color(theme::BTN_PRIMARY_TEXT)
+            .into()
+    } else if app.is_playing {
+        icons::icon(icons::PAUSE, 18.0, theme::BTN_PRIMARY_TEXT)
+    } else {
+        icons::icon(icons::PLAY, 18.0, theme::BTN_PRIMARY_TEXT)
+    };
+
+    let play_btn = button(
+        container(play_content)
+            .width(36)
+            .height(36)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
+    )
+    .padding(0)
+    .on_press(Message::TogglePlayPause)
+    .style(theme::primary_pill_btn);
+
+    let next_btn = button(
+        container(icons::icon(icons::NEXT, 18.0, theme::TEXT_PRIMARY))
+            .width(34)
+            .height(34)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
+    )
+    .padding(0)
+    .on_press(Message::NextTrack)
+    .style(theme::ghost_icon_btn);
+
+    let repeat_btn = button(
+        container(icons::icon(
+            repeat_svg,
+            16.0,
+            if repeat_active {
+                accent
+            } else {
+                theme::TEXT_TERTIARY
+            },
+        ))
+        .width(32)
+        .height(32)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center),
+    )
+    .padding(0)
+    .on_press(Message::CycleRepeat)
+    .style(theme::ghost_icon_btn);
+
+    let controls = row![shuffle_btn, prev_btn, play_btn, next_btn, repeat_btn]
+        .spacing(8)
+        .align_y(Alignment::Center);
+
+    let display_pos = if app.is_seeking {
+        app.seek_preview_ms
+    } else {
+        app.position_ms
+    };
+    let max_dur = (app.duration_ms.max(1)) as f32;
+    let clamped_pos = (display_pos as f32).min(max_dur);
+
+    let progress_row = row![
+        text(format_duration(display_pos))
+            .size(11)
+            .font(theme::FONT_REGULAR)
+            .color(theme::TEXT_TERTIARY)
+            .width(36),
+        slider(0.0..=max_dur, clamped_pos, Message::SeekPreview)
+            .on_release(Message::SeekCommit)
+            .step(1000.0_f32)
+            .style(theme::accent_slider_style(accent))
+            .width(Length::Fill),
+        text(format_duration(app.duration_ms))
+            .size(11)
+            .font(theme::FONT_REGULAR)
+            .color(theme::TEXT_TERTIARY)
+            .width(36),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+
+    let center_col = column![controls, progress_row]
+        .spacing(5)
+        .align_x(Alignment::Center)
+        .width(Length::FillPortion(3));
+
+    let current_cover = current
+        .and_then(|t| t.cover.as_ref())
+        .and_then(|c| c.url.as_deref())
+        .and_then(|u| app.cover_cache.get(u));
+
+    let mut meta_col = column![
+        text(title)
+            .size(14)
+            .font(theme::FONT_MEDIUM)
+            .color(theme::TEXT_PRIMARY),
+    ]
+    .spacing(3)
+    .width(Length::Fill);
+
+    let artist_row = if let Some(ref src) = app.active_source {
+        row![
+            text(artist)
+                .size(12)
+                .font(theme::FONT_REGULAR)
+                .color(theme::TEXT_SECONDARY),
+            container(
+                text(src.as_str())
+                    .size(10)
+                    .font(theme::FONT_SEMIBOLD)
+                    .color(accent),
+            )
+            .padding(Padding::from([1, 6]))
+            .style(move |_| theme::panel_style(theme::with_alpha(accent, 0.16), theme::RADIUS_PILL)),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+    } else {
+        row![text(artist)
+            .size(12)
+            .font(theme::FONT_REGULAR)
+            .color(theme::TEXT_SECONDARY)]
+    };
+    meta_col = meta_col.push(artist_row);
+
+    let mut track_info = row![
+        components::cover_art(current_cover, 50.0, theme::RADIUS_CONTROL),
+        meta_col,
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center)
+    .width(Length::FillPortion(2));
+
+    if let Some(track) = current {
+        let is_liked = app.liked_ids.contains(&track.id);
+        let heart_svg = if is_liked {
+            icons::HEART_FILL
+        } else {
+            icons::HEART_LINE
+        };
+        let heart_color = if is_liked {
+            accent
+        } else {
+            theme::TEXT_TERTIARY
+        };
+        track_info = track_info.push(
+            button(
+                container(icons::icon(heart_svg, 17.0, heart_color))
+                    .width(34)
+                    .height(34)
+                    .align_x(Alignment::Center)
+                    .align_y(Alignment::Center),
+            )
+            .padding(0)
+            .on_press(Message::ToggleLike(track.clone()))
+            .style(theme::ghost_icon_btn),
+        );
+    }
+
+    let vol_svg = if app.volume <= 0.01 {
+        icons::VOLUME_MUTE
+    } else {
+        icons::VOLUME
+    };
+    let right_col = container(
+        row![
+            horizontal_space(),
+            icons::icon(vol_svg, 17.0, theme::TEXT_SECONDARY),
+            slider(0.0..=1.0, app.volume, Message::VolumeChanged)
+                .on_release(Message::VolumeCommit)
+                .step(0.01_f32)
+                .style(theme::accent_slider_style(accent))
+                .width(115),
+            text(format!("{}%", (app.volume * 100.0).round() as i32))
+                .size(11)
+                .font(theme::FONT_REGULAR)
+                .color(theme::TEXT_TERTIARY)
+                .width(34),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .width(Length::FillPortion(2));
+
+    let main_row = row![track_info, center_col, right_col]
+        .spacing(20)
+        .align_y(Alignment::Center);
+
+    let mut bar_col = column![];
+    if let Some(ref err) = app.player_error {
+        let short_err: String = if err.chars().count() > 160 {
+            let prefix: String = err.chars().take(157).collect();
+            format!("{prefix}...")
+        } else {
+            err.clone()
+        };
+        bar_col = bar_col.push(
+            text(short_err)
+                .size(11)
+                .font(theme::FONT_MEDIUM)
+                .color(theme::DANGER),
+        );
+    }
+    bar_col = bar_col.push(main_row);
+
+    container(bar_col.spacing(4))
+        .width(Length::Fill)
+        .padding(Padding::from([10, 20]))
+        .style(|_| theme::panel_style(theme::PLAYER_GLASS, 0.0))
+        .into()
+}

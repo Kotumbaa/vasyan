@@ -43,17 +43,25 @@ liner-desktop\
 Нативный лёгкий десктоп-клиент без Electron/Chromium:
 ```text
 liner-desktop-rs\
-├── Cargo.toml                    # iced 0.13 (tiny-skia, tokio, image), reqwest 0.12 (system-proxy, socks), rodio 0.20, symphonia 0.5
+├── Cargo.toml                    # iced 0.13 (tiny-skia, tokio, image, svg), image 0.24, reqwest 0.12, rodio 0.20, symphonia 0.5
+├── assets\fonts\                 # Встроенные шрифты sf_pro_{regular,medium,semibold,bold}.ttf
 └── src\
-    ├── main.rs                   # UI на iced, вкладки (Главная, Поиск, Медиатека, Очередь, Настройки, Дебаг, Моя волна)
-    ├── api.rs                    # HTTP-клиент к liner-worker
-    ├── innertube.rs              # Прямой YouTube Innertube (ANDROID_VR, IOS, VISIONOS), visitorData (sw.js_data, TTL 5.5h), таймаут 12s
-    ├── audio.rs                  # Потоковый декодер symphonia + вывод rodio (Audio OutputStream)
+    ├── main.rs                   # Состояние приложения, горячие клавиши, безрамочное окно
+    ├── ui\                       # Дизайн-система «Atmospheric Monochrome Glass»
+    │   ├── theme.rs              # Токены LinerColors/LinerShapes, шрифты SF Pro, стили слайдеров и стекла
+    │   ├── icons.rs              # Встроенные SVG-иконки
+    │   ├── ambient.rs            # Порт CoverAmbientExtractor (160×160 скругление + 48×48 box-blur/акцент)
+    │   └── components.rs         # atmospheric_backdrop, кастомный titlebar, cover_art, track_row
+    ├── views\                    # Модульные экраны (login, sidebar, home, search, library, queue, settings, player_bar)
+    ├── api.rs                    # HTTP-клиент к liner-worker (+ репорт loudnessDb)
+    ├── innertube.rs              # Прямой YouTube Innertube (VISIONOS → ANDROID_VR → IOS), sw.js_data visitorData, 1MB probe
+    ├── audio.rs                  # 4-поточная чанковая загрузка googlevideo, декодер symphonia + rodio, BS.1770 loudness
     ├── models.rs                 # Доменные модели треков/плейлистов/сессии
-    ├── storage.rs                # Локальное хранение сессии и состояния
-    └── logger.rs                 # Логирование в %APPDATA%\vasyan-rs\debug.log и вкладку «Дебаг»
+    ├── storage.rs                # Сессия/громкость/платформа (%APPDATA%\vasyan-rs) и кэш аудио (%LOCALAPPDATA%\vasyan-rs\cache)
+    └── logger.rs                 # Логирование в %APPDATA%\vasyan-rs\debug.log и секцию «Дебаг-лог» в Настройках
 ```
 
 ### Особенности `liner-desktop-rs`
-- `reqwest` использует `system-proxy` и `socks` (подхватывает системный прокси Windows, например `127.0.0.1:10809` для `xray`), таймаут Innertube — `12s`.
+- **Сеть и YouTube:** `reqwest` использует `system-proxy`, `http2` и `socks` (подхватывает системный прокси Windows, например `127.0.0.1:10809` для `xray`); `innertube.rs` приоритезирует `VISIONOS`, проверяет доступность потока за 1 MB, а `audio.rs` скачивает `googlevideo.com` параллельными `&range=` чанками (при ошибке потока срабатывает fallback на SoundCloud relay).
+- **UI и кэш:** Дизайн «Atmospheric Monochrome Glass» (база `#0D0F14`, без рамок, акцент и фон от обложки, SF Pro, SVG-иконки, безрамочное окно). Поддерживается локальный кэш аудио (лимит 512 MB), очередь с перемешиванием/повтором и измерение громкости.
 - Бинарник release-сборки: `liner-desktop-rs/target/release/vasyan.exe`.

@@ -6,6 +6,8 @@ mod innertube;
 mod logger;
 mod models;
 mod storage;
+mod ui;
+mod views;
 
 use api::LinerApi;
 use audio::{
@@ -14,20 +16,14 @@ use audio::{
 };
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{
-    button, column, container, horizontal_space, image, row, scrollable, slider, text, text_input,
-    vertical_space,
-};
-use iced::{
-    Alignment, Background, Border, Color, ContentFit, Element, Length, Padding, Subscription, Task,
-    Theme,
-};
-use models::{format_duration, AuthSession, DailyMixItem, Track, UserPlaylist};
+use iced::widget::{column, image, row};
+use iced::{Color, Element, Length, Subscription, Task, Theme};
+use models::{AuthSession, DailyMixItem, Track, UserPlaylist};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 const MAX_COVER_CACHE: usize = 80;
-const WAVE_VIBES: &[(&str, &str)] = &[
+pub(crate) const WAVE_VIBES: &[(&str, &str)] = &[
     ("all", "Для меня"),
     ("favorite", "Любимое"),
     ("discover", "Незнакомое"),
@@ -35,45 +31,47 @@ const WAVE_VIBES: &[(&str, &str)] = &[
     ("calm", "Спокойное"),
 ];
 
-const BG_CANVAS: Color = Color::from_rgb(0.051, 0.059, 0.078); // #0D0F14
-const BG_ELEVATED: Color = Color::from_rgb(0.078, 0.090, 0.122); // #14171F
-const BG_PANEL: Color = Color::from_rgb(0.094, 0.110, 0.149); // #181C26
-const FILL: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.07);
-const FILL_HOVER: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.12);
-const TEXT_PRIMARY: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.95);
-const TEXT_SECONDARY: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.60);
-const TEXT_TERTIARY: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.45);
-const BTN_PRIMARY_BG: Color = Color::WHITE;
-const BTN_PRIMARY_TEXT: Color = BG_CANVAS;
-const DANGER: Color = Color::from_rgb(0.937, 0.267, 0.267);
-
 fn main() -> iced::Result {
     iced::application("vasyan", VasyanApp::update, VasyanApp::view)
         .subscription(VasyanApp::subscription)
         .theme(|_| Theme::Dark)
-        .window_size((1180.0, 760.0))
+        .font(ui::theme::SF_PRO_REGULAR_BYTES)
+        .font(ui::theme::SF_PRO_MEDIUM_BYTES)
+        .font(ui::theme::SF_PRO_SEMIBOLD_BYTES)
+        .font(ui::theme::SF_PRO_BOLD_BYTES)
+        .default_font(ui::theme::FONT_REGULAR)
+        .window(iced::window::Settings {
+            size: iced::Size::new(1240.0, 800.0),
+            min_size: Some(iced::Size::new(920.0, 620.0)),
+            decorations: false,
+            ..Default::default()
+        })
         .run_with(VasyanApp::new)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tab {
+pub(crate) enum Tab {
     Home,
     Search,
     Library,
     Queue,
     Settings,
-    Debug,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RepeatMode {
+pub(crate) enum RepeatMode {
     Off,
     All,
     One,
 }
 
 #[derive(Debug, Clone)]
-enum Message {
+pub(crate) enum Message {
+    WindowDrag,
+    WindowMinimize,
+    WindowToggleMaximize,
+    WindowClose,
+
     EmailChanged(String),
     PasswordChanged(String),
     SubmitLogin,
@@ -104,7 +102,7 @@ enum Message {
         result: Result<Vec<Track>, String>,
     },
     SelectWaveVibe(String),
-    CoverLoaded(String, Option<image::Handle>),
+    CoverLoaded(String, Option<ui::ambient::ProcessedCover>),
 
     SearchQueryChanged(String),
     SubmitSearch,
@@ -143,67 +141,70 @@ enum Message {
     KeyPressed(Key, Modifiers),
     VolumeChanged(f32),
     VolumeCommit,
+    ToggleDebugLogs,
     RefreshLogs,
     ClearLogs,
 }
 
-struct VasyanApp {
-    api: LinerApi,
-    audio: AudioEngine,
-    session: Option<AuthSession>,
+pub(crate) struct VasyanApp {
+    pub(crate) api: LinerApi,
+    pub(crate) audio: AudioEngine,
+    pub(crate) session: Option<AuthSession>,
 
     // Login state
-    email: String,
-    password: String,
-    login_loading: bool,
-    login_error: Option<String>,
+    pub(crate) email: String,
+    pub(crate) password: String,
+    pub(crate) login_loading: bool,
+    pub(crate) login_error: Option<String>,
 
     // Navigation & data
-    active_tab: Tab,
-    mixes: Vec<DailyMixItem>,
-    popular: Vec<Track>,
-    liked_tracks: Vec<Track>,
-    liked_ids: HashSet<String>,
-    playlists: Vec<UserPlaylist>,
-    selected_playlist: Option<(String, String)>,
-    playlist_tracks: Vec<Track>,
-    playlist_loading: bool,
-    home_loading: bool,
-    library_loading: bool,
-    wave_vibe: String,
-    preferred_platform: String,
-    cache_max_mb: u64,
-    cache_stats: (usize, u64),
-    loudness_map: HashMap<String, f32>,
-    cover_cache: HashMap<String, image::Handle>,
-    cover_order: VecDeque<String>,
-    cover_loading: HashSet<String>,
+    pub(crate) active_tab: Tab,
+    pub(crate) mixes: Vec<DailyMixItem>,
+    pub(crate) popular: Vec<Track>,
+    pub(crate) liked_tracks: Vec<Track>,
+    pub(crate) liked_ids: HashSet<String>,
+    pub(crate) playlists: Vec<UserPlaylist>,
+    pub(crate) selected_playlist: Option<(String, String)>,
+    pub(crate) playlist_tracks: Vec<Track>,
+    pub(crate) playlist_loading: bool,
+    pub(crate) home_loading: bool,
+    pub(crate) library_loading: bool,
+    pub(crate) wave_vibe: String,
+    pub(crate) preferred_platform: String,
+    pub(crate) cache_max_mb: u64,
+    pub(crate) cache_stats: (usize, u64),
+    pub(crate) loudness_map: HashMap<String, f32>,
+    pub(crate) cover_cache: HashMap<String, image::Handle>,
+    pub(crate) cover_ambient: HashMap<String, ui::ambient::CoverAmbient>,
+    pub(crate) cover_order: VecDeque<String>,
+    pub(crate) cover_loading: HashSet<String>,
 
     // Search
-    search_query: String,
-    search_results: Vec<Track>,
-    search_loading: bool,
+    pub(crate) search_query: String,
+    pub(crate) search_results: Vec<Track>,
+    pub(crate) search_loading: bool,
 
     // Player
-    queue: Vec<Track>,
-    original_queue: Vec<Track>,
-    current_index: Option<usize>,
-    repeat_mode: RepeatMode,
-    is_shuffled: bool,
-    is_playing: bool,
-    is_buffering: bool,
-    volume: f32,
-    current_norm_gain: f32,
-    active_source: Option<String>,
-    active_stream: Option<ActiveStreamSource>,
-    position_ms: u64,
-    duration_ms: u64,
-    is_seeking: bool,
-    seek_preview_ms: u64,
-    is_wave_active: bool,
-    wave_refilling: bool,
-    player_error: Option<String>,
-    debug_logs: Vec<String>,
+    pub(crate) queue: Vec<Track>,
+    pub(crate) original_queue: Vec<Track>,
+    pub(crate) current_index: Option<usize>,
+    pub(crate) repeat_mode: RepeatMode,
+    pub(crate) is_shuffled: bool,
+    pub(crate) is_playing: bool,
+    pub(crate) is_buffering: bool,
+    pub(crate) volume: f32,
+    pub(crate) current_norm_gain: f32,
+    pub(crate) active_source: Option<String>,
+    pub(crate) active_stream: Option<ActiveStreamSource>,
+    pub(crate) position_ms: u64,
+    pub(crate) duration_ms: u64,
+    pub(crate) is_seeking: bool,
+    pub(crate) seek_preview_ms: u64,
+    pub(crate) is_wave_active: bool,
+    pub(crate) wave_refilling: bool,
+    pub(crate) player_error: Option<String>,
+    pub(crate) show_debug_logs: bool,
+    pub(crate) debug_logs: Vec<String>,
 }
 
 impl VasyanApp {
@@ -239,6 +240,7 @@ impl VasyanApp {
             cache_stats: storage::audio_cache_stats(),
             loudness_map: storage::load_loudness_map(),
             cover_cache: HashMap::new(),
+            cover_ambient: HashMap::new(),
             cover_order: VecDeque::new(),
             cover_loading: HashSet::new(),
             search_query: String::new(),
@@ -262,6 +264,7 @@ impl VasyanApp {
             is_wave_active: false,
             wave_refilling: false,
             player_error: None,
+            show_debug_logs: false,
             debug_logs: logger::snapshot(),
         };
 
@@ -275,6 +278,46 @@ impl VasyanApp {
         };
 
         (app, init_task)
+    }
+
+    pub(crate) fn current_track(&self) -> Option<&Track> {
+        self.current_index.and_then(|i| self.queue.get(i))
+    }
+
+    pub(crate) fn active_ambient(&self) -> ui::ambient::CoverAmbient {
+        self.current_track()
+            .and_then(|t| t.cover.as_ref())
+            .and_then(|c| c.url.as_deref())
+            .and_then(|u| self.cover_ambient.get(u))
+            .cloned()
+            .unwrap_or_else(ui::ambient::default_ambient)
+    }
+
+    pub(crate) fn render_track_row_el<'a>(
+        &'a self,
+        track: &'a Track,
+        on_play: Message,
+        accent: Color,
+    ) -> Element<'a, Message> {
+        let is_active = self
+            .current_track()
+            .map(|t| t.id == track.id)
+            .unwrap_or(false);
+        let is_liked = self.liked_ids.contains(&track.id);
+        let cover = track
+            .cover
+            .as_ref()
+            .and_then(|c| c.url.as_deref())
+            .and_then(|u| self.cover_cache.get(u));
+        ui::components::track_row(
+            track,
+            cover,
+            is_active,
+            is_liked,
+            accent,
+            on_play,
+            Message::ToggleLike(track.clone()),
+        )
     }
 
     fn load_liked_ids_task(api: LinerApi) -> Task<Message> {
@@ -302,14 +345,18 @@ impl VasyanApp {
             let api = self.api.clone();
             tasks.push(Task::perform(
                 async move {
-                    let handle = api
-                        .fetch_image_bytes(&url)
+                    let processed = match api.fetch_image_bytes(&url).await {
+                        Ok(bytes) => tokio::task::spawn_blocking(move || {
+                            ui::ambient::process_cover_bytes(&bytes)
+                        })
                         .await
                         .ok()
-                        .map(image::Handle::from_bytes);
-                    (url, handle)
+                        .flatten(),
+                        Err(_) => None,
+                    };
+                    (url, processed)
                 },
-                |(u, h)| Message::CoverLoaded(u, h),
+                |(u, p)| Message::CoverLoaded(u, p),
             ));
         }
         Task::batch(tasks)
@@ -614,6 +661,19 @@ impl VasyanApp {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::WindowDrag => iced::window::get_latest()
+                .then(|id| id.map(iced::window::drag).unwrap_or_else(Task::none)),
+            Message::WindowMinimize => iced::window::get_latest().then(|id| {
+                id.map(|w| iced::window::minimize(w, true))
+                    .unwrap_or_else(Task::none)
+            }),
+            Message::WindowToggleMaximize => iced::window::get_latest()
+                .then(|id| id.map(iced::window::toggle_maximize).unwrap_or_else(Task::none)),
+            Message::WindowClose => {
+                self.audio.stop();
+                iced::window::get_latest()
+                    .then(|id| id.map(iced::window::close).unwrap_or_else(Task::none))
+            }
             Message::EmailChanged(v) => {
                 self.email = v;
                 Task::none()
@@ -685,11 +745,11 @@ impl VasyanApp {
             }
             Message::SelectTab(tab) => {
                 self.active_tab = tab;
-                if tab == Tab::Debug {
-                    self.debug_logs = logger::snapshot();
-                }
                 if tab == Tab::Settings {
                     self.cache_stats = storage::audio_cache_stats();
+                    if self.show_debug_logs {
+                        self.debug_logs = logger::snapshot();
+                    }
                 }
                 if tab == Tab::Library && self.liked_tracks.is_empty() && !self.library_loading {
                     self.library_loading = true;
@@ -841,16 +901,18 @@ impl VasyanApp {
                 self.save_settings_state();
                 Task::none()
             }
-            Message::CoverLoaded(url, handle_opt) => {
+            Message::CoverLoaded(url, processed_opt) => {
                 self.cover_loading.remove(&url);
-                if let Some(handle) = handle_opt {
+                if let Some(processed) = processed_opt {
                     if !self.cover_cache.contains_key(&url) {
                         self.cover_order.push_back(url.clone());
                     }
-                    self.cover_cache.insert(url, handle);
+                    self.cover_cache.insert(url.clone(), processed.rounded_handle);
+                    self.cover_ambient.insert(url, processed.ambient);
                     while self.cover_order.len() > MAX_COVER_CACHE {
                         if let Some(oldest) = self.cover_order.pop_front() {
                             self.cover_cache.remove(&oldest);
+                            self.cover_ambient.remove(&oldest);
                         }
                     }
                 }
@@ -984,7 +1046,7 @@ impl VasyanApp {
                         self.player_error = Some(err);
                     }
                 }
-                if self.active_tab == Tab::Debug {
+                if self.show_debug_logs {
                     self.debug_logs = logger::snapshot();
                 }
                 Task::none()
@@ -1183,6 +1245,13 @@ impl VasyanApp {
                 self.save_settings_state();
                 Task::none()
             }
+            Message::ToggleDebugLogs => {
+                self.show_debug_logs = !self.show_debug_logs;
+                if self.show_debug_logs {
+                    self.debug_logs = logger::snapshot();
+                }
+                Task::none()
+            }
             Message::RefreshLogs => {
                 self.debug_logs = logger::snapshot();
                 Task::none()
@@ -1196,950 +1265,43 @@ impl VasyanApp {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        if self.session.is_none() {
-            return self.view_login();
-        }
-
-        let sidebar = self.view_sidebar();
-        let content = match self.active_tab {
-            Tab::Home => self.view_home(),
-            Tab::Search => self.view_search(),
-            Tab::Library => self.view_library(),
-            Tab::Queue => self.view_queue(),
-            Tab::Settings => self.view_settings(),
-            Tab::Debug => self.view_debug(),
-        };
-        let player_bar = self.view_player_bar();
-
-        let main_row = row![sidebar, content]
-            .height(Length::Fill)
-            .width(Length::Fill);
-
-        container(column![main_row, player_bar].height(Length::Fill))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(|_| container::Style {
-                background: Some(Background::Color(BG_CANVAS)),
-                ..Default::default()
-            })
-            .into()
-    }
-
-    fn view_login(&self) -> Element<'_, Message> {
-        let mut card = column![
-            text("vasyan").size(28).color(TEXT_PRIMARY),
-            text("Нативный клиент на Rust — войдите в аккаунт")
-                .size(13)
-                .color(TEXT_SECONDARY),
-            text_input("Email", &self.email)
-                .on_input(Message::EmailChanged)
-                .on_submit(Message::SubmitLogin)
-                .padding(12),
-            text_input("Пароль", &self.password)
-                .secure(true)
-                .on_input(Message::PasswordChanged)
-                .on_submit(Message::SubmitLogin)
-                .padding(12),
-        ]
-        .spacing(12)
-        .width(340);
-
-        if let Some(ref err) = self.login_error {
-            card = card.push(text(err).size(12).color(DANGER));
-        }
-
-        let btn_label = if self.login_loading {
-            "Вход..."
-        } else {
-            "Войти"
-        };
-        card = card.push(
-            button(
-                container(text(btn_label).size(14).color(BTN_PRIMARY_TEXT))
-                    .width(Length::Fill)
-                    .center_x(Length::Fill),
-            )
-            .on_press(Message::SubmitLogin)
-            .padding(12)
-            .style(primary_pill_btn),
+        let ambient = self.active_ambient();
+        let accent = ambient.accent_color;
+        let is_login = self.session.is_none();
+        let titlebar = ui::components::titlebar(
+            is_login,
+            Message::WindowDrag,
+            Message::WindowMinimize,
+            Message::WindowToggleMaximize,
+            Message::WindowClose,
         );
 
-        let panel = container(card)
-            .padding(28)
-            .style(|_| panel_style(BG_PANEL, 18.0));
-
-        container(panel)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
-            .style(|_| container::Style {
-                background: Some(Background::Color(BG_CANVAS)),
-                ..Default::default()
-            })
-            .into()
-    }
-
-    fn view_sidebar(&self) -> Element<'_, Message> {
-        let nav_btn = |label: &'static str, tab: Tab| {
-            let active = self.active_tab == tab;
-            button(text(label).size(14).color(if active {
-                TEXT_PRIMARY
-            } else {
-                TEXT_SECONDARY
-            }))
-            .width(Length::Fill)
-            .padding(Padding::from([10, 14]))
-            .on_press(Message::SelectTab(tab))
-            .style(move |_, status| {
-                let bg = if active {
-                    FILL_HOVER
-                } else if matches!(status, button::Status::Hovered) {
-                    FILL
-                } else {
-                    Color::TRANSPARENT
-                };
-                button::Style {
-                    background: Some(Background::Color(bg)),
-                    text_color: if active { TEXT_PRIMARY } else { TEXT_SECONDARY },
-                    border: Border {
-                        radius: 10.0.into(),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                }
-            })
-        };
-
-        let col = column![
-            container(text("vasyan").size(22).color(TEXT_PRIMARY)).padding(Padding::from([6, 12])),
-            nav_btn("Главная", Tab::Home),
-            nav_btn("Поиск", Tab::Search),
-            nav_btn("Медиатека", Tab::Library),
-            nav_btn("Очередь", Tab::Queue),
-            nav_btn("Настройки", Tab::Settings),
-            nav_btn("Дебаг", Tab::Debug),
-            button(
-                container(text("Моя волна").size(14).color(BTN_PRIMARY_TEXT))
-                    .width(Length::Fill)
-                    .center_x(Length::Fill),
-            )
-            .on_press(Message::StartMyWave)
-            .padding(Padding::from([10, 14]))
-            .style(primary_pill_btn),
-            vertical_space(),
-            button(text("Выйти").size(13).color(TEXT_TERTIARY))
-                .on_press(Message::Logout)
-                .padding(Padding::from([8, 12]))
-                .style(ghost_btn),
-        ]
-        .spacing(8)
-        .width(210)
-        .height(Length::Fill);
-
-        container(col)
-            .padding(14)
-            .style(|_| container::Style {
-                background: Some(Background::Color(BG_ELEVATED)),
-                ..Default::default()
-            })
-            .into()
-    }
-
-    fn view_cover_box(&self, url: Option<&str>, size: f32) -> Element<'static, Message> {
-        if let Some(handle) = url.and_then(|u| self.cover_cache.get(u)) {
-            container(
-                image(handle.clone())
-                    .width(size)
-                    .height(size)
-                    .content_fit(ContentFit::Cover),
-            )
-            .width(size)
-            .height(size)
-            .style(|_| panel_style(FILL, 6.0))
-            .into()
-        } else {
-            container(text("♪").size((size * 0.36).max(12.0)).color(TEXT_TERTIARY))
-                .width(size)
-                .height(size)
-                .center_x(size)
-                .center_y(size)
-                .style(|_| panel_style(FILL, 6.0))
-                .into()
-        }
-    }
-
-    fn view_home(&self) -> Element<'_, Message> {
-        let mut vibes_row = row![].spacing(8);
-        for &(id, label) in WAVE_VIBES {
-            let selected = self.wave_vibe == id;
-            let vibe_id = id.to_string();
-            vibes_row = vibes_row.push(
-                button(text(label).size(12).color(if selected {
-                    BTN_PRIMARY_TEXT
-                } else {
-                    TEXT_SECONDARY
-                }))
-                .on_press(Message::SelectWaveVibe(vibe_id))
-                .padding(Padding::from([6, 12]))
-                .style(move |_, status| {
-                    let bg = if selected {
-                        BTN_PRIMARY_BG
-                    } else if matches!(status, button::Status::Hovered) {
-                        FILL_HOVER
-                    } else {
-                        FILL
-                    };
-                    button::Style {
-                        background: Some(Background::Color(bg)),
-                        text_color: if selected {
-                            BTN_PRIMARY_TEXT
-                        } else {
-                            TEXT_SECONDARY
-                        },
-                        border: Border {
-                            radius: 999.0.into(),
-                            ..Default::default()
-                        },
-                        ..Default::default()
-                    }
-                }),
-            );
-        }
-
-        let wave_banner = container(
-            column![
-                row![
-                    column![
-                        text("Моя волна").size(22).color(TEXT_PRIMARY),
-                        text("Бесконечный поток музыки по твоим лайкам и истории")
-                            .size(13)
-                            .color(TEXT_SECONDARY),
-                    ]
-                    .spacing(4),
-                    horizontal_space(),
-                    button(text("Запустить").size(14).color(BTN_PRIMARY_TEXT))
-                        .on_press(Message::StartMyWave)
-                        .padding(Padding::from([10, 20]))
-                        .style(primary_pill_btn),
-                ]
-                .align_y(Alignment::Center),
-                vibes_row,
-            ]
-            .spacing(12),
-        )
-        .width(Length::Fill)
-        .padding(20)
-        .style(|_| panel_style(BG_PANEL, 16.0));
-
-        let mut content = column![wave_banner].spacing(18).padding(24);
-
-        if !self.mixes.is_empty() {
-            content = content.push(text("Миксы дня").size(18).color(TEXT_PRIMARY));
-            let mut mixes_row = row![].spacing(12);
-            for mix in self.mixes.iter().take(4) {
-                let tracks = mix.tracks.clone();
-                let cover_url = mix
-                    .tracks
-                    .first()
-                    .and_then(|t| t.cover.as_ref())
-                    .and_then(|c| c.url.as_deref());
-                let card = button(
-                    row![
-                        self.view_cover_box(cover_url, 40.0),
-                        column![
-                            text(&mix.title).size(14).color(TEXT_PRIMARY),
-                            text(format!("{} треков", mix.tracks.len()))
-                                .size(12)
-                                .color(TEXT_TERTIARY),
-                        ]
-                        .spacing(4)
-                        .width(Length::Fill),
-                    ]
-                    .spacing(10)
-                    .align_y(Alignment::Center),
-                )
-                .width(Length::FillPortion(1))
-                .padding(12)
-                .on_press(Message::PlayQueue(tracks, 0))
-                .style(card_btn);
-                mixes_row = mixes_row.push(card);
-            }
-            content = content.push(mixes_row);
-        }
-
-        content = content.push(text("Популярное").size(18).color(TEXT_PRIMARY));
-        if self.home_loading && self.popular.is_empty() {
-            content = content.push(text("Загрузка...").size(14).color(TEXT_SECONDARY));
-        } else {
-            let mut list = column![].spacing(6);
-            for (idx, track) in self.popular.iter().enumerate() {
-                list = list.push(self.view_track_row(track, &self.popular, idx));
-            }
-            content = content.push(list);
-        }
-
-        scrollable(content)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
-    }
-
-    fn view_search(&self) -> Element<'_, Message> {
-        let bar = row![
-            text_input("Поиск треков и артистов...", &self.search_query)
-                .on_input(Message::SearchQueryChanged)
-                .on_submit(Message::SubmitSearch)
-                .padding(12)
-                .width(Length::Fill),
-            button(text("Найти").size(14).color(BTN_PRIMARY_TEXT))
-                .on_press(Message::SubmitSearch)
-                .padding(Padding::from([12, 20]))
-                .style(primary_pill_btn),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center);
-
-        let mut list = column![].spacing(6);
-        if self.search_loading {
-            list = list.push(text("Поиск...").size(14).color(TEXT_SECONDARY));
-        } else {
-            for (idx, track) in self.search_results.iter().enumerate() {
-                list = list.push(self.view_track_row(track, &self.search_results, idx));
-            }
-        }
-
-        column![
-            container(bar).padding(Padding {
-                top: 24.0,
-                right: 24.0,
-                bottom: 12.0,
-                left: 24.0,
-            }),
-            scrollable(container(list).padding(Padding {
-                top: 0.0,
-                right: 24.0,
-                bottom: 24.0,
-                left: 24.0,
-            }))
-            .height(Length::Fill),
-        ]
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
-    }
-
-    fn view_library(&self) -> Element<'_, Message> {
-        if let Some((_, ref pl_title)) = self.selected_playlist {
-            let mut content = column![].spacing(14).padding(24);
-            let header = row![
-                button(text("← Назад").size(13).color(TEXT_PRIMARY))
-                    .on_press(Message::ClosePlaylist)
-                    .padding(Padding::from([8, 14]))
-                    .style(card_btn),
-                column![
-                    text(pl_title).size(22).color(TEXT_PRIMARY),
-                    text(format!("{} треков", self.playlist_tracks.len()))
-                        .size(12)
-                        .color(TEXT_SECONDARY),
-                ]
-                .spacing(2),
-                horizontal_space(),
-                button(text("Слушать всё").size(13).color(BTN_PRIMARY_TEXT))
-                    .on_press(Message::PlayQueue(self.playlist_tracks.clone(), 0))
-                    .padding(Padding::from([10, 18]))
-                    .style(primary_pill_btn),
-            ]
-            .spacing(14)
-            .align_y(Alignment::Center);
-            content = content.push(header);
-
-            if self.playlist_loading {
-                content = content.push(text("Загрузка треков...").size(14).color(TEXT_SECONDARY));
-            } else if self.playlist_tracks.is_empty() {
-                content = content.push(text("В плейлисте пока нет треков").size(14).color(TEXT_SECONDARY));
-            } else {
-                let mut list = column![].spacing(6);
-                for (idx, track) in self.playlist_tracks.iter().enumerate() {
-                    list = list.push(self.view_track_row(track, &self.playlist_tracks, idx));
-                }
-                content = content.push(list);
-            }
-
-            return scrollable(content)
+        let body: Element<'_, Message> = if is_login {
+            column![titlebar, views::login::view(self, accent)]
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .into();
-        }
-
-        let mut content = column![text("Медиатека").size(22).color(TEXT_PRIMARY)]
-            .spacing(14)
-            .padding(24);
-
-        if !self.playlists.is_empty() {
-            content = content.push(
-                text(format!("Плейлисты ({})", self.playlists.len()))
-                    .size(15)
-                    .color(TEXT_SECONDARY),
-            );
-            for chunk in self.playlists.chunks(3) {
-                let mut pl_row = row![].spacing(10);
-                for pl in chunk {
-                    let cover_url = pl.cover_urls.first().map(|s| s.as_str());
-                    let card = button(
-                        row![
-                            self.view_cover_box(cover_url, 40.0),
-                            column![
-                                text(&pl.title).size(14).color(TEXT_PRIMARY),
-                                text(format!("{} треков", pl.track_count))
-                                    .size(12)
-                                    .color(TEXT_TERTIARY),
-                            ]
-                            .spacing(4)
-                            .width(Length::Fill),
-                        ]
-                        .spacing(10)
-                        .align_y(Alignment::Center),
-                    )
-                    .width(Length::FillPortion(1))
-                    .padding(12)
-                    .on_press(Message::OpenPlaylist(pl.id.clone(), pl.title.clone()))
-                    .style(card_btn);
-                    pl_row = pl_row.push(card);
-                }
-                for _ in chunk.len()..3 {
-                    pl_row = pl_row.push(container(horizontal_space()).width(Length::FillPortion(1)));
-                }
-                content = content.push(pl_row);
-            }
-        }
-
-        content = content.push(
-            text(format!("Мне нравится ({})", self.liked_tracks.len()))
-                .size(18)
-                .color(TEXT_PRIMARY),
-        );
-
-        if self.library_loading && self.liked_tracks.is_empty() {
-            content = content.push(text("Загрузка...").size(14).color(TEXT_SECONDARY));
+                .into()
         } else {
-            let mut list = column![].spacing(6);
-            for (idx, track) in self.liked_tracks.iter().enumerate() {
-                list = list.push(self.view_track_row(track, &self.liked_tracks, idx));
-            }
-            content = content.push(list);
-        }
+            let sidebar = views::sidebar::view(self, accent);
+            let content = match self.active_tab {
+                Tab::Home => views::home::view(self, accent),
+                Tab::Search => views::search::view(self, accent),
+                Tab::Library => views::library::view(self, accent),
+                Tab::Queue => views::queue::view(self, accent),
+                Tab::Settings => views::settings::view(self, accent),
+            };
+            let player_bar = views::player_bar::view(self, accent);
+            let main_row = row![sidebar, content]
+                .height(Length::Fill)
+                .width(Length::Fill);
 
-        scrollable(content)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
-    }
-
-    fn view_debug(&self) -> Element<'_, Message> {
-        let header = row![
-            text("Дебаг-лог").size(22).color(TEXT_PRIMARY),
-            horizontal_space(),
-            button(text("Обновить").size(13).color(TEXT_PRIMARY))
-                .on_press(Message::RefreshLogs)
-                .padding(Padding::from([8, 14]))
-                .style(card_btn),
-            button(text("Очистить").size(13).color(TEXT_SECONDARY))
-                .on_press(Message::ClearLogs)
-                .padding(Padding::from([8, 14]))
-                .style(ghost_btn),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center);
-
-        let mut lines = column![].spacing(4);
-        if self.debug_logs.is_empty() {
-            lines = lines.push(
-                text("Лог пуст. Запусти трек и нажми «Обновить».")
-                    .size(13)
-                    .color(TEXT_SECONDARY),
-            );
-        } else {
-            for line in self.debug_logs.iter().rev() {
-                lines = lines.push(text(line).size(12).color(TEXT_PRIMARY));
-            }
-        }
-
-        column![
-            container(header).padding(Padding {
-                top: 24.0,
-                right: 24.0,
-                bottom: 12.0,
-                left: 24.0,
-            }),
-            scrollable(
-                container(lines)
-                    .width(Length::Fill)
-                    .padding(16)
-                    .style(|_| panel_style(BG_PANEL, 12.0)),
-            )
-            .height(Length::Fill)
-            .width(Length::Fill),
-        ]
-        .padding(Padding {
-            top: 0.0,
-            right: 24.0,
-            bottom: 24.0,
-            left: 24.0,
-        })
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
-    }
-
-    fn view_queue(&self) -> Element<'_, Message> {
-        let header = row![
-            column![
-                text("Очередь воспроизведения").size(22).color(TEXT_PRIMARY),
-                text(format!("{} треков", self.queue.len()))
-                    .size(12)
-                    .color(TEXT_SECONDARY),
-            ]
-            .spacing(2),
-            horizontal_space(),
-            button(text("Очистить").size(13).color(TEXT_SECONDARY))
-                .on_press(Message::ClearQueue)
-                .padding(Padding::from([8, 14]))
-                .style(card_btn),
-        ]
-        .align_y(Alignment::Center);
-
-        let mut list = column![].spacing(6);
-        if self.queue.is_empty() {
-            list = list.push(text("Очередь пуста").size(14).color(TEXT_SECONDARY));
-        } else {
-            for (idx, track) in self.queue.iter().enumerate() {
-                list = list.push(self.render_track_row(
-                    track,
-                    Message::JumpToQueueIndex(idx),
-                    self.current_index == Some(idx),
-                ));
-            }
-        }
-
-        column![
-            container(header).padding(Padding {
-                top: 24.0,
-                right: 24.0,
-                bottom: 12.0,
-                left: 24.0,
-            }),
-            scrollable(
-                container(list).padding(Padding {
-                    top: 0.0,
-                    right: 24.0,
-                    bottom: 24.0,
-                    left: 24.0,
-                }),
-            )
-            .width(Length::Fill)
-            .height(Length::Fill),
-        ]
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
-    }
-
-    fn view_settings(&self) -> Element<'_, Message> {
-        let platforms = [
-            ("youtube", "YouTube"),
-            ("auto", "Авто"),
-            ("soundcloud", "SoundCloud"),
-        ];
-        let mut platform_row = row![].spacing(8);
-        for (id, label) in platforms {
-            let selected = self.preferred_platform == id;
-            platform_row = platform_row.push(
-                button(text(label).size(13).color(if selected {
-                    BTN_PRIMARY_TEXT
-                } else {
-                    TEXT_PRIMARY
-                }))
-                .on_press(Message::SetPreferredPlatform(id.to_string()))
-                .padding(Padding::from([9, 16]))
-                .style(move |_, status| {
-                    let bg = if selected {
-                        BTN_PRIMARY_BG
-                    } else if matches!(status, button::Status::Hovered) {
-                        FILL_HOVER
-                    } else {
-                        FILL
-                    };
-                    button::Style {
-                        background: Some(Background::Color(bg)),
-                        text_color: if selected {
-                            BTN_PRIMARY_TEXT
-                        } else {
-                            TEXT_PRIMARY
-                        },
-                        border: Border {
-                            radius: 999.0.into(),
-                            ..Default::default()
-                        },
-                        ..Default::default()
-                    }
-                }),
-            );
-        }
-
-        let source_card = container(
-            column![
-                text("Приоритет источника").size(16).color(TEXT_PRIMARY),
-                text("YouTube (128–256 kbps AAC) напрямую или запасной SoundCloud через воркер")
-                    .size(12)
-                    .color(TEXT_SECONDARY),
-                platform_row,
-            ]
-            .spacing(10),
-        )
-        .width(Length::Fill)
-        .padding(18)
-        .style(|_| panel_style(BG_PANEL, 14.0));
-
-        let (cache_count, cache_bytes) = self.cache_stats;
-        let cache_mb = (cache_bytes as f64) / (1024.0 * 1024.0);
-        let cache_card = container(
-            row![
-                column![
-                    text("Кэш аудио").size(16).color(TEXT_PRIMARY),
-                    text(format!(
-                        "{cache_count} треков · {cache_mb:.1} МБ / {} МБ",
-                        self.cache_max_mb
-                    ))
-                    .size(12)
-                    .color(TEXT_SECONDARY),
-                ]
-                .spacing(4),
-                horizontal_space(),
-                button(text("Очистить кэш").size(13).color(TEXT_PRIMARY))
-                    .on_press(Message::ClearAudioCache)
-                    .padding(Padding::from([9, 16]))
-                    .style(card_btn),
-            ]
-            .align_y(Alignment::Center),
-        )
-        .width(Length::Fill)
-        .padding(18)
-        .style(|_| panel_style(BG_PANEL, 14.0));
-
-        let hotkeys_card = container(
-            column![
-                text("Горячие клавиши").size(16).color(TEXT_PRIMARY),
-                text("Space — пауза / воспроизведение (вне поля поиска)")
-                    .size(13)
-                    .color(TEXT_SECONDARY),
-                text("← / → — перемотка на ±5 сек")
-                    .size(13)
-                    .color(TEXT_SECONDARY),
-                text("Ctrl + ← / Ctrl + → — предыдущий / следующий трек")
-                    .size(13)
-                    .color(TEXT_SECONDARY),
-            ]
-            .spacing(6),
-        )
-        .width(Length::Fill)
-        .padding(18)
-        .style(|_| panel_style(BG_PANEL, 14.0));
-
-        scrollable(
-            column![
-                text("Настройки").size(22).color(TEXT_PRIMARY),
-                source_card,
-                cache_card,
-                hotkeys_card,
-            ]
-            .spacing(14)
-            .padding(24),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
-    }
-
-    fn view_track_row<'a>(
-        &self,
-        track: &'a Track,
-        source_list: &[Track],
-        index: usize,
-    ) -> Element<'a, Message> {
-        let is_active = self
-            .current_index
-            .and_then(|i| self.queue.get(i))
-            .map(|t| t.id == track.id)
-            .unwrap_or(false);
-        self.render_track_row(track, Message::PlayQueue(source_list.to_vec(), index), is_active)
-    }
-
-    fn render_track_row<'a>(
-        &self,
-        track: &'a Track,
-        on_play: Message,
-        is_active: bool,
-    ) -> Element<'a, Message> {
-        let is_liked = self.liked_ids.contains(&track.id);
-        let cover_url = track.cover.as_ref().and_then(|c| c.url.as_deref());
-
-        let main_area = button(
-            row![
-                self.view_cover_box(cover_url, 40.0),
-                column![
-                    text(&track.title).size(14).color(TEXT_PRIMARY),
-                    text(track.artist_names()).size(12).color(TEXT_SECONDARY),
-                ]
-                .spacing(2)
-                .width(Length::Fill),
-            ]
-            .align_y(Alignment::Center)
-            .spacing(12),
-        )
-        .width(Length::Fill)
-        .padding(Padding::from([8, 10]))
-        .on_press(on_play)
-        .style(ghost_btn);
-
-        let like_btn = button(
-            text(if is_liked { "♥" } else { "♡" })
-                .size(15)
-                .color(if is_liked { TEXT_PRIMARY } else { TEXT_TERTIARY }),
-        )
-        .on_press(Message::ToggleLike(track.clone()))
-        .padding(Padding::from([6, 10]))
-        .style(ghost_btn);
-
-        let row_content = row![
-            main_area,
-            like_btn,
-            text(format_duration(track.duration_ms))
-                .size(12)
-                .color(TEXT_TERTIARY)
-                .width(44),
-        ]
-        .align_y(Alignment::Center)
-        .spacing(6);
-
-        let bg = if is_active {
-            FILL_HOVER
-        } else {
-            Color::from_rgba(1.0, 1.0, 1.0, 0.03)
-        };
-        container(row_content)
-            .width(Length::Fill)
-            .padding(Padding {
-                top: 2.0,
-                right: 14.0,
-                bottom: 2.0,
-                left: 6.0,
-            })
-            .style(move |_| panel_style(bg, 10.0))
-            .into()
-    }
-
-    fn view_player_bar(&self) -> Element<'_, Message> {
-        let current = self.current_index.and_then(|i| self.queue.get(i));
-        let title = current
-            .map(|t| t.title.as_str())
-            .unwrap_or("Ничего не играет");
-        let subtitle = match (current, &self.active_source) {
-            (Some(t), Some(src)) => format!("{} · {}", t.artist_names(), src),
-            (Some(t), None) => t.artist_names(),
-            _ => "Выберите трек".to_string(),
+            column![titlebar, main_row, player_bar]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
         };
 
-        let play_label = if self.is_buffering {
-            "..."
-        } else if self.is_playing {
-            "Пауза"
-        } else {
-            "Играть"
-        };
-
-        let repeat_label = match self.repeat_mode {
-            RepeatMode::Off => "Повтор",
-            RepeatMode::All => "Все",
-            RepeatMode::One => "1",
-        };
-        let repeat_active = self.repeat_mode != RepeatMode::Off;
-
-        let controls = row![
-            button(text("Микс").size(11).color(if self.is_shuffled {
-                TEXT_PRIMARY
-            } else {
-                TEXT_TERTIARY
-            }))
-            .on_press(Message::ToggleShuffle)
-            .padding(Padding::from([6, 10]))
-            .style(move |_, status| {
-                let bg = if self.is_shuffled {
-                    FILL_HOVER
-                } else if matches!(status, button::Status::Hovered) {
-                    FILL
-                } else {
-                    Color::TRANSPARENT
-                };
-                button::Style {
-                    background: Some(Background::Color(bg)),
-                    text_color: if self.is_shuffled {
-                        TEXT_PRIMARY
-                    } else {
-                        TEXT_TERTIARY
-                    },
-                    border: Border {
-                        radius: 8.0.into(),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                }
-            }),
-            button(text("<<").size(13).color(TEXT_PRIMARY))
-                .on_press(Message::PrevTrack)
-                .padding(Padding::from([8, 12]))
-                .style(ghost_btn),
-            button(text(play_label).size(13).color(BTN_PRIMARY_TEXT))
-                .on_press(Message::TogglePlayPause)
-                .padding(Padding::from([8, 18]))
-                .style(primary_pill_btn),
-            button(text(">>").size(13).color(TEXT_PRIMARY))
-                .on_press(Message::NextTrack)
-                .padding(Padding::from([8, 12]))
-                .style(ghost_btn),
-            button(text(repeat_label).size(11).color(if repeat_active {
-                TEXT_PRIMARY
-            } else {
-                TEXT_TERTIARY
-            }))
-            .on_press(Message::CycleRepeat)
-            .padding(Padding::from([6, 10]))
-            .style(move |_, status| {
-                let bg = if repeat_active {
-                    FILL_HOVER
-                } else if matches!(status, button::Status::Hovered) {
-                    FILL
-                } else {
-                    Color::TRANSPARENT
-                };
-                button::Style {
-                    background: Some(Background::Color(bg)),
-                    text_color: if repeat_active {
-                        TEXT_PRIMARY
-                    } else {
-                        TEXT_TERTIARY
-                    },
-                    border: Border {
-                        radius: 8.0.into(),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                }
-            }),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
-
-        let vol_control = row![
-            text(format!("{}%", (self.volume * 100.0).round() as i32))
-                .size(12)
-                .color(TEXT_SECONDARY)
-                .width(36),
-            slider(0.0..=1.0, self.volume, Message::VolumeChanged)
-                .on_release(Message::VolumeCommit)
-                .step(0.01_f32)
-                .width(120),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
-
-        let mut bar_col = column![];
-        if let Some(ref err) = self.player_error {
-            bar_col = bar_col.push(text(err).size(11).color(DANGER));
-        }
-
-        let display_pos = if self.is_seeking {
-            self.seek_preview_ms
-        } else {
-            self.position_ms
-        };
-        let max_dur = (self.duration_ms.max(1)) as f32;
-        let clamped_pos = (display_pos as f32).min(max_dur);
-
-        let progress_row = row![
-            text(format_duration(display_pos))
-                .size(11)
-                .color(TEXT_TERTIARY)
-                .width(38),
-            slider(0.0..=max_dur, clamped_pos, Message::SeekPreview)
-                .on_release(Message::SeekCommit)
-                .step(1000.0_f32)
-                .width(Length::Fill),
-            text(format_duration(self.duration_ms))
-                .size(11)
-                .color(TEXT_TERTIARY)
-                .width(38),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center)
-        .width(Length::Fill);
-
-        let center_col = column![controls, progress_row]
-            .spacing(6)
-            .align_x(Alignment::Center)
-            .width(Length::FillPortion(3));
-
-        let current_cover = current
-            .and_then(|t| t.cover.as_ref())
-            .and_then(|c| c.url.as_deref());
-
-        let mut track_info = row![
-            self.view_cover_box(current_cover, 48.0),
-            column![
-                text(title).size(14).color(TEXT_PRIMARY),
-                text(subtitle).size(12).color(TEXT_SECONDARY),
-            ]
-            .spacing(2)
-            .width(Length::Fill),
-        ]
-        .align_y(Alignment::Center)
-        .spacing(12)
-        .width(Length::FillPortion(2));
-
-        if let Some(track) = current {
-            let is_liked = self.liked_ids.contains(&track.id);
-            track_info = track_info.push(
-                button(
-                    text(if is_liked { "♥" } else { "♡" })
-                        .size(16)
-                        .color(if is_liked { TEXT_PRIMARY } else { TEXT_TERTIARY }),
-                )
-                .on_press(Message::ToggleLike(track.clone()))
-                .padding(Padding::from([6, 10]))
-                .style(ghost_btn),
-            );
-        }
-
-        bar_col = bar_col.push(
-            row![
-                track_info,
-                center_col,
-                container(vol_control)
-                    .width(Length::FillPortion(1))
-                    .align_right(Length::Fill),
-            ]
-            .align_y(Alignment::Center)
-            .spacing(12),
-        );
-
-        container(bar_col)
-            .width(Length::Fill)
-            .padding(Padding::from([14, 20]))
-            .style(|_| container::Style {
-                background: Some(Background::Color(Color::from_rgb(0.063, 0.071, 0.094))),
-                ..Default::default()
-            })
-            .into()
+        ui::components::atmospheric_backdrop(&ambient, body)
     }
 }
 
@@ -2177,64 +1339,5 @@ async fn resolve_with_priority(
             Ok(Ok(yt)) => Ok(yt),
             _ => api.resolve_stream(track).await,
         },
-    }
-}
-
-fn panel_style(color: Color, radius: f32) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(color)),
-        border: Border {
-            radius: radius.into(),
-            ..Default::default()
-        },
-        ..Default::default()
-    }
-}
-
-fn primary_pill_btn(_theme: &Theme, status: button::Status) -> button::Style {
-    let bg = match status {
-        button::Status::Hovered => Color::from_rgba(1.0, 1.0, 1.0, 0.88),
-        _ => BTN_PRIMARY_BG,
-    };
-    button::Style {
-        background: Some(Background::Color(bg)),
-        text_color: BTN_PRIMARY_TEXT,
-        border: Border {
-            radius: 999.0.into(),
-            ..Default::default()
-        },
-        ..Default::default()
-    }
-}
-
-fn card_btn(_theme: &Theme, status: button::Status) -> button::Style {
-    let bg = match status {
-        button::Status::Hovered => FILL_HOVER,
-        _ => FILL,
-    };
-    button::Style {
-        background: Some(Background::Color(bg)),
-        text_color: TEXT_PRIMARY,
-        border: Border {
-            radius: 12.0.into(),
-            ..Default::default()
-        },
-        ..Default::default()
-    }
-}
-
-fn ghost_btn(_theme: &Theme, status: button::Status) -> button::Style {
-    let bg = match status {
-        button::Status::Hovered => FILL,
-        _ => Color::TRANSPARENT,
-    };
-    button::Style {
-        background: Some(Background::Color(bg)),
-        text_color: TEXT_PRIMARY,
-        border: Border {
-            radius: 8.0.into(),
-            ..Default::default()
-        },
-        ..Default::default()
     }
 }
