@@ -52,6 +52,7 @@ fn main() -> iced::Result {
             size: iced::Size::new(1240.0, 800.0),
             min_size: Some(iced::Size::new(360.0, 140.0)),
             decorations: false,
+            icon: ui::icons::window_icon(),
             ..Default::default()
         })
         .run_with(VasyanApp::new)

@@ -240,7 +240,7 @@ pub fn track_row<'a>(
         .padding(0)
         .style(theme::ghost_icon_btn_anim(
             like_hover,
-            is_liked,
+            false,
             accent,
             theme::RADIUS_CONTROL,
         ))

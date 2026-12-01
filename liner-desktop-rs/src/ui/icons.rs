@@ -1,6 +1,25 @@
-use iced::widget::svg;
-use iced::{Color, Element};
+use crate::ui::ambient;
+use ::image::imageops::FilterType;
+use iced::widget::{image as iced_image, svg};
+use iced::{Color, ContentFit, Element};
 use std::sync::OnceLock;
+
+const LOGO_PNG_BYTES: &[u8] = include_bytes!("../../assets/logo.png");
+static LOGO_HANDLE: OnceLock<Option<iced_image::Handle>> = OnceLock::new();
+
+fn build_rounded_logo_rgba(size: u32) -> Option<Vec<u8>> {
+    let decoded = ::image::load_from_memory(LOGO_PNG_BYTES).ok()?;
+    let mut rgba = decoded
+        .resize_exact(size, size, FilterType::Triangle)
+        .to_rgba8();
+    ambient::apply_rounded_corners(&mut rgba, size as f32 * 0.20);
+    Some(rgba.into_raw())
+}
+
+pub fn window_icon() -> Option<iced::window::Icon> {
+    let rgba = build_rounded_logo_rgba(64)?;
+    iced::window::icon::from_rgba(rgba, 64, 64).ok()
+}
 
 pub struct Icon {
     bytes: &'static [u8],
@@ -21,10 +40,6 @@ impl Icon {
             .clone()
     }
 }
-
-pub static LOGO: Icon = Icon::new(
-    br#"<svg width="45" height="35" viewBox="0 0 45 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4 0C1.79086 0 0 1.79086 0 4V27.2081C0 30.2751 3.30951 32.201 5.97608 30.6859L13.9629 26.1478C16.6295 24.6327 19.939 26.5587 19.939 29.6256V31C19.939 33.2091 21.7298 35 23.939 35H41C43.2091 35 45 33.2091 45 31V27.5586C45 25.3494 43.2091 23.5586 41 23.5586H35.2783C33.0691 23.5586 31.2783 21.7677 31.2783 19.5586V10.0519C31.2783 6.98497 27.9688 5.05899 25.3022 6.57411L17.3153 11.1121C14.6488 12.6273 11.3393 10.7013 11.3393 7.63433V4C11.3393 1.79086 9.54843 0 7.33929 0H4Z" fill="white"/></svg>"#,
-);
 
 pub static HOME: Icon = Icon::new(
     br#"<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4 10.5L12 4L20 10.5V19.5C20 20.05 19.55 20.5 19 20.5H14.5V14.5H9.5V20.5H5C4.45 20.5 4 20.05 4 19.5V10.5Z" stroke="white" stroke-width="1.9" stroke-linejoin="round"/></svg>"#,
@@ -158,10 +173,20 @@ pub fn icon<'a, M: 'a>(ic: &'static Icon, size: f32, color: Color) -> Element<'a
         .into()
 }
 
-pub fn logo_icon<'a, M: 'a>(width: f32, height: f32, color: Color) -> Element<'a, M> {
-    svg::Svg::new(LOGO.handle())
-        .width(width)
-        .height(height)
-        .style(move |_, _| svg::Style { color: Some(color) })
-        .into()
+pub fn logo_icon<'a, M: 'a>(width: f32, height: f32, _color: Color) -> Element<'a, M> {
+    let side = width.max(height);
+    if let Some(handle) = LOGO_HANDLE
+        .get_or_init(|| {
+            build_rounded_logo_rgba(96).map(|raw| iced_image::Handle::from_rgba(96, 96, raw))
+        })
+        .as_ref()
+    {
+        iced_image::Image::new(handle.clone())
+            .width(side)
+            .height(side)
+            .content_fit(ContentFit::Contain)
+            .into()
+    } else {
+        iced::widget::horizontal_space().width(side).into()
+    }
 }

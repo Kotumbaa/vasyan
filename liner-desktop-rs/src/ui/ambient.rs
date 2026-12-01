@@ -69,7 +69,7 @@ pub fn process_cover_bytes(bytes: &[u8]) -> Option<ProcessedCover> {
     })
 }
 
-fn apply_rounded_corners(img: &mut RgbaImage, radius: f32) {
+pub(crate) fn apply_rounded_corners(img: &mut RgbaImage, radius: f32) {
     let w = img.width() as f32;
     let h = img.height() as f32;
     let half_w = w * 0.5;

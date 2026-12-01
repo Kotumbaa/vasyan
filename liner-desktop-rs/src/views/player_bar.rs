@@ -244,7 +244,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         .on_press(Message::ToggleNowPlaying)
         .style(theme::ghost_icon_btn_anim(
             meta_hover,
-            app.show_now_playing,
+            false,
             accent,
             theme::RADIUS_ITEM,
         ))
@@ -282,7 +282,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             .on_press(Message::ToggleLike(track.id.clone()))
             .style(theme::ghost_icon_btn_anim(
                 like_hover,
-                is_liked,
+                false,
                 accent,
                 theme::RADIUS_CONTROL,
             ))

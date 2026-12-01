@@ -128,7 +128,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             .on_press(Message::ToggleLike(track.id.clone()))
             .style(theme::ghost_icon_btn_anim(
                 like_hover,
-                is_liked,
+                false,
                 accent,
                 theme::RADIUS_CONTROL,
             ))
@@ -248,5 +248,6 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     .width(Length::Fill)
     .height(Length::Fill)
     .padding(Padding::from([8, 14]))
+    .style(|_| theme::panel_style(theme::with_alpha(theme::BG_CANVAS, 0.42), 0.0))
     .into()
 }

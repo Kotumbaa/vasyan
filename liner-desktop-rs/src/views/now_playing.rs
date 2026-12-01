@@ -109,7 +109,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         .on_press(Message::ToggleLike(track.id.clone()))
         .style(theme::ghost_icon_btn_anim(
             like_hover,
-            is_liked,
+            false,
             accent,
             theme::RADIUS_CONTROL,
         ))
@@ -120,20 +120,24 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     let left_panel = container(
         column![
             vertical_space(),
-            components::cover_art(current_cover, 280.0, theme::RADIUS_PANEL),
-            text(&track.title)
-                .size(24)
-                .font(theme::FONT_BOLD)
-                .color(theme::TEXT_PRIMARY),
-            text(track.artist_names())
-                .size(15)
-                .font(theme::FONT_REGULAR)
-                .color(theme::TEXT_SECONDARY),
-            meta_footer,
+            components::cover_art(current_cover, 320.0, theme::RADIUS_PANEL),
+            column![
+                text(&track.title)
+                    .size(24)
+                    .font(theme::FONT_BOLD)
+                    .color(theme::TEXT_PRIMARY),
+                text(track.artist_names())
+                    .size(15)
+                    .font(theme::FONT_REGULAR)
+                    .color(theme::TEXT_SECONDARY),
+                meta_footer,
+            ]
+            .spacing(8)
+            .width(320),
             vertical_space(),
         ]
-        .spacing(12)
-        .align_x(Alignment::Start)
+        .spacing(16)
+        .align_x(Alignment::Center)
         .width(Length::Fill),
     )
     .width(Length::FillPortion(2))
@@ -174,37 +178,41 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             .iter()
             .rposition(|l| l.time_ms.map_or(false, |t| t <= app.position_ms + 250));
 
-        let mut list = column![].spacing(6);
+        let mut list = column![].spacing(10);
         for (idx, line) in app.lyrics_lines.iter().enumerate() {
             let is_active = active_idx == Some(idx);
             if let Some(ms) = line.time_ms {
                 let target = AnimTarget::LyricLine(idx);
                 let hover_t = app.anim.hover(target);
+                let active_color = anim::lerp_color(accent, Color::WHITE, 0.35);
                 let fg = if is_active {
-                    accent
+                    active_color
                 } else {
-                    anim::lerp_color(theme::TEXT_SECONDARY, theme::TEXT_PRIMARY, hover_t)
+                    anim::lerp_color(
+                        theme::with_alpha(Color::WHITE, 0.42),
+                        theme::with_alpha(Color::WHITE, 0.88),
+                        hover_t,
+                    )
                 };
                 list = list.push(anim::hover_wrap(
                     button(
                         text(&line.text)
-                            .size(if is_active { 19 } else { 16 })
+                            .size(if is_active { 22 } else { 17 })
                             .font(if is_active {
-                                theme::FONT_SEMIBOLD
+                                theme::FONT_BOLD
                             } else {
                                 theme::FONT_MEDIUM
                             })
                             .color(fg),
                     )
                     .width(Length::Fill)
-                    .padding(Padding::from([6, 10]))
+                    .padding(Padding::from([4, 8]))
                     .on_press(Message::SeekDirect(ms))
                     .style(move |_, _| button::Style {
-                        background: Some(Background::Color(if is_active {
-                            theme::with_alpha(accent, 0.12)
-                        } else {
-                            theme::with_alpha(Color::WHITE, hover_t * 0.06)
-                        })),
+                        background: Some(Background::Color(theme::with_alpha(
+                            Color::WHITE,
+                            hover_t * 0.05,
+                        ))),
                         text_color: fg,
                         border: iced::border::rounded(theme::RADIUS_CONTROL),
                         ..Default::default()
@@ -216,11 +224,11 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
                 list = list.push(
                     container(
                         text(&line.text)
-                            .size(16)
-                            .font(theme::FONT_REGULAR)
-                            .color(theme::TEXT_PRIMARY),
+                            .size(17)
+                            .font(theme::FONT_MEDIUM)
+                            .color(theme::with_alpha(Color::WHITE, 0.85)),
                     )
-                    .padding(Padding::from([4, 10])),
+                    .padding(Padding::from([4, 8])),
                 );
             }
         }
@@ -232,26 +240,10 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             .into()
     };
 
-    let right_panel = container(
-        column![
-            row![
-                icons::icon(&icons::LYRICS, 16.0, theme::TEXT_TERTIARY),
-                text("Текст песни")
-                    .size(14)
-                    .font(theme::FONT_SEMIBOLD)
-                    .color(theme::TEXT_SECONDARY),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-            lyrics_body,
-        ]
-        .spacing(12)
-        .height(Length::Fill),
-    )
-    .width(Length::FillPortion(3))
-    .height(Length::Fill)
-    .padding(18)
-    .style(|_| theme::panel_style(theme::FILL_SUBTLE, theme::RADIUS_PANEL));
+    let right_panel = container(lyrics_body)
+        .width(Length::FillPortion(3))
+        .height(Length::Fill)
+        .padding(Padding::from([8, 12]));
 
     column![
         container(header).padding(Padding {

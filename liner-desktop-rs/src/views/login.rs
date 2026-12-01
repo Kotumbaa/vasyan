@@ -5,7 +5,7 @@ use iced::{Alignment, Color, Element, Length};
 
 pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     let brand = row![
-        icons::logo_icon(34.0, 26.0, theme::TEXT_PRIMARY),
+        icons::logo_icon(36.0, 36.0, theme::TEXT_PRIMARY),
         text("vasyan")
             .size(28)
             .font(theme::FONT_BOLD)
