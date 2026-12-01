@@ -28,6 +28,12 @@ pub struct AuthSession {
 pub struct Cover {
     #[serde(default)]
     pub url: Option<String>,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
