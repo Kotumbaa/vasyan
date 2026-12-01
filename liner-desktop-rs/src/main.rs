@@ -487,7 +487,16 @@ impl VasyanApp {
                 if let Some(cached_bytes) = cached_opt {
                     let norm_gain = normalization_gain(known_loudness);
                     let effective_vol = effective_audio_volume(user_vol, norm_gain);
-                    match play_cached_bytes(engine.clone(), cached_bytes, epoch, effective_vol, track_dur).await {
+                    match play_cached_bytes(
+                        engine.clone(),
+                        cached_bytes,
+                        epoch,
+                        effective_vol,
+                        track_dur,
+                        known_loudness.is_none(),
+                    )
+                    .await
+                    {
                         Ok((src, resolved_dur, measured)) => {
                             let final_measured = if known_loudness.is_none() {
                                 if let Some(db) = measured {
@@ -555,6 +564,7 @@ impl VasyanApp {
                         epoch,
                         effective_vol,
                         track_dur,
+                        initial_loudness.is_none(),
                     )
                     .await
                     {

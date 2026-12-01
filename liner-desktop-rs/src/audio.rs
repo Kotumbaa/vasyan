@@ -1,7 +1,6 @@
 use crate::logger;
 use crate::models::ResolvedRelayStream;
 use reqwest::Client;
-use rodio::buffer::SamplesBuffer;
 use rodio::cpal;
 use rodio::cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rodio::cpal::Sample as CpalSample;
@@ -13,12 +12,13 @@ use std::sync::{mpsc, Arc, Once};
 use std::thread;
 use std::time::Duration;
 use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
+use symphonia::core::codecs::{CodecParameters, Decoder, DecoderOptions, CODEC_TYPE_NULL};
 use symphonia::core::errors::Error as SymphoniaError;
-use symphonia::core::formats::FormatOptions;
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
+use symphonia::core::units::Time;
 
 #[derive(Debug, Clone)]
 pub struct HlsSegment {
@@ -54,7 +54,7 @@ impl ActiveStreamSource {
 enum AudioCmd {
     StartTrack {
         epoch: u64,
-        decoded: SamplesBuffer<f32>,
+        decoded: SymphoniaSource,
         volume: f32,
         base_pos_ms: u64,
         all_loaded: bool,
@@ -62,7 +62,7 @@ enum AudioCmd {
     },
     AppendChunk {
         epoch: u64,
-        decoded: SamplesBuffer<f32>,
+        decoded: SymphoniaSource,
     },
     MarkAllLoaded {
         epoch: u64,
@@ -74,13 +74,13 @@ enum AudioCmd {
 }
 
 struct CountingSource {
-    inner: SamplesBuffer<f32>,
+    inner: SymphoniaSource,
     played_samples: Arc<AtomicU64>,
     local_samples: u64,
 }
 
 impl CountingSource {
-    fn new(inner: SamplesBuffer<f32>, played_samples: Arc<AtomicU64>) -> Self {
+    fn new(inner: SymphoniaSource, played_samples: Arc<AtomicU64>) -> Self {
         Self {
             inner,
             played_samples,
@@ -133,229 +133,477 @@ impl Source for CountingSource {
     }
 }
 
-struct DecodedChunk {
-    buffer: SamplesBuffer<f32>,
-    measured_loudness_db: Option<f32>,
-    duration_ms: u64,
+struct SharedBytes(Arc<Vec<u8>>);
+
+impl AsRef<[u8]> for SharedBytes {
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_slice()
+    }
 }
 
-pub fn measure_samples_loudness_db(samples: &[f32], sample_rate: u32, channels: u16) -> Option<f32> {
-    let ch = (channels.max(1)) as usize;
-    let sr = sample_rate.max(1) as usize;
-    let total_frames = samples.len() / ch;
-    if total_frames < (sr / 2).max(1) {
-        return None;
-    }
+struct LoudnessAccumulator {
+    channels: usize,
+    sample_rate: usize,
+    block_frames: usize,
+    step_frames: usize,
+    block_energies: Vec<f64>,
+    ring: [f64; 4],
+    ring_pos: usize,
+    cur_energy: f64,
+    frames_in_step: usize,
+    frames_done: usize,
+}
 
-    let block_frames = ((sr as f64 * 0.4).round() as usize).max(1);
-    let step_frames = (block_frames / 4).max(1);
-    if total_frames < block_frames {
-        return None;
-    }
-
-    let mut block_energies = Vec::with_capacity(total_frames / step_frames + 1);
-    let mut ring = [0.0_f64; 4];
-    let mut ring_pos = 0usize;
-    let mut cur_energy = 0.0_f64;
-    let mut frames_in_step = 0usize;
-    let mut frames_done = 0usize;
-
-    for frame in samples.chunks_exact(ch) {
-        let mut frame_power = 0.0_f64;
-        for &s in frame {
-            let v = s as f64;
-            frame_power += v * v;
+impl LoudnessAccumulator {
+    fn new(sample_rate: u32, channels: u16) -> Self {
+        let ch = channels.max(1) as usize;
+        let sr = sample_rate.max(1) as usize;
+        let block_frames = ((sr as f64 * 0.4).round() as usize).max(1);
+        let step_frames = (block_frames / 4).max(1);
+        Self {
+            channels: ch,
+            sample_rate: sr,
+            block_frames,
+            step_frames,
+            block_energies: Vec::new(),
+            ring: [0.0; 4],
+            ring_pos: 0,
+            cur_energy: 0.0,
+            frames_in_step: 0,
+            frames_done: 0,
         }
-        cur_energy += frame_power;
-        frames_in_step += 1;
-        frames_done += 1;
+    }
 
-        if frames_in_step >= step_frames {
-            ring[ring_pos] = cur_energy / (step_frames as f64);
-            ring_pos = (ring_pos + 1) % 4;
-            cur_energy = 0.0;
-            frames_in_step = 0;
-            if frames_done >= block_frames {
-                let mean_block = (ring[0] + ring[1] + ring[2] + ring[3]) * 0.25;
-                block_energies.push(mean_block);
+    fn push_samples(&mut self, samples: &[f32]) {
+        for frame in samples.chunks_exact(self.channels) {
+            let mut frame_power = 0.0_f64;
+            for &s in frame {
+                let v = s as f64;
+                frame_power += v * v;
+            }
+            self.cur_energy += frame_power;
+            self.frames_in_step += 1;
+            self.frames_done += 1;
+
+            if self.frames_in_step >= self.step_frames {
+                self.ring[self.ring_pos] = self.cur_energy / (self.step_frames as f64);
+                self.ring_pos = (self.ring_pos + 1) % 4;
+                self.cur_energy = 0.0;
+                self.frames_in_step = 0;
+                if self.frames_done >= self.block_frames {
+                    let mean_block =
+                        (self.ring[0] + self.ring[1] + self.ring[2] + self.ring[3]) * 0.25;
+                    self.block_energies.push(mean_block);
+                }
             }
         }
     }
 
-    if block_energies.is_empty() {
-        return None;
-    }
-
-    let abs_gate = 10_f64.powf((-70.0 + 0.691) / 10.0);
-    let mut abs_sum = 0.0_f64;
-    let mut abs_count = 0usize;
-    for &e in &block_energies {
-        if e > abs_gate {
-            abs_sum += e;
-            abs_count += 1;
+    fn finish(self) -> Option<f32> {
+        if self.frames_done < (self.sample_rate / 2).max(1)
+            || self.frames_done < self.block_frames
+            || self.block_energies.is_empty()
+        {
+            return None;
         }
-    }
-    if abs_count == 0 {
-        return None;
-    }
 
-    let ungated_mean = abs_sum / (abs_count as f64);
-    let ungated_lufs = -0.691 + 10.0 * ungated_mean.log10();
-    let rel_gate = 10_f64.powf(((ungated_lufs - 10.0) + 0.691) / 10.0);
-
-    let mut rel_sum = 0.0_f64;
-    let mut rel_count = 0usize;
-    for &e in &block_energies {
-        if e > abs_gate && e > rel_gate {
-            rel_sum += e;
-            rel_count += 1;
+        let abs_gate = 10_f64.powf((-70.0 + 0.691) / 10.0);
+        let mut abs_sum = 0.0_f64;
+        let mut abs_count = 0usize;
+        for &e in &self.block_energies {
+            if e > abs_gate {
+                abs_sum += e;
+                abs_count += 1;
+            }
         }
-    }
-    if rel_count == 0 {
-        return None;
-    }
+        if abs_count == 0 {
+            return None;
+        }
 
-    let rel_mean = rel_sum / (rel_count as f64);
-    let integrated_lufs = -0.691 + 10.0 * rel_mean.log10();
-    if !integrated_lufs.is_finite() {
-        return None;
-    }
+        let ungated_mean = abs_sum / (abs_count as f64);
+        let ungated_lufs = -0.691 + 10.0 * ungated_mean.log10();
+        let rel_gate = 10_f64.powf(((ungated_lufs - 10.0) + 0.691) / 10.0);
 
-    Some(((integrated_lufs - (-14.0)) as f32).clamp(-24.0, 18.0))
+        let mut rel_sum = 0.0_f64;
+        let mut rel_count = 0usize;
+        for &e in &self.block_energies {
+            if e > abs_gate && e > rel_gate {
+                rel_sum += e;
+                rel_count += 1;
+            }
+        }
+        if rel_count == 0 {
+            return None;
+        }
+
+        let rel_mean = rel_sum / (rel_count as f64);
+        let integrated_lufs = -0.691 + 10.0 * rel_mean.log10();
+        if !integrated_lufs.is_finite() {
+            return None;
+        }
+
+        Some(((integrated_lufs - (-14.0)) as f32).clamp(-24.0, 18.0))
+    }
 }
 
-fn decode_chunk(bytes: Vec<u8>, skip_ms: u64) -> Result<DecodedChunk, String> {
-    let result = std::panic::catch_unwind(move || decode_chunk_inner(bytes, skip_ms));
-    match result {
-        Ok(res) => res,
-        Err(panic_val) => {
-            let msg = if let Some(s) = panic_val.downcast_ref::<&str>() {
-                (*s).to_string()
-            } else if let Some(s) = panic_val.downcast_ref::<String>() {
-                s.clone()
-            } else {
-                "unknown panic".to_string()
+#[cfg(test)]
+fn measure_samples_loudness_db(samples: &[f32], sample_rate: u32, channels: u16) -> Option<f32> {
+    let mut acc = LoudnessAccumulator::new(sample_rate, channels);
+    acc.push_samples(samples);
+    acc.finish()
+}
+
+pub fn measure_bytes_loudness_db(bytes: Arc<Vec<u8>>) -> Option<f32> {
+    std::panic::catch_unwind(move || {
+        let is_mp4 = bytes.len() >= 8 && &bytes[4..8] == b"ftyp";
+        let mut hint = Hint::new();
+        if is_mp4 {
+            hint.with_extension("mp4");
+        }
+
+        let mss = MediaSourceStream::new(Box::new(Cursor::new(SharedBytes(bytes))), Default::default());
+        let probed = symphonia::default::get_probe()
+            .format(
+                &hint,
+                mss,
+                &FormatOptions::default(),
+                &MetadataOptions::default(),
+            )
+            .ok()?;
+
+        let mut format = probed.format;
+        let track = format
+            .tracks()
+            .iter()
+            .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)?;
+        let track_id = track.id;
+        let mut decoder = symphonia::default::get_codecs()
+            .make(&track.codec_params, &DecoderOptions::default())
+            .ok()?;
+
+        let mut acc: Option<LoudnessAccumulator> = None;
+        let mut sample_buf: Option<SampleBuffer<f32>> = None;
+
+        loop {
+            let packet = match format.next_packet() {
+                Ok(p) => p,
+                Err(SymphoniaError::IoError(ref e))
+                    if e.kind() == std::io::ErrorKind::UnexpectedEof =>
+                {
+                    break;
+                }
+                Err(SymphoniaError::ResetRequired) => {
+                    decoder.reset();
+                    continue;
+                }
+                Err(_) => break,
             };
-            Err(format!("Decoder panic: {msg}"))
-        }
-    }
-}
 
-fn decode_chunk_inner(bytes: Vec<u8>, skip_ms: u64) -> Result<DecodedChunk, String> {
-    let len = bytes.len();
-    let is_mp4 = bytes.len() >= 8 && &bytes[4..8] == b"ftyp";
-    let mut hint = Hint::new();
-    if is_mp4 {
-        hint.with_extension("mp4");
-    }
-
-    let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
-    let probed = symphonia::default::get_probe()
-        .format(
-            &hint,
-            mss,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
-        )
-        .map_err(|e| format!("Symphonia probe error (len={len}, mp4={is_mp4}): {e}"))?;
-
-    let mut format = probed.format;
-    let track = format
-        .tracks()
-        .iter()
-        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
-        .ok_or_else(|| "В потоке не найдена аудиодорожка".to_string())?;
-    let track_id = track.id;
-    let codec_params = track.codec_params.clone();
-
-    let mut decoder = symphonia::default::get_codecs()
-        .make(&codec_params, &DecoderOptions::default())
-        .map_err(|e| format!("Symphonia codec error: {e}"))?;
-
-    let mut sample_rate: u32 = codec_params.sample_rate.unwrap_or(44_100);
-    let mut channels: u16 = codec_params
-        .channels
-        .map(|c| c.count() as u16)
-        .unwrap_or(2);
-    let mut all_samples: Vec<f32> = Vec::new();
-    let mut sample_buf: Option<SampleBuffer<f32>> = None;
-
-    loop {
-        let packet = match format.next_packet() {
-            Ok(p) => p,
-            Err(SymphoniaError::IoError(ref e))
-                if e.kind() == std::io::ErrorKind::UnexpectedEof =>
-            {
-                break;
-            }
-            Err(SymphoniaError::ResetRequired) => {
-                decoder.reset();
+            if packet.track_id() != track_id {
                 continue;
             }
-            Err(_) => break,
+
+            match decoder.decode(&packet) {
+                Ok(decoded) => {
+                    let spec = *decoded.spec();
+                    let needed_samples = decoded.frames().saturating_mul(spec.channels.count());
+                    if needed_samples == 0 {
+                        continue;
+                    }
+                    let need_alloc = sample_buf
+                        .as_ref()
+                        .map_or(true, |b| b.capacity() < needed_samples);
+                    if need_alloc {
+                        sample_buf = Some(SampleBuffer::<f32>::new(
+                            decoded.capacity().max(decoded.frames()) as u64,
+                            spec,
+                        ));
+                    }
+                    let buf = sample_buf.as_mut().expect("allocated");
+                    buf.copy_interleaved_ref(decoded);
+                    let a = acc.get_or_insert_with(|| {
+                        LoudnessAccumulator::new(spec.rate, spec.channels.count() as u16)
+                    });
+                    a.push_samples(buf.samples());
+                }
+                Err(SymphoniaError::DecodeError(_)) => continue,
+                Err(SymphoniaError::ResetRequired) => {
+                    decoder.reset();
+                    continue;
+                }
+                Err(_) => break,
+            }
+        }
+
+        acc.and_then(LoudnessAccumulator::finish)
+    })
+    .ok()
+    .flatten()
+}
+
+fn estimate_duration_ms(params: &CodecParameters) -> u64 {
+    if let (Some(n_frames), Some(tb)) = (params.n_frames, params.time_base) {
+        let time = tb.calc_time(n_frames);
+        let ms = time
+            .seconds
+            .saturating_mul(1000)
+            .saturating_add((time.frac * 1000.0).round() as u64);
+        if ms > 0 {
+            return ms;
+        }
+    }
+    if let (Some(n_frames), Some(sr)) = (params.n_frames, params.sample_rate) {
+        if sr > 0 {
+            return ((n_frames as u128 * 1000) / sr as u128) as u64;
+        }
+    }
+    0
+}
+
+pub struct SymphoniaSource {
+    format: Box<dyn FormatReader>,
+    decoder: Box<dyn Decoder>,
+    track_id: u32,
+    sample_rate: u32,
+    channels: u16,
+    duration_ms: u64,
+    sample_buf: Option<SampleBuffer<f32>>,
+    pcm_buf: Vec<f32>,
+    pcm_pos: usize,
+    finished: bool,
+}
+
+impl SymphoniaSource {
+    pub fn duration_ms(&self) -> u64 {
+        self.duration_ms
+    }
+
+    pub fn open(bytes: Arc<Vec<u8>>, skip_ms: u64) -> Result<Self, String> {
+        let result = std::panic::catch_unwind(move || Self::open_inner(bytes, skip_ms));
+        match result {
+            Ok(res) => res,
+            Err(panic_val) => {
+                let msg = if let Some(s) = panic_val.downcast_ref::<&str>() {
+                    (*s).to_string()
+                } else if let Some(s) = panic_val.downcast_ref::<String>() {
+                    s.clone()
+                } else {
+                    "unknown panic".to_string()
+                };
+                Err(format!("Decoder panic: {msg}"))
+            }
+        }
+    }
+
+    fn open_inner(bytes: Arc<Vec<u8>>, skip_ms: u64) -> Result<Self, String> {
+        let len = bytes.len();
+        let is_mp4 = bytes.len() >= 8 && &bytes[4..8] == b"ftyp";
+        let mut hint = Hint::new();
+        if is_mp4 {
+            hint.with_extension("mp4");
+        }
+
+        let mss = MediaSourceStream::new(Box::new(Cursor::new(SharedBytes(bytes))), Default::default());
+        let probed = symphonia::default::get_probe()
+            .format(
+                &hint,
+                mss,
+                &FormatOptions::default(),
+                &MetadataOptions::default(),
+            )
+            .map_err(|e| format!("Symphonia probe error (len={len}, mp4={is_mp4}): {e}"))?;
+
+        let mut format = probed.format;
+        let track = format
+            .tracks()
+            .iter()
+            .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+            .ok_or_else(|| "В потоке не найдена аудиодорожка".to_string())?;
+        let track_id = track.id;
+        let codec_params = track.codec_params.clone();
+        let time_base = codec_params.time_base;
+        let duration_ms = estimate_duration_ms(&codec_params);
+        let sample_rate = codec_params.sample_rate.unwrap_or(44_100);
+        let channels = codec_params
+            .channels
+            .map(|c| c.count() as u16)
+            .unwrap_or(2);
+
+        let mut decoder = symphonia::default::get_codecs()
+            .make(&codec_params, &DecoderOptions::default())
+            .map_err(|e| format!("Symphonia codec error: {e}"))?;
+
+        let mut skip_ms_rem = 0u64;
+        if skip_ms > 0 {
+            let seek_res = format.seek(
+                SeekMode::Accurate,
+                SeekTo::Time {
+                    time: Time::from(Duration::from_millis(skip_ms)),
+                    track_id: Some(track_id),
+                },
+            );
+            match seek_res {
+                Ok(seeked) => {
+                    decoder.reset();
+                    if seeked.required_ts > seeked.actual_ts {
+                        if let Some(tb) = time_base {
+                            let delta = tb.calc_time(seeked.required_ts - seeked.actual_ts);
+                            skip_ms_rem = delta
+                                .seconds
+                                .saturating_mul(1000)
+                                .saturating_add((delta.frac * 1000.0).round() as u64);
+                        }
+                    }
+                }
+                Err(_) => {
+                    skip_ms_rem = skip_ms;
+                }
+            }
+        }
+
+        let mut source = Self {
+            format,
+            decoder,
+            track_id,
+            sample_rate,
+            channels,
+            duration_ms,
+            sample_buf: None,
+            pcm_buf: Vec::new(),
+            pcm_pos: 0,
+            finished: false,
         };
 
-        if packet.track_id() != track_id {
-            continue;
-        }
-
-        match decoder.decode(&packet) {
-            Ok(decoded) => {
-                let spec = *decoded.spec();
-                sample_rate = spec.rate;
-                channels = spec.channels.count() as u16;
-                let duration = decoded.capacity() as u64;
-                let buf = sample_buf.get_or_insert_with(|| SampleBuffer::<f32>::new(duration, spec));
-                buf.copy_interleaved_ref(decoded);
-                all_samples.extend_from_slice(buf.samples());
+        let mut skip_samples_opt: Option<usize> = if skip_ms_rem == 0 { Some(0) } else { None };
+        loop {
+            if !source.decode_next_packet() {
+                return Err(format!(
+                    "Декодер не выдал ни одного сэмпла (len={len}, mp4={is_mp4})"
+                ));
             }
-            Err(SymphoniaError::DecodeError(_)) => continue,
-            Err(SymphoniaError::ResetRequired) => {
-                decoder.reset();
+            let skip_samples = *skip_samples_opt.get_or_insert_with(|| {
+                ((skip_ms_rem as u128 * source.sample_rate as u128 / 1000) as usize)
+                    .saturating_mul(source.channels as usize)
+            });
+            if source.pcm_buf.len() <= skip_samples {
+                skip_samples_opt = Some(skip_samples - source.pcm_buf.len());
+                source.pcm_buf.clear();
+                source.pcm_pos = 0;
                 continue;
             }
-            Err(_) => break,
+            if skip_samples > 0 {
+                source.pcm_pos = skip_samples;
+            }
+            break;
         }
+
+        Ok(source)
     }
 
-    let measured_loudness_db = if skip_ms == 0 {
-        measure_samples_loudness_db(&all_samples, sample_rate, channels)
-    } else {
+    fn decode_next_packet(&mut self) -> bool {
+        if self.finished {
+            return false;
+        }
+        loop {
+            let packet = match self.format.next_packet() {
+                Ok(p) => p,
+                Err(SymphoniaError::IoError(ref e))
+                    if e.kind() == std::io::ErrorKind::UnexpectedEof =>
+                {
+                    self.finished = true;
+                    return false;
+                }
+                Err(SymphoniaError::ResetRequired) => {
+                    self.decoder.reset();
+                    continue;
+                }
+                Err(_) => {
+                    self.finished = true;
+                    return false;
+                }
+            };
+
+            if packet.track_id() != self.track_id {
+                continue;
+            }
+
+            match self.decoder.decode(&packet) {
+                Ok(decoded) => {
+                    let spec = *decoded.spec();
+                    self.sample_rate = spec.rate.max(1);
+                    self.channels = (spec.channels.count() as u16).max(1);
+                    let needed_samples = decoded.frames().saturating_mul(self.channels as usize);
+                    if needed_samples == 0 {
+                        continue;
+                    }
+                    let need_alloc = self
+                        .sample_buf
+                        .as_ref()
+                        .map_or(true, |b| b.capacity() < needed_samples);
+                    if need_alloc {
+                        self.sample_buf = Some(SampleBuffer::<f32>::new(
+                            decoded.capacity().max(decoded.frames()) as u64,
+                            spec,
+                        ));
+                    }
+                    let buf = self.sample_buf.as_mut().expect("allocated");
+                    buf.copy_interleaved_ref(decoded);
+                    self.pcm_buf.clear();
+                    self.pcm_buf.extend_from_slice(buf.samples());
+                    self.pcm_pos = 0;
+                    return !self.pcm_buf.is_empty();
+                }
+                Err(SymphoniaError::DecodeError(_)) => continue,
+                Err(SymphoniaError::ResetRequired) => {
+                    self.decoder.reset();
+                    continue;
+                }
+                Err(_) => {
+                    self.finished = true;
+                    return false;
+                }
+            }
+        }
+    }
+}
+
+impl Iterator for SymphoniaSource {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if self.pcm_pos < self.pcm_buf.len() {
+                let s = self.pcm_buf[self.pcm_pos];
+                self.pcm_pos += 1;
+                return Some(s);
+            }
+            if self.finished || !self.decode_next_packet() {
+                return None;
+            }
+        }
+    }
+}
+
+impl Source for SymphoniaSource {
+    fn current_frame_len(&self) -> Option<usize> {
         None
-    };
+    }
 
-    let total_frames = if channels > 0 {
-        all_samples.len() as u64 / channels as u64
-    } else {
-        0
-    };
-    let duration_ms = if sample_rate > 0 {
-        (total_frames as u128 * 1000 / sample_rate as u128) as u64
-    } else {
-        0
-    };
+    fn channels(&self) -> u16 {
+        self.channels
+    }
 
-    if skip_ms > 0 {
-        let skip_samples = ((skip_ms as u128 * sample_rate as u128 / 1000) as usize)
-            .saturating_mul(channels as usize);
-        if skip_samples < all_samples.len() {
-            all_samples.drain(0..skip_samples);
+    fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        if self.duration_ms > 0 {
+            Some(Duration::from_millis(self.duration_ms))
         } else {
-            all_samples.clear();
+            None
         }
     }
-
-    if all_samples.is_empty() {
-        return Err(format!(
-            "Декодер не выдал ни одного сэмпла (len={len}, mp4={is_mp4})"
-        ));
-    }
-
-    Ok(DecodedChunk {
-        buffer: SamplesBuffer::new(channels, sample_rate, all_samples),
-        measured_loudness_db,
-        duration_ms,
-    })
 }
 
 const TARGET_AUDIO_BUFFER_MS: u32 = 150;
@@ -876,7 +1124,7 @@ impl AudioEngine {
     pub fn start_with_decoded(
         &self,
         epoch: u64,
-        decoded: SamplesBuffer<f32>,
+        decoded: SymphoniaSource,
         volume: f32,
         base_pos_ms: u64,
         all_loaded: bool,
@@ -897,7 +1145,7 @@ impl AudioEngine {
             .map_err(|_| "Таймаут запуска аудиопотока".to_string())?
     }
 
-    pub fn append_decoded(&self, epoch: u64, decoded: SamplesBuffer<f32>) {
+    pub fn append_decoded(&self, epoch: u64, decoded: SymphoniaSource) {
         let _ = self.tx.send(AudioCmd::AppendChunk { epoch, decoded });
     }
 
@@ -940,22 +1188,35 @@ pub async fn play_cached_bytes(
     epoch: u64,
     effective_volume: f32,
     fallback_duration_ms: u64,
+    need_loudness: bool,
 ) -> Result<(ActiveStreamSource, u64, Option<f32>), String> {
-    let raw = bytes.clone();
-    let decoded = tokio::task::spawn_blocking(move || decode_chunk(raw, 0))
+    let arc_bytes = Arc::new(bytes);
+    let open_bytes = Arc::clone(&arc_bytes);
+    let source_stream = tokio::task::spawn_blocking(move || SymphoniaSource::open(open_bytes, 0))
         .await
         .map_err(|e| format!("Ошибка потока декодирования: {e}"))??;
     if engine.current_epoch() != epoch {
         return Err("Прервано переключением трека".to_string());
     }
-    let measured = decoded.measured_loudness_db;
-    let dur = if decoded.duration_ms > 0 {
-        decoded.duration_ms
+    let decoded_dur = source_stream.duration_ms();
+    let measured = if need_loudness {
+        let loud_bytes = Arc::clone(&arc_bytes);
+        tokio::task::spawn_blocking(move || measure_bytes_loudness_db(loud_bytes))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    if engine.current_epoch() != epoch {
+        return Err("Прервано переключением трека".to_string());
+    }
+    let dur = if decoded_dur > 0 {
+        decoded_dur
     } else {
         fallback_duration_ms
     };
-    engine.start_with_decoded(epoch, decoded.buffer, effective_volume, 0, true)?;
-    let arc_bytes = Arc::new(bytes);
+    engine.start_with_decoded(epoch, source_stream, effective_volume, 0, true)?;
     let source = ActiveStreamSource::Progressive {
         bytes: arc_bytes,
         duration_ms: dur,
@@ -1088,6 +1349,7 @@ pub async fn prepare_and_play(
     epoch: u64,
     effective_volume: f32,
     fallback_duration_ms: u64,
+    need_loudness: bool,
 ) -> Result<(ActiveStreamSource, u64, Option<f32>, Option<Arc<Vec<u8>>>), String> {
     logger::log(
         "stream",
@@ -1107,9 +1369,16 @@ pub async fn prepare_and_play(
             bytes: Arc::clone(&bytes),
             duration_ms: fallback_duration_ms,
         };
-        let (measured, decoded_dur) =
-            play_from_source_inner(client, engine, &temp_source, epoch, 0, effective_volume)
-                .await?;
+        let (measured, decoded_dur) = play_from_source_inner(
+            client,
+            engine,
+            &temp_source,
+            epoch,
+            0,
+            effective_volume,
+            need_loudness,
+        )
+        .await?;
         let dur = if decoded_dur > 0 {
             decoded_dur
         } else {
@@ -1200,8 +1469,16 @@ pub async fn prepare_and_play(
         total_duration_ms,
     };
 
-    let (measured, _) =
-        play_from_source_inner(client, engine, &source, epoch, 0, effective_volume).await?;
+    let (measured, _) = play_from_source_inner(
+        client,
+        engine,
+        &source,
+        epoch,
+        0,
+        effective_volume,
+        need_loudness,
+    )
+    .await?;
     let dur = source.duration_ms();
     Ok((source, dur, measured, None))
 }
@@ -1214,8 +1491,16 @@ pub async fn play_from_source(
     target_ms: u64,
     effective_volume: f32,
 ) -> Result<(), String> {
-    let _ = play_from_source_inner(client, engine, source, epoch, target_ms, effective_volume)
-        .await?;
+    let _ = play_from_source_inner(
+        client,
+        engine,
+        source,
+        epoch,
+        target_ms,
+        effective_volume,
+        false,
+    )
+    .await?;
     Ok(())
 }
 
@@ -1226,22 +1511,35 @@ async fn play_from_source_inner(
     epoch: u64,
     target_ms: u64,
     effective_volume: f32,
+    need_loudness: bool,
 ) -> Result<(Option<f32>, u64), String> {
     match source {
         ActiveStreamSource::Progressive { bytes, .. } => {
             if engine.current_epoch() != epoch {
                 return Ok((None, 0));
             }
-            let raw = (**bytes).clone();
-            let decoded = tokio::task::spawn_blocking(move || decode_chunk(raw, target_ms))
-                .await
-                .map_err(|e| format!("Ошибка потока декодирования: {e}"))??;
+            let open_bytes = Arc::clone(bytes);
+            let source_stream =
+                tokio::task::spawn_blocking(move || SymphoniaSource::open(open_bytes, target_ms))
+                    .await
+                    .map_err(|e| format!("Ошибка потока декодирования: {e}"))??;
             if engine.current_epoch() != epoch {
                 return Ok((None, 0));
             }
-            let measured = decoded.measured_loudness_db;
-            let dur = decoded.duration_ms;
-            engine.start_with_decoded(epoch, decoded.buffer, effective_volume, target_ms, true)?;
+            let dur = source_stream.duration_ms();
+            let measured = if need_loudness && target_ms == 0 {
+                let loud_bytes = Arc::clone(bytes);
+                tokio::task::spawn_blocking(move || measure_bytes_loudness_db(loud_bytes))
+                    .await
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            if engine.current_epoch() != epoch {
+                return Ok((None, 0));
+            }
+            engine.start_with_decoded(epoch, source_stream, effective_volume, target_ms, true)?;
             Ok((measured, dur))
         }
         ActiveStreamSource::Hls {
@@ -1289,17 +1587,31 @@ async fn play_from_source_inner(
                     first_seg.len()
                 ),
             );
-            let decoded = tokio::task::spawn_blocking(move || decode_chunk(first_bytes, skip_ms))
-                .await
-                .map_err(|e| format!("Ошибка потока декодирования: {e}"))??;
+            let first_arc = Arc::new(first_bytes);
+            let open_arc = Arc::clone(&first_arc);
+            let source_stream =
+                tokio::task::spawn_blocking(move || SymphoniaSource::open(open_arc, skip_ms))
+                    .await
+                    .map_err(|e| format!("Ошибка потока декодирования: {e}"))??;
             if engine.current_epoch() != epoch {
                 return Ok((None, 0));
             }
-            let measured = decoded.measured_loudness_db;
+            let measured = if need_loudness && target_ms == 0 {
+                let loud_arc = Arc::clone(&first_arc);
+                tokio::task::spawn_blocking(move || measure_bytes_loudness_db(loud_arc))
+                    .await
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            if engine.current_epoch() != epoch {
+                return Ok((None, 0));
+            }
             let all_loaded = start_idx + 1 >= segments.len();
             engine.start_with_decoded(
                 epoch,
-                decoded.buffer,
+                source_stream,
                 effective_volume,
                 target_ms,
                 all_loaded,
@@ -1332,16 +1644,17 @@ async fn play_from_source_inner(
                                         combined.extend_from_slice(init);
                                     }
                                     combined.extend_from_slice(&seg_bytes);
-                                    if let Ok(Ok(decoded_seg)) =
+                                    let seg_arc = Arc::new(combined);
+                                    if let Ok(Ok(seg_source)) =
                                         tokio::task::spawn_blocking(move || {
-                                            decode_chunk(combined, 0)
+                                            SymphoniaSource::open(seg_arc, 0)
                                         })
                                         .await
                                     {
                                         if engine.current_epoch() != epoch {
                                             return;
                                         }
-                                        engine.append_decoded(epoch, decoded_seg.buffer);
+                                        engine.append_decoded(epoch, seg_source);
                                     }
                                 }
                             }
@@ -1438,5 +1751,73 @@ mod tests {
                 "SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) failed"
             );
         }
+    }
+
+    #[test]
+    fn test_streaming_symphonia_wav_and_loudness() {
+        let sample_rate = 44_100_u32;
+        let channels = 2_u16;
+        let frames = sample_rate as usize * 2;
+        let total_samples = frames * channels as usize;
+        let mut pcm_i16 = Vec::with_capacity(total_samples);
+        let mut pcm_f32 = Vec::with_capacity(total_samples);
+
+        for i in 0..frames {
+            let t = (i as f32) / (sample_rate as f32);
+            let s = (2.0 * std::f32::consts::PI * 440.0 * t).sin() * 0.4;
+            let q = (s * 32767.0).round().clamp(-32768.0, 32767.0) as i16;
+            let sf = (q as f32) / 32768.0;
+            for _ in 0..channels {
+                pcm_i16.push(q);
+                pcm_f32.push(sf);
+            }
+        }
+
+        let data_bytes_len = (pcm_i16.len() * 2) as u32;
+        let mut wav = Vec::with_capacity(44 + data_bytes_len as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_bytes_len).to_le_bytes());
+        wav.extend_from_slice(b"WAVE");
+        wav.extend_from_slice(b"fmt ");
+        wav.extend_from_slice(&16_u32.to_le_bytes());
+        wav.extend_from_slice(&1_u16.to_le_bytes());
+        wav.extend_from_slice(&channels.to_le_bytes());
+        wav.extend_from_slice(&sample_rate.to_le_bytes());
+        let byte_rate = sample_rate * channels as u32 * 2;
+        wav.extend_from_slice(&byte_rate.to_le_bytes());
+        let block_align = channels * 2;
+        wav.extend_from_slice(&block_align.to_le_bytes());
+        wav.extend_from_slice(&16_u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_bytes_len.to_le_bytes());
+        for s in pcm_i16 {
+            wav.extend_from_slice(&s.to_le_bytes());
+        }
+
+        let wav_arc = Arc::new(wav);
+        let src = SymphoniaSource::open(Arc::clone(&wav_arc), 0).expect("open WAV at 0ms");
+        assert_eq!(src.sample_rate(), sample_rate);
+        assert_eq!(src.channels(), channels);
+        assert_eq!(src.duration_ms(), 2000);
+        let streamed_count = src.count();
+        assert_eq!(streamed_count, total_samples);
+
+        let seek_src =
+            SymphoniaSource::open(Arc::clone(&wav_arc), 1000).expect("open WAV at 1000ms");
+        let seek_count = seek_src.count();
+        let expected_half = sample_rate as usize * channels as usize;
+        let diff = seek_count.abs_diff(expected_half);
+        assert!(
+            diff <= expected_half / 10,
+            "seek_count={seek_count} expected ~{expected_half} (diff={diff})"
+        );
+
+        let expected_db = measure_samples_loudness_db(&pcm_f32, sample_rate, channels)
+            .expect("samples loudness");
+        let streamed_db = measure_bytes_loudness_db(wav_arc).expect("bytes loudness");
+        assert!(
+            (expected_db - streamed_db).abs() < 0.05,
+            "loudness mismatch: expected={expected_db}, streamed={streamed_db}"
+        );
     }
 }
