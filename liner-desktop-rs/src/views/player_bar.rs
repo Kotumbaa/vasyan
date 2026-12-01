@@ -195,11 +195,12 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         .and_then(|c| c.url.as_deref())
         .and_then(|u| app.cover_cache.get(u));
 
+    let track_t = app.anim.track_switch_progress();
     let mut meta_col = column![
         text(title)
             .size(14)
             .font(theme::FONT_MEDIUM)
-            .color(theme::TEXT_PRIMARY),
+            .color(theme::with_alpha(theme::TEXT_PRIMARY, track_t)),
     ]
     .spacing(3)
     .width(Length::Fill);
@@ -209,7 +210,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             text(artist)
                 .size(12)
                 .font(theme::FONT_REGULAR)
-                .color(theme::TEXT_SECONDARY),
+                .color(theme::with_alpha(theme::TEXT_SECONDARY, track_t)),
             container(
                 text(src.as_str())
                     .size(10)

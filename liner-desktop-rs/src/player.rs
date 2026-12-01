@@ -227,6 +227,8 @@ impl VasyanApp {
         self.is_buffering = true;
         self.is_playing = false;
         self.anim.set_playing(false);
+        self.anim.trigger_track_switch();
+        self.anim.reset_lyrics();
         self.sync_ambient_animation();
         self.position_ms = 0;
         self.duration_ms = track.duration_ms;

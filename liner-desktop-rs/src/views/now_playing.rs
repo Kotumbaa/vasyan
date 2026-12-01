@@ -7,16 +7,25 @@ use iced::widget::{
 use iced::{Alignment, Background, Color, Element, Length, Padding};
 
 pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
+    let np_t = app.anim.now_playing_progress();
+    let track_t = app.anim.track_switch_progress();
+    let vis = (np_t * track_t).clamp(0.0, 1.0);
+    let top_pad = 40.0 + (1.0 - np_t) * 44.0;
+
     let back_hover = app.anim.hover(AnimTarget::NowPlayingBack);
     let header = row![
         anim::hover_wrap(
             button(
                 row![
-                    icons::icon(&icons::CHEVRON_LEFT, 16.0, theme::TEXT_PRIMARY),
+                    icons::icon(
+                        &icons::CHEVRON_LEFT,
+                        16.0,
+                        theme::with_alpha(theme::TEXT_PRIMARY, np_t),
+                    ),
                     text("Назад")
                         .size(13)
                         .font(theme::FONT_MEDIUM)
-                        .color(theme::TEXT_PRIMARY),
+                        .color(theme::with_alpha(theme::TEXT_PRIMARY, np_t)),
                 ]
                 .spacing(4)
                 .align_y(Alignment::Center),
@@ -35,32 +44,37 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         text("Сейчас играет")
             .size(18)
             .font(theme::FONT_SEMIBOLD)
-            .color(theme::TEXT_PRIMARY),
+            .color(theme::with_alpha(theme::TEXT_PRIMARY, np_t)),
         horizontal_space(),
     ]
     .spacing(12)
     .align_y(Alignment::Center);
 
     let Some(track) = app.current_track() else {
-        return column![
-            container(header).padding(Padding {
-                top: 38.0,
-                right: 24.0,
-                bottom: 12.0,
-                left: 24.0,
-            }),
-            container(
-                text("Сейчас ничего не играет")
-                    .size(16)
-                    .color(theme::TEXT_SECONDARY),
-            )
+        return container(
+            column![
+                container(header).padding(Padding {
+                    top: top_pad,
+                    right: 24.0,
+                    bottom: 12.0,
+                    left: 204.0,
+                }),
+                container(
+                    text("Сейчас ничего не играет")
+                        .size(16)
+                        .color(theme::with_alpha(theme::TEXT_SECONDARY, np_t)),
+                )
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center),
+            ]
             .width(Length::Fill)
-            .height(Length::Fill)
-            .align_x(Alignment::Center)
-            .align_y(Alignment::Center),
-        ]
+            .height(Length::Fill),
+        )
         .width(Length::Fill)
         .height(Length::Fill)
+        .style(move |_| theme::panel_style(theme::with_alpha(theme::BG_CANVAS, np_t * 0.72), 0.0))
         .into();
     };
 
@@ -117,19 +131,20 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         AnimTarget::NowPlayingLike,
     ));
 
+    let cover_size = anim::lerp_f32(250.0, 320.0, vis);
     let left_panel = container(
         column![
             vertical_space(),
-            components::cover_art(current_cover, 320.0, theme::RADIUS_PANEL),
+            components::cover_art(current_cover, cover_size, theme::RADIUS_PANEL),
             column![
                 text(&track.title)
                     .size(24)
                     .font(theme::FONT_BOLD)
-                    .color(theme::TEXT_PRIMARY),
+                    .color(theme::with_alpha(theme::TEXT_PRIMARY, vis)),
                 text(track.artist_names())
                     .size(15)
                     .font(theme::FONT_REGULAR)
-                    .color(theme::TEXT_SECONDARY),
+                    .color(theme::with_alpha(theme::TEXT_SECONDARY, vis)),
                 meta_footer,
             ]
             .spacing(8)
@@ -147,7 +162,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         container(
             text("Поиск текста песни...")
                 .size(15)
-                .color(theme::TEXT_SECONDARY),
+                .color(theme::with_alpha(theme::TEXT_SECONDARY, vis)),
         )
         .width(Length::Fill)
         .height(Length::Fill)
@@ -155,7 +170,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         .align_y(Alignment::Center)
         .into()
     } else if let Some(ref err) = app.lyrics_error {
-        container(text(err).size(15).color(theme::TEXT_TERTIARY))
+        container(text(err).size(15).color(theme::with_alpha(theme::TEXT_TERTIARY, vis)))
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(Alignment::Center)
@@ -165,7 +180,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         container(
             text("Текст песни недоступен")
                 .size(15)
-                .color(theme::TEXT_TERTIARY),
+                .color(theme::with_alpha(theme::TEXT_TERTIARY, vis)),
         )
         .width(Length::Fill)
         .height(Length::Fill)
@@ -184,21 +199,20 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             if let Some(ms) = line.time_ms {
                 let target = AnimTarget::LyricLine(idx);
                 let hover_t = app.anim.hover(target);
+                let hl = app.anim.lyric_highlight(idx);
                 let active_color = anim::lerp_color(accent, Color::WHITE, 0.35);
-                let fg = if is_active {
-                    active_color
-                } else {
-                    anim::lerp_color(
-                        theme::with_alpha(Color::WHITE, 0.42),
-                        theme::with_alpha(Color::WHITE, 0.88),
-                        hover_t,
-                    )
-                };
+                let base_dim = theme::with_alpha(Color::WHITE, 0.40);
+                let blend = hl.max(hover_t * 0.70);
+                let fg = theme::with_alpha(
+                    anim::lerp_color(base_dim, active_color, blend),
+                    anim::lerp_f32(0.40, 0.98, blend) * vis,
+                );
+                let line_size = anim::lerp_f32(17.0, 22.0, hl);
                 list = list.push(anim::hover_wrap(
                     button(
                         text(&line.text)
-                            .size(if is_active { 22 } else { 17 })
-                            .font(if is_active {
+                            .size(line_size)
+                            .font(if is_active || hl > 0.5 {
                                 theme::FONT_BOLD
                             } else {
                                 theme::FONT_MEDIUM
@@ -211,7 +225,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
                     .style(move |_, _| button::Style {
                         background: Some(Background::Color(theme::with_alpha(
                             Color::WHITE,
-                            hover_t * 0.05,
+                            hover_t * 0.05 * vis,
                         ))),
                         text_color: fg,
                         border: iced::border::rounded(theme::RADIUS_CONTROL),
@@ -226,7 +240,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
                         text(&line.text)
                             .size(17)
                             .font(theme::FONT_MEDIUM)
-                            .color(theme::with_alpha(Color::WHITE, 0.85)),
+                            .color(theme::with_alpha(Color::WHITE, 0.85 * vis)),
                     )
                     .padding(Padding::from([4, 8])),
                 );
@@ -234,6 +248,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         }
 
         scrollable(list)
+            .id(scrollable::Id::new("lyrics_scroll"))
             .style(theme::glass_scrollable_style)
             .width(Length::Fill)
             .height(Length::Fill)
@@ -245,24 +260,29 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         .height(Length::Fill)
         .padding(Padding::from([8, 12]));
 
-    column![
-        container(header).padding(Padding {
-            top: 38.0,
-            right: 24.0,
-            bottom: 16.0,
-            left: 24.0,
-        }),
-        container(row![left_panel, right_panel].spacing(28).height(Length::Fill))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .padding(Padding {
-                top: 0.0,
+    container(
+        column![
+            container(header).padding(Padding {
+                top: top_pad,
                 right: 24.0,
-                bottom: 24.0,
-                left: 24.0,
+                bottom: 16.0,
+                left: 204.0,
             }),
-    ]
+            container(row![left_panel, right_panel].spacing(28).height(Length::Fill))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding(Padding {
+                    top: 0.0,
+                    right: 24.0,
+                    bottom: 24.0,
+                    left: 204.0,
+                }),
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill),
+    )
     .width(Length::Fill)
     .height(Length::Fill)
+    .style(move |_| theme::panel_style(theme::with_alpha(theme::BG_CANVAS, np_t * 0.72), 0.0))
     .into()
 }

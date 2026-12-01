@@ -234,10 +234,10 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         ]
         .spacing(14)
         .padding(Padding {
-            top: 38.0,
+            top: 40.0,
             right: 24.0,
             bottom: 24.0,
-            left: 24.0,
+            left: 204.0,
         }),
     )
     .style(theme::glass_scrollable_style)

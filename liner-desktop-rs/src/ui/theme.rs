@@ -45,6 +45,7 @@ pub const AMBIENT_BLUE: Color = Color::from_rgb(29.0 / 255.0, 39.0 / 255.0, 59.0
 pub const AMBIENT_VIOLET: Color = Color::from_rgb(35.0 / 255.0, 29.0 / 255.0, 54.0 / 255.0);
 
 pub const SURFACE_GLASS: Color = Color::from_rgba(16.0 / 255.0, 18.0 / 255.0, 24.0 / 255.0, 0.92);
+#[allow(dead_code)]
 pub const SIDEBAR_GLASS: Color = Color::from_rgba(13.0 / 255.0, 15.0 / 255.0, 20.0 / 255.0, 0.68);
 pub const PLAYER_GLASS: Color = Color::from_rgba(16.0 / 255.0, 18.0 / 255.0, 24.0 / 255.0, 0.88);
 #[allow(dead_code)]

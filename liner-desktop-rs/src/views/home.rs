@@ -116,10 +116,10 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     );
 
     let mut content = column![wave_banner].spacing(22).padding(Padding {
-        top: 38.0,
+        top: 40.0,
         right: 24.0,
         bottom: 24.0,
-        left: 24.0,
+        left: 204.0,
     });
 
     // Quick-access 2-column grid (6 tracks -> 3 rows x 2 columns)

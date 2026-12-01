@@ -14,7 +14,7 @@ use api::LinerApi;
 use audio::{effective_audio_volume, normalization_gain, ActiveStreamSource, AudioEngine};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{column, image, row, stack};
+use iced::widget::{column, container, image, stack};
 use iced::{Element, Length, Subscription, Task, Theme};
 use models::{AuthSession, DailyMixItem, LyricLine, Track, UserPlaylist};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -399,6 +399,18 @@ impl VasyanApp {
             }
             Message::AnimFrame(now) => {
                 self.anim.tick(now);
+                if self.show_now_playing
+                    && !self.lyrics_lines.is_empty()
+                    && self.anim.is_lyrics_scrolling()
+                {
+                    return iced::widget::scrollable::scroll_to(
+                        iced::widget::scrollable::Id::new("lyrics_scroll"),
+                        iced::widget::scrollable::AbsoluteOffset {
+                            x: 0.0,
+                            y: self.anim.lyrics_scroll_y(),
+                        },
+                    );
+                }
                 Task::none()
             }
             Message::EmailChanged(v) => {
@@ -475,6 +487,9 @@ impl VasyanApp {
                 self.lyrics_lines.clear();
                 self.lyrics_loading = false;
                 self.lyrics_error = None;
+                self.anim.set_now_playing_open(false);
+                self.anim.set_queue_drawer_open(false);
+                self.anim.reset_lyrics();
                 self.anim.set_playing(false);
                 self.sync_ambient_animation();
                 Task::none()
@@ -483,6 +498,7 @@ impl VasyanApp {
                 if self.active_tab != tab || self.show_now_playing {
                     self.active_tab = tab;
                     self.show_now_playing = false;
+                    self.anim.set_now_playing_open(false);
                     self.anim.on_tab_changed();
                 }
                 if tab == Tab::Settings {
@@ -795,6 +811,13 @@ impl VasyanApp {
                 if !self.is_seeking && !self.is_buffering {
                     self.position_ms = self.audio.position_ms();
                 }
+                if self.show_now_playing && !self.lyrics_lines.is_empty() {
+                    let active_idx = self
+                        .lyrics_lines
+                        .iter()
+                        .rposition(|l| l.time_ms.map_or(false, |t| t <= self.position_ms + 250));
+                    self.anim.set_active_lyric(active_idx);
+                }
                 if self.audio.take_finished() {
                     return self.update(Message::NextTrack);
                 }
@@ -944,6 +967,8 @@ impl VasyanApp {
                 self.lyrics_lines.clear();
                 self.lyrics_loading = false;
                 self.lyrics_error = None;
+                self.anim.set_now_playing_open(false);
+                self.anim.reset_lyrics();
                 self.anim.set_playing(false);
                 self.sync_ambient_animation();
                 Task::none()
@@ -1013,6 +1038,7 @@ impl VasyanApp {
             }
             Message::ToggleNowPlaying => {
                 self.show_now_playing = !self.show_now_playing;
+                self.anim.set_now_playing_open(self.show_now_playing);
                 self.anim.on_tab_changed();
                 if self.show_now_playing {
                     return self.load_lyrics_for_current();
@@ -1021,6 +1047,7 @@ impl VasyanApp {
             }
             Message::ToggleQueueDrawer => {
                 self.show_queue_drawer = !self.show_queue_drawer;
+                self.anim.set_queue_drawer_open(self.show_queue_drawer);
                 Task::none()
             }
             Message::ToggleMiniPlayer => {
@@ -1108,29 +1135,31 @@ impl VasyanApp {
             views::mini_player::view(self, accent)
         } else {
             let sidebar = views::sidebar::view(self, accent);
-            let content = if self.show_now_playing {
-                views::now_playing::view(self, accent)
-            } else {
-                match self.active_tab {
-                    Tab::Home => views::home::view(self, accent),
-                    Tab::Search => views::search::view(self, accent),
-                    Tab::Library => views::library::view(self, accent),
-                    Tab::Queue => views::queue::view(self, accent),
-                    Tab::Settings => views::settings::view(self, accent),
-                }
+            let content = match self.active_tab {
+                Tab::Home => views::home::view(self, accent),
+                Tab::Search => views::search::view(self, accent),
+                Tab::Library => views::library::view(self, accent),
+                Tab::Queue => views::queue::view(self, accent),
+                Tab::Settings => views::settings::view(self, accent),
             };
             let player_bar = views::player_bar::view(self, accent);
-            let mut main_row = row![sidebar, content]
-                .height(Length::Fill)
-                .width(Length::Fill);
-            if self.show_queue_drawer {
-                main_row = main_row.push(views::queue_drawer::view(self, accent));
+
+            let mut workspace = stack![container(content).width(Length::Fill).height(Length::Fill)];
+            if self.anim.now_playing_progress() > 0.005 {
+                workspace = workspace.push(views::now_playing::view(self, accent));
+            }
+            workspace = workspace.push(sidebar);
+            if self.anim.queue_drawer_progress() > 0.005 {
+                workspace = workspace.push(views::queue_drawer::view(self, accent));
             }
 
             stack![
-                column![main_row, player_bar]
-                    .width(Length::Fill)
-                    .height(Length::Fill),
+                column![
+                    workspace.width(Length::Fill).height(Length::Fill),
+                    player_bar,
+                ]
+                .width(Length::Fill)
+                .height(Length::Fill),
                 titlebar,
             ]
             .width(Length::Fill)

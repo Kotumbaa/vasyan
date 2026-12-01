@@ -165,6 +165,12 @@ pub struct UiAnimations {
     art_opacity: AnimatedScalar,
     gradient_shift: AnimatedScalar,
     tab_fade: AnimatedScalar,
+    now_playing_open: AnimatedScalar,
+    queue_drawer_open: AnimatedScalar,
+    track_switch: AnimatedScalar,
+    lyrics_scroll_y: AnimatedScalar,
+    active_lyric_idx: Option<usize>,
+    lyric_highlights: HashMap<usize, AnimatedScalar>,
     is_playing: bool,
     active_hovers: HashSet<AnimTarget>,
     hover_values: HashMap<AnimTarget, AnimatedScalar>,
@@ -179,6 +185,12 @@ impl UiAnimations {
             art_opacity: AnimatedScalar::new(0.0, 5.0),
             gradient_shift: AnimatedScalar::new(0.0, 6.0),
             tab_fade: AnimatedScalar::new(1.0, 9.0),
+            now_playing_open: AnimatedScalar::new(0.0, 10.0),
+            queue_drawer_open: AnimatedScalar::new(0.0, 11.0),
+            track_switch: AnimatedScalar::new(1.0, 7.5),
+            lyrics_scroll_y: AnimatedScalar::new(0.0, 8.0),
+            active_lyric_idx: None,
+            lyric_highlights: HashMap::new(),
             is_playing: false,
             active_hovers: HashSet::new(),
             hover_values: HashMap::new(),
@@ -253,12 +265,86 @@ impl UiAnimations {
         self.gradient_shift.set_target(target, 6.0);
     }
 
+    pub fn set_now_playing_open(&mut self, open: bool) {
+        self.now_playing_open
+            .set_target(if open { 1.0 } else { 0.0 }, if open { 10.0 } else { 12.0 });
+    }
+
+    pub fn now_playing_progress(&self) -> f32 {
+        self.now_playing_open.value.clamp(0.0, 1.0)
+    }
+
+    pub fn set_queue_drawer_open(&mut self, open: bool) {
+        self.queue_drawer_open
+            .set_target(if open { 1.0 } else { 0.0 }, if open { 11.0 } else { 13.0 });
+    }
+
+    pub fn queue_drawer_progress(&self) -> f32 {
+        self.queue_drawer_open.value.clamp(0.0, 1.0)
+    }
+
+    pub fn trigger_track_switch(&mut self) {
+        self.track_switch.snap(0.0);
+        self.track_switch.set_target(1.0, 7.5);
+    }
+
+    pub fn track_switch_progress(&self) -> f32 {
+        self.track_switch.value.clamp(0.0, 1.0)
+    }
+
+    pub fn reset_lyrics(&mut self) {
+        self.active_lyric_idx = None;
+        self.lyric_highlights.clear();
+        self.lyrics_scroll_y.snap(0.0);
+    }
+
+    pub fn set_active_lyric(&mut self, active: Option<usize>) {
+        if self.active_lyric_idx == active {
+            return;
+        }
+        if let Some(prev) = self.active_lyric_idx {
+            if let Some(entry) = self.lyric_highlights.get_mut(&prev) {
+                entry.set_target(0.0, 7.0);
+            }
+        }
+        self.active_lyric_idx = active;
+        if let Some(idx) = active {
+            let entry = self
+                .lyric_highlights
+                .entry(idx)
+                .or_insert_with(|| AnimatedScalar::new(0.0, 9.0));
+            entry.set_target(1.0, 9.0);
+            let target_y = ((idx as f32) * 38.0 - 150.0).max(0.0);
+            self.lyrics_scroll_y.set_target(target_y, 7.5);
+        }
+    }
+
+    pub fn lyric_highlight(&self, idx: usize) -> f32 {
+        self.lyric_highlights
+            .get(&idx)
+            .map(|s| s.value.clamp(0.0, 1.0))
+            .unwrap_or(0.0)
+    }
+
+    pub fn lyrics_scroll_y(&self) -> f32 {
+        self.lyrics_scroll_y.value.max(0.0)
+    }
+
+    pub fn is_lyrics_scrolling(&self) -> bool {
+        self.lyrics_scroll_y.is_active()
+    }
+
     pub fn is_active(&self) -> bool {
         self.accent.is_active()
             || self.backdrop.is_active()
             || self.art_opacity.is_active()
             || self.gradient_shift.is_active()
             || self.tab_fade.is_active()
+            || self.now_playing_open.is_active()
+            || self.queue_drawer_open.is_active()
+            || self.track_switch.is_active()
+            || self.lyrics_scroll_y.is_active()
+            || self.lyric_highlights.values().any(AnimatedScalar::is_active)
             || self.hover_values.values().any(AnimatedScalar::is_active)
     }
 
@@ -274,6 +360,16 @@ impl UiAnimations {
         self.art_opacity.step(dt);
         self.gradient_shift.step(dt);
         self.tab_fade.step(dt);
+        self.now_playing_open.step(dt);
+        self.queue_drawer_open.step(dt);
+        self.track_switch.step(dt);
+        self.lyrics_scroll_y.step(dt);
+
+        let cur_lyric = self.active_lyric_idx;
+        self.lyric_highlights.retain(|&idx, scalar| {
+            scalar.step(dt);
+            scalar.is_active() || scalar.value > 0.001 || cur_lyric == Some(idx)
+        });
 
         self.hover_values.retain(|target, scalar| {
             scalar.step(dt);

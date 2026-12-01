@@ -58,7 +58,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         anim::hover_wrap(
             button(content)
                 .width(Length::Fill)
-                .padding(Padding::from([10, 12]))
+                .padding(Padding::from([9, 10]))
                 .on_press(Message::SelectTab(tab))
                 .style(theme::sidebar_nav_btn(active, hover_t, accent))
                 .into(),
@@ -84,7 +84,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         )
         .width(Length::Fill)
         .on_press(Message::Logout)
-        .padding(Padding::from([9, 12]))
+        .padding(Padding::from([8, 10]))
         .style(theme::ghost_icon_btn_anim(
             logout_hover,
             false,
@@ -110,15 +110,24 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     .width(Length::Fill)
     .height(Length::Fill);
 
-    container(col)
-        .width(210)
+    let card = container(col)
+        .width(176)
+        .height(Length::Fill)
+        .padding(12)
+        .style(|_| {
+            theme::panel_style(
+                Color::from_rgba(18.0 / 255.0, 21.0 / 255.0, 29.0 / 255.0, 0.72),
+                theme::RADIUS_PANEL,
+            )
+        });
+
+    container(card)
         .height(Length::Fill)
         .padding(Padding {
             top: 40.0,
-            right: 14.0,
-            bottom: 14.0,
-            left: 14.0,
+            right: 0.0,
+            bottom: 12.0,
+            left: 12.0,
         })
-        .style(|_| theme::panel_style(theme::SIDEBAR_GLASS, 0.0))
         .into()
 }
