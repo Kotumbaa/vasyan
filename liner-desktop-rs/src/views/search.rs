@@ -71,14 +71,14 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             top: 40.0,
             right: 24.0,
             bottom: 12.0,
-            left: 204.0,
+            left: 214.0,
         }),
         scrollable(
             container(body).padding(Padding {
                 top: 0.0,
                 right: 24.0,
                 bottom: 24.0,
-                left: 204.0,
+                left: 214.0,
             }),
         )
         .style(theme::glass_scrollable_style)

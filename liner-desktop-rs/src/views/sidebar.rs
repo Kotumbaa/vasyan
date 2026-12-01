@@ -48,6 +48,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
                     text(count.to_string())
                         .size(11)
                         .font(theme::FONT_MEDIUM)
+                        .wrapping(text::Wrapping::None)
                         .color(if active { accent } else { theme::TEXT_TERTIARY }),
                 )
                 .padding(Padding::from([2, 7]))
@@ -111,7 +112,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     .height(Length::Fill);
 
     let card = container(col)
-        .width(176)
+        .width(186)
         .height(Length::Fill)
         .padding(12)
         .style(|_| {

@@ -1,16 +1,65 @@
 use crate::ui::anim::{self, AnimTarget};
 use crate::ui::{components, icons, theme};
 use crate::{Message, VasyanApp};
+use iced::gradient;
 use iced::widget::{
-    button, column, container, horizontal_space, row, scrollable, text, vertical_space,
+    button, column, container, horizontal_space, image, row, scrollable, stack, text,
+    vertical_space,
 };
-use iced::{Alignment, Background, Color, Element, Length, Padding};
+use iced::{Alignment, Background, Color, ContentFit, Element, Gradient, Length, Padding, Radians};
 
 pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     let np_t = app.anim.now_playing_progress();
     let track_t = app.anim.track_switch_progress();
     let vis = (np_t * track_t).clamp(0.0, 1.0);
-    let top_pad = 40.0 + (1.0 - np_t) * 44.0;
+    let backdrop_col = app.anim.backdrop();
+    let art_opacity = app.anim.art_opacity();
+    let gradient_shift = app.anim.gradient_shift();
+    let ambient = app.active_ambient();
+
+    let wrap_with_backdrop = |fg: Element<'a, Message>| -> Element<'a, Message> {
+        let base = container(horizontal_space())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_| theme::panel_style(theme::with_alpha(theme::BG_CANVAS, np_t), 0.0));
+
+        let scrim = container(horizontal_space())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_| {
+                let top_alpha = anim::lerp_f32(0.56, 0.74, gradient_shift) * np_t;
+                let angle = std::f32::consts::PI + anim::lerp_f32(-0.18, 0.18, gradient_shift);
+                let grad = gradient::Linear::new(Radians(angle))
+                    .add_stop(0.0, theme::with_alpha(backdrop_col, top_alpha))
+                    .add_stop(0.50, theme::with_alpha(theme::BG_CANVAS, 0.90 * np_t))
+                    .add_stop(1.0, theme::with_alpha(theme::BG_CANVAS, 0.99 * np_t));
+                container::Style {
+                    background: Some(Background::Gradient(Gradient::Linear(grad))),
+                    ..Default::default()
+                }
+            });
+
+        if let Some(ref blurred) = ambient.blurred_handle {
+            let art_layer = container(
+                image(blurred.clone())
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .content_fit(ContentFit::Cover)
+                    .opacity((art_opacity * 1.15 * np_t).clamp(0.0, 0.42)),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill);
+            stack![base, art_layer, scrim, fg]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+        } else {
+            stack![base, scrim, fg]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+        }
+    };
 
     let back_hover = app.anim.hover(AnimTarget::NowPlayingBack);
     let header = row![
@@ -32,12 +81,20 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             )
             .on_press(Message::ToggleNowPlaying)
             .padding(Padding::from([8, 14]))
-            .style(theme::card_btn_style(
-                false,
-                back_hover,
-                accent,
-                theme::RADIUS_CONTROL,
-            ))
+            .style(move |_, status| {
+                let pressed = matches!(status, button::Status::Pressed);
+                let bg_alpha = if pressed {
+                    0.18 * np_t
+                } else {
+                    anim::lerp_f32(0.07, 0.13, back_hover) * np_t
+                };
+                button::Style {
+                    background: Some(Background::Color(theme::with_alpha(Color::WHITE, bg_alpha))),
+                    text_color: theme::with_alpha(theme::TEXT_PRIMARY, np_t),
+                    border: iced::border::rounded(theme::RADIUS_CONTROL),
+                    ..Default::default()
+                }
+            })
             .into(),
             AnimTarget::NowPlayingBack,
         ),
@@ -51,31 +108,27 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     .align_y(Alignment::Center);
 
     let Some(track) = app.current_track() else {
-        return container(
-            column![
-                container(header).padding(Padding {
-                    top: top_pad,
-                    right: 24.0,
-                    bottom: 12.0,
-                    left: 204.0,
-                }),
-                container(
-                    text("Сейчас ничего не играет")
-                        .size(16)
-                        .color(theme::with_alpha(theme::TEXT_SECONDARY, np_t)),
-                )
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_x(Alignment::Center)
-                .align_y(Alignment::Center),
-            ]
+        let fg = column![
+            container(header).padding(Padding {
+                top: 40.0,
+                right: 24.0,
+                bottom: 12.0,
+                left: 214.0,
+            }),
+            container(
+                text("Сейчас ничего не играет")
+                    .size(16)
+                    .color(theme::with_alpha(theme::TEXT_SECONDARY, np_t)),
+            )
             .width(Length::Fill)
-            .height(Length::Fill),
-        )
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
+        ]
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(move |_| theme::panel_style(theme::with_alpha(theme::BG_CANVAS, np_t * 0.72), 0.0))
         .into();
+        return wrap_with_backdrop(fg);
     };
 
     let current_cover = track
@@ -91,9 +144,12 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         &icons::HEART_LINE
     };
     let heart_color = if is_liked {
-        anim::lerp_color(accent, Color::WHITE, like_hover * 0.20)
+        theme::with_alpha(anim::lerp_color(accent, Color::WHITE, like_hover * 0.20), vis)
     } else {
-        anim::lerp_color(theme::TEXT_TERTIARY, theme::TEXT_PRIMARY, like_hover)
+        theme::with_alpha(
+            anim::lerp_color(theme::TEXT_TERTIARY, theme::TEXT_PRIMARY, like_hover),
+            vis,
+        )
     };
 
     let mut meta_footer = row![].spacing(10).align_y(Alignment::Center);
@@ -103,11 +159,11 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
                 text(src.as_str())
                     .size(11)
                     .font(theme::FONT_SEMIBOLD)
-                    .color(accent),
+                    .color(theme::with_alpha(accent, vis)),
             )
             .padding(Padding::from([3, 9]))
             .style(move |_| {
-                theme::panel_style(theme::with_alpha(accent, 0.16), theme::RADIUS_PILL)
+                theme::panel_style(theme::with_alpha(accent, 0.16 * vis), theme::RADIUS_PILL)
             }),
         );
     }
@@ -122,7 +178,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         .padding(0)
         .on_press(Message::ToggleLike(track.id.clone()))
         .style(theme::ghost_icon_btn_anim(
-            like_hover,
+            like_hover * vis,
             false,
             accent,
             theme::RADIUS_CONTROL,
@@ -131,11 +187,10 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         AnimTarget::NowPlayingLike,
     ));
 
-    let cover_size = anim::lerp_f32(250.0, 320.0, vis);
     let left_panel = container(
         column![
             vertical_space(),
-            components::cover_art(current_cover, cover_size, theme::RADIUS_PANEL),
+            components::cover_art_opacity(current_cover, 320.0, theme::RADIUS_PANEL, vis),
             column![
                 text(&track.title)
                     .size(24)
@@ -170,12 +225,16 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         .align_y(Alignment::Center)
         .into()
     } else if let Some(ref err) = app.lyrics_error {
-        container(text(err).size(15).color(theme::with_alpha(theme::TEXT_TERTIARY, vis)))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .align_x(Alignment::Center)
-            .align_y(Alignment::Center)
-            .into()
+        container(
+            text(err)
+                .size(15)
+                .color(theme::with_alpha(theme::TEXT_TERTIARY, vis)),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center)
+        .into()
     } else if app.lyrics_lines.is_empty() {
         container(
             text("Текст песни недоступен")
@@ -188,31 +247,24 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         .align_y(Alignment::Center)
         .into()
     } else {
-        let active_idx = app
-            .lyrics_lines
-            .iter()
-            .rposition(|l| l.time_ms.map_or(false, |t| t <= app.position_ms + 250));
-
         let mut list = column![].spacing(10);
         for (idx, line) in app.lyrics_lines.iter().enumerate() {
-            let is_active = active_idx == Some(idx);
             if let Some(ms) = line.time_ms {
                 let target = AnimTarget::LyricLine(idx);
                 let hover_t = app.anim.hover(target);
                 let hl = app.anim.lyric_highlight(idx);
-                let active_color = anim::lerp_color(accent, Color::WHITE, 0.35);
-                let base_dim = theme::with_alpha(Color::WHITE, 0.40);
-                let blend = hl.max(hover_t * 0.70);
+                let active_color = anim::lerp_color(accent, Color::WHITE, 0.45);
+                let base_dim = theme::with_alpha(Color::WHITE, 0.36);
+                let blend = hl.max(hover_t * 0.65);
                 let fg = theme::with_alpha(
                     anim::lerp_color(base_dim, active_color, blend),
-                    anim::lerp_f32(0.40, 0.98, blend) * vis,
+                    anim::lerp_f32(0.36, 0.98, blend) * vis,
                 );
-                let line_size = anim::lerp_f32(17.0, 22.0, hl);
                 list = list.push(anim::hover_wrap(
                     button(
                         text(&line.text)
-                            .size(line_size)
-                            .font(if is_active || hl > 0.5 {
+                            .size(19)
+                            .font(if hl > 0.5 {
                                 theme::FONT_BOLD
                             } else {
                                 theme::FONT_MEDIUM
@@ -220,7 +272,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
                             .color(fg),
                     )
                     .width(Length::Fill)
-                    .padding(Padding::from([4, 8]))
+                    .padding(Padding::from([5, 10]))
                     .on_press(Message::SeekDirect(ms))
                     .style(move |_, _| button::Style {
                         background: Some(Background::Color(theme::with_alpha(
@@ -238,11 +290,11 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
                 list = list.push(
                     container(
                         text(&line.text)
-                            .size(17)
+                            .size(18)
                             .font(theme::FONT_MEDIUM)
                             .color(theme::with_alpha(Color::WHITE, 0.85 * vis)),
                     )
-                    .padding(Padding::from([4, 8])),
+                    .padding(Padding::from([4, 10])),
                 );
             }
         }
@@ -260,29 +312,26 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         .height(Length::Fill)
         .padding(Padding::from([8, 12]));
 
-    container(
-        column![
-            container(header).padding(Padding {
-                top: top_pad,
+    let fg = column![
+        container(header).padding(Padding {
+            top: 40.0,
+            right: 24.0,
+            bottom: 16.0,
+            left: 214.0,
+        }),
+        container(row![left_panel, right_panel].spacing(28).height(Length::Fill))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(Padding {
+                top: 0.0,
                 right: 24.0,
-                bottom: 16.0,
-                left: 204.0,
+                bottom: 24.0,
+                left: 214.0,
             }),
-            container(row![left_panel, right_panel].spacing(28).height(Length::Fill))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .padding(Padding {
-                    top: 0.0,
-                    right: 24.0,
-                    bottom: 24.0,
-                    left: 204.0,
-                }),
-        ]
-        .width(Length::Fill)
-        .height(Length::Fill),
-    )
+    ]
     .width(Length::Fill)
     .height(Length::Fill)
-    .style(move |_| theme::panel_style(theme::with_alpha(theme::BG_CANVAS, np_t * 0.72), 0.0))
-    .into()
+    .into();
+
+    wrap_with_backdrop(fg)
 }

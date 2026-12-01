@@ -72,14 +72,16 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             list = list.push(anim::hover_wrap(
                 button(
                     row![
-                        components::cover_art(cover, 34.0, theme::RADIUS_TILE),
+                        components::cover_art_opacity(cover, 34.0, theme::RADIUS_TILE, drawer_t),
                         column![
                             text(&track.title)
                                 .size(13)
                                 .font(theme::FONT_MEDIUM)
+                                .wrapping(text::Wrapping::None)
                                 .color(title_col),
                             text(track.artist_names())
                                 .size(11)
+                                .wrapping(text::Wrapping::None)
                                 .color(theme::with_alpha(theme::TEXT_SECONDARY, drawer_t)),
                         ]
                         .spacing(1)
@@ -91,7 +93,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
                 .width(Length::Fill)
                 .padding(Padding::from([6, 8]))
                 .on_press(Message::JumpToQueueIndex(idx))
-                .style(theme::track_row_btn(is_cur, hover_t, accent))
+                .style(theme::track_row_btn(is_cur, hover_t * drawer_t, accent))
                 .into(),
                 target,
             ));
@@ -109,12 +111,12 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             .width(Length::Fill)
             .height(Length::Fill),
     )
-    .width((272.0 * drawer_t).max(1.0))
+    .width(272)
     .height(Length::Fill)
     .padding(14)
     .style(move |_| {
         theme::panel_style(
-            Color::from_rgba(18.0 / 255.0, 21.0 / 255.0, 29.0 / 255.0, 0.78 * drawer_t),
+            Color::from_rgba(18.0 / 255.0, 21.0 / 255.0, 29.0 / 255.0, 0.84 * drawer_t),
             theme::RADIUS_PANEL,
         )
     });
@@ -124,7 +126,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         .height(Length::Fill)
         .padding(Padding {
             top: 40.0,
-            right: 12.0 * drawer_t,
+            right: 12.0,
             bottom: 12.0,
             left: 0.0,
         })

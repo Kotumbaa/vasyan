@@ -234,7 +234,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     let meta_btn = anim::hover_wrap(
         button(
             row![
-                components::cover_art(current_cover, 50.0, theme::RADIUS_CONTROL),
+                components::cover_art_opacity(current_cover, 50.0, theme::RADIUS_CONTROL, track_t),
                 meta_col,
             ]
             .spacing(12)

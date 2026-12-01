@@ -79,7 +79,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             top: 40.0,
             right: 24.0,
             bottom: 24.0,
-            left: 204.0,
+            left: 214.0,
         });
         if app.playlist_loading {
             content = content.push(
@@ -128,7 +128,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         top: 40.0,
         right: 24.0,
         bottom: 24.0,
-        left: 204.0,
+        left: 214.0,
     });
 
     // Featured "Мне нравится" hero tile + user playlists grid

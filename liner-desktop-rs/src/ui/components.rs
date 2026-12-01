@@ -132,25 +132,40 @@ pub fn cover_art<'a, M: 'a>(
     size: f32,
     radius: f32,
 ) -> Element<'a, M> {
+    cover_art_opacity(handle, size, radius, 1.0)
+}
+
+pub fn cover_art_opacity<'a, M: 'a>(
+    handle: Option<&image::Handle>,
+    size: f32,
+    radius: f32,
+    opacity: f32,
+) -> Element<'a, M> {
+    let op = opacity.clamp(0.0, 1.0);
     if let Some(h) = handle {
         container(
             image(h.clone())
                 .width(size)
                 .height(size)
-                .content_fit(ContentFit::Cover),
+                .content_fit(ContentFit::Cover)
+                .opacity(op),
         )
         .width(size)
         .height(size)
         .into()
     } else {
         let icon_sz = (size * 0.42).clamp(14.0, 36.0);
-        container(icons::icon(&icons::MUSIC_NOTE, icon_sz, theme::TEXT_TERTIARY))
-            .width(size)
-            .height(size)
-            .align_x(Alignment::Center)
-            .align_y(Alignment::Center)
-            .style(move |_| theme::panel_style(theme::BG_ELEVATED, radius))
-            .into()
+        container(icons::icon(
+            &icons::MUSIC_NOTE,
+            icon_sz,
+            theme::with_alpha(theme::TEXT_TERTIARY, op * 0.45),
+        ))
+        .width(size)
+        .height(size)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center)
+        .style(move |_| theme::panel_style(theme::with_alpha(theme::BG_ELEVATED, op), radius))
+        .into()
     }
 }
 
