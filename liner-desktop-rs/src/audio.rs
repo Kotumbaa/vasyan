@@ -132,6 +132,7 @@ impl Source for CountingSource {
 struct DecodedChunk {
     buffer: SamplesBuffer<f32>,
     measured_loudness_db: Option<f32>,
+    duration_ms: u64,
 }
 
 pub fn measure_samples_loudness_db(samples: &[f32], sample_rate: u32, channels: u16) -> Option<f32> {
@@ -319,6 +320,17 @@ fn decode_chunk_inner(bytes: Vec<u8>, skip_ms: u64) -> Result<DecodedChunk, Stri
         None
     };
 
+    let total_frames = if channels > 0 {
+        all_samples.len() as u64 / channels as u64
+    } else {
+        0
+    };
+    let duration_ms = if sample_rate > 0 {
+        (total_frames as u128 * 1000 / sample_rate as u128) as u64
+    } else {
+        0
+    };
+
     if skip_ms > 0 {
         let skip_samples = ((skip_ms as u128 * sample_rate as u128 / 1000) as usize)
             .saturating_mul(channels as usize);
@@ -338,6 +350,7 @@ fn decode_chunk_inner(bytes: Vec<u8>, skip_ms: u64) -> Result<DecodedChunk, Stri
     Ok(DecodedChunk {
         buffer: SamplesBuffer::new(channels, sample_rate, all_samples),
         measured_loudness_db,
+        duration_ms,
     })
 }
 
@@ -626,13 +639,17 @@ pub async fn play_cached_bytes(
         return Err("Прервано переключением трека".to_string());
     }
     let measured = decoded.measured_loudness_db;
+    let dur = if decoded.duration_ms > 0 {
+        decoded.duration_ms
+    } else {
+        fallback_duration_ms
+    };
     engine.start_with_decoded(epoch, decoded.buffer, effective_volume, 0, true)?;
     let arc_bytes = Arc::new(bytes);
     let source = ActiveStreamSource::Progressive {
         bytes: arc_bytes,
-        duration_ms: fallback_duration_ms,
+        duration_ms: dur,
     };
-    let dur = source.duration_ms();
     Ok((source, dur, measured))
 }
 
@@ -776,12 +793,22 @@ pub async fn prepare_and_play(
         if engine.current_epoch() != epoch {
             return Err("Прервано переключением трека".to_string());
         }
-        let source = ActiveStreamSource::Progressive {
+        let temp_source = ActiveStreamSource::Progressive {
             bytes: Arc::clone(&bytes),
             duration_ms: fallback_duration_ms,
         };
-        let measured = play_from_source_inner(client, engine, &source, epoch, 0, effective_volume).await?;
-        let dur = source.duration_ms();
+        let (measured, decoded_dur) =
+            play_from_source_inner(client, engine, &temp_source, epoch, 0, effective_volume)
+                .await?;
+        let dur = if decoded_dur > 0 {
+            decoded_dur
+        } else {
+            fallback_duration_ms
+        };
+        let source = ActiveStreamSource::Progressive {
+            bytes: Arc::clone(&bytes),
+            duration_ms: dur,
+        };
         return Ok((source, dur, measured, Some(bytes)));
     }
 
@@ -863,7 +890,8 @@ pub async fn prepare_and_play(
         total_duration_ms,
     };
 
-    let measured = play_from_source_inner(client, engine, &source, epoch, 0, effective_volume).await?;
+    let (measured, _) =
+        play_from_source_inner(client, engine, &source, epoch, 0, effective_volume).await?;
     let dur = source.duration_ms();
     Ok((source, dur, measured, None))
 }
@@ -876,7 +904,8 @@ pub async fn play_from_source(
     target_ms: u64,
     effective_volume: f32,
 ) -> Result<(), String> {
-    play_from_source_inner(client, engine, source, epoch, target_ms, effective_volume).await?;
+    let _ = play_from_source_inner(client, engine, source, epoch, target_ms, effective_volume)
+        .await?;
     Ok(())
 }
 
@@ -887,27 +916,28 @@ async fn play_from_source_inner(
     epoch: u64,
     target_ms: u64,
     effective_volume: f32,
-) -> Result<Option<f32>, String> {
+) -> Result<(Option<f32>, u64), String> {
     match source {
         ActiveStreamSource::Progressive { bytes, .. } => {
             if engine.current_epoch() != epoch {
-                return Ok(None);
+                return Ok((None, 0));
             }
             let raw = (**bytes).clone();
             let decoded = tokio::task::spawn_blocking(move || decode_chunk(raw, target_ms))
                 .await
                 .map_err(|e| format!("Ошибка потока декодирования: {e}"))??;
             if engine.current_epoch() != epoch {
-                return Ok(None);
+                return Ok((None, 0));
             }
             let measured = decoded.measured_loudness_db;
+            let dur = decoded.duration_ms;
             engine.start_with_decoded(epoch, decoded.buffer, effective_volume, target_ms, true)?;
-            Ok(measured)
+            Ok((measured, dur))
         }
         ActiveStreamSource::Hls {
             init_bytes,
             segments,
-            ..
+            total_duration_ms,
         } => {
             if segments.is_empty() {
                 return Err("HLS сегменты отсутствуют".to_string());
@@ -953,7 +983,7 @@ async fn play_from_source_inner(
                 .await
                 .map_err(|e| format!("Ошибка потока декодирования: {e}"))??;
             if engine.current_epoch() != epoch {
-                return Ok(None);
+                return Ok((None, 0));
             }
             let measured = decoded.measured_loudness_db;
             let all_loaded = start_idx + 1 >= segments.len();
@@ -1013,7 +1043,7 @@ async fn play_from_source_inner(
                 });
             }
 
-            Ok(measured)
+            Ok((measured, *total_duration_ms))
         }
     }
 }
