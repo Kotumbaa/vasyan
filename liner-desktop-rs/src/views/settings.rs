@@ -70,7 +70,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             horizontal_space(),
             button(
                 row![
-                    icons::icon(icons::TRASH, 15.0, theme::TEXT_PRIMARY),
+                    icons::icon(&icons::TRASH, 15.0, theme::TEXT_PRIMARY),
                     text("Очистить кэш")
                         .size(13)
                         .font(theme::FONT_MEDIUM)
@@ -119,7 +119,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     let mut debug_col = column![
         row![
             row![
-                icons::icon(icons::TERMINAL, 18.0, theme::TEXT_TERTIARY),
+                icons::icon(&icons::TERMINAL, 18.0, theme::TEXT_TERTIARY),
                 column![
                     text("Дебаг-лог")
                         .size(16)
@@ -157,7 +157,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             horizontal_space(),
             button(
                 row![
-                    icons::icon(icons::REFRESH, 14.0, theme::TEXT_PRIMARY),
+                    icons::icon(&icons::REFRESH, 14.0, theme::TEXT_PRIMARY),
                     text("Обновить").size(12).color(theme::TEXT_PRIMARY),
                 ]
                 .spacing(5)
@@ -168,7 +168,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             .style(theme::card_btn_style(false, accent, theme::RADIUS_CONTROL)),
             button(
                 row![
-                    icons::icon(icons::TRASH, 14.0, theme::TEXT_SECONDARY),
+                    icons::icon(&icons::TRASH, 14.0, theme::TEXT_SECONDARY),
                     text("Очистить").size(12).color(theme::TEXT_SECONDARY),
                 ]
                 .spacing(5)

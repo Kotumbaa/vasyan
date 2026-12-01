@@ -19,7 +19,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         horizontal_space(),
         button(
             row![
-                icons::icon(icons::TRASH, 15.0, theme::TEXT_SECONDARY),
+                icons::icon(&icons::TRASH, 15.0, theme::TEXT_SECONDARY),
                 text("Очистить")
                     .size(13)
                     .font(theme::FONT_MEDIUM)

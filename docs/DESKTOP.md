@@ -43,7 +43,7 @@ liner-desktop\
 Нативный лёгкий десктоп-клиент без Electron/Chromium:
 ```text
 liner-desktop-rs\
-├── Cargo.toml                    # iced 0.13 (tiny-skia, tokio, image, svg), image 0.24, reqwest 0.12, rodio 0.20, symphonia 0.5
+├── Cargo.toml                    # iced 0.13 (wgpu GPU + tiny-skia fallback, tokio, image, svg), reqwest 0.12, rodio 0.20, symphonia 0.5
 ├── assets\fonts\                 # Встроенные шрифты sf_pro_{regular,medium,semibold,bold}.ttf
 └── src\
     ├── main.rs                   # Состояние приложения, горячие клавиши, безрамочное окно
@@ -63,5 +63,5 @@ liner-desktop-rs\
 
 ### Особенности `liner-desktop-rs`
 - **Сеть и YouTube:** `reqwest` использует `system-proxy`, `http2` и `socks` (подхватывает системный прокси Windows, например `127.0.0.1:10809` для `xray`); `innertube.rs` приоритезирует `VISIONOS`, проверяет доступность потока за 1 MB, а `audio.rs` скачивает `googlevideo.com` параллельными `&range=` чанками (при ошибке потока срабатывает fallback на SoundCloud relay).
-- **UI и кэш:** Дизайн «Atmospheric Monochrome Glass» (база `#0D0F14`, без рамок, акцент и фон от обложки, SF Pro, SVG-иконки, безрамочное окно). Поддерживается локальный кэш аудио (лимит 512 MB), очередь с перемешиванием/повтором и измерение громкости.
+- **UI и кэш:** Дизайн «Atmospheric Monochrome Glass» (база `#0D0F14`, без рамок, акцент и фон от обложки, SF Pro, кэшированные SVG-иконки, безрамочное окно, GPU-рендер `wgpu` с fallback на `tiny-skia`). Поддерживается локальный кэш аудио (лимит 512 MB), очередь с перемешиванием/повтором и измерение громкости.
 - Бинарник release-сборки: `liner-desktop-rs/target/release/vasyan.exe`.

@@ -89,9 +89,9 @@ pub fn titlebar<'a, M: Clone + 'a>(
     )
     .on_press(on_drag);
 
-    let ctrl_btn = |svg_bytes: &'static [u8], msg: M, is_close: bool| {
+    let ctrl_btn = |ic: &'static icons::Icon, msg: M, is_close: bool| {
         button(
-            container(icons::icon(svg_bytes, 14.0, theme::TEXT_PRIMARY))
+            container(icons::icon(ic, 14.0, theme::TEXT_PRIMARY))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .align_x(Alignment::Center)
@@ -107,9 +107,9 @@ pub fn titlebar<'a, M: Clone + 'a>(
     container(
         row![
             drag_zone,
-            ctrl_btn(icons::WIN_MIN, on_min, false),
-            ctrl_btn(icons::WIN_MAX, on_max, false),
-            ctrl_btn(icons::WIN_CLOSE, on_close, true),
+            ctrl_btn(&icons::WIN_MIN, on_min, false),
+            ctrl_btn(&icons::WIN_MAX, on_max, false),
+            ctrl_btn(&icons::WIN_CLOSE, on_close, true),
         ]
         .align_y(Alignment::Center)
         .height(34),
@@ -137,7 +137,7 @@ pub fn cover_art<'a, M: 'a>(
         .into()
     } else {
         let icon_sz = (size * 0.42).clamp(14.0, 36.0);
-        container(icons::icon(icons::MUSIC_NOTE, icon_sz, theme::TEXT_TERTIARY))
+        container(icons::icon(&icons::MUSIC_NOTE, icon_sz, theme::TEXT_TERTIARY))
             .width(size)
             .height(size)
             .align_x(Alignment::Center)
@@ -147,9 +147,9 @@ pub fn cover_art<'a, M: 'a>(
     }
 }
 
-pub fn section_header<'a, M: 'a>(icon_bytes: &'static [u8], title: &'a str) -> Element<'a, M> {
+pub fn section_header<'a, M: 'a>(ic: &'static icons::Icon, title: &'a str) -> Element<'a, M> {
     row![
-        icons::icon(icon_bytes, 18.0, theme::TEXT_TERTIARY),
+        icons::icon(ic, 18.0, theme::TEXT_TERTIARY),
         text(title)
             .size(18)
             .font(theme::FONT_SEMIBOLD)
@@ -174,10 +174,10 @@ pub fn track_row<'a, M: Clone + 'a>(
     } else {
         theme::TEXT_PRIMARY
     };
-    let heart_svg = if is_liked {
-        icons::HEART_FILL
+    let heart_ic = if is_liked {
+        &icons::HEART_FILL
     } else {
-        icons::HEART_LINE
+        &icons::HEART_LINE
     };
     let heart_color = if is_liked {
         accent
@@ -214,7 +214,7 @@ pub fn track_row<'a, M: Clone + 'a>(
     .style(theme::track_row_btn(is_playing, accent));
 
     let like_btn = button(
-        container(icons::icon(heart_svg, 16.0, heart_color))
+        container(icons::icon(heart_ic, 16.0, heart_color))
             .width(34)
             .height(34)
             .align_x(Alignment::Center)

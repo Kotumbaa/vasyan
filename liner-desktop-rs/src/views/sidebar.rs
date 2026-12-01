@@ -17,7 +17,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     )
     .padding(Padding::from([6, 10]));
 
-    let nav_item = |svg_bytes: &'static [u8], label: &'static str, tab: Tab, badge: Option<usize>| {
+    let nav_item = |ic: &'static icons::Icon, label: &'static str, tab: Tab, badge: Option<usize>| {
         let active = app.active_tab == tab;
         let fg = if active {
             accent
@@ -25,7 +25,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             theme::TEXT_SECONDARY
         };
         let mut content = row![
-            icons::icon(svg_bytes, 18.0, fg),
+            icons::icon(ic, 18.0, fg),
             text(label)
                 .size(14)
                 .font(if active {
@@ -59,11 +59,11 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             .style(theme::sidebar_nav_btn(active, accent))
     };
 
-    let settings_btn = nav_item(icons::SETTINGS, "Настройки", Tab::Settings, None);
+    let settings_btn = nav_item(&icons::SETTINGS, "Настройки", Tab::Settings, None);
 
     let logout_btn = button(
         row![
-            icons::icon(icons::LOGOUT, 17.0, theme::TEXT_TERTIARY),
+            icons::icon(&icons::LOGOUT, 17.0, theme::TEXT_TERTIARY),
             text("Выйти")
                 .size(13)
                 .font(theme::FONT_MEDIUM)
@@ -80,10 +80,10 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     let col = column![
         brand,
         vertical_space().height(6),
-        nav_item(icons::HOME, "Главная", Tab::Home, None),
-        nav_item(icons::SEARCH, "Поиск", Tab::Search, None),
-        nav_item(icons::LIBRARY, "Медиатека", Tab::Library, None),
-        nav_item(icons::QUEUE, "Очередь", Tab::Queue, Some(app.queue.len())),
+        nav_item(&icons::HOME, "Главная", Tab::Home, None),
+        nav_item(&icons::SEARCH, "Поиск", Tab::Search, None),
+        nav_item(&icons::LIBRARY, "Медиатека", Tab::Library, None),
+        nav_item(&icons::QUEUE, "Очередь", Tab::Queue, Some(app.queue.len())),
         vertical_space(),
         settings_btn,
         logout_btn,

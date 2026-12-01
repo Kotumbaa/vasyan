@@ -15,7 +15,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         let header = row![
             button(
                 row![
-                    icons::icon(icons::CHEVRON_LEFT, 16.0, theme::TEXT_PRIMARY),
+                    icons::icon(&icons::CHEVRON_LEFT, 16.0, theme::TEXT_PRIMARY),
                     text("Назад")
                         .size(13)
                         .font(theme::FONT_MEDIUM)
@@ -42,7 +42,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             horizontal_space(),
             button(
                 row![
-                    icons::icon(icons::PLAY, 14.0, theme::BTN_PRIMARY_TEXT),
+                    icons::icon(&icons::PLAY, 14.0, theme::BTN_PRIMARY_TEXT),
                     text("Слушать всё")
                         .size(13)
                         .font(theme::FONT_SEMIBOLD)
@@ -107,7 +107,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     // Featured "Мне нравится" hero tile + user playlists grid
     let liked_hero_btn = button(
         row![
-            container(icons::icon(icons::HEART_FILL, 20.0, theme::TEXT_PRIMARY))
+            container(icons::icon(&icons::HEART_FILL, 20.0, theme::TEXT_PRIMARY))
                 .width(44)
                 .height(44)
                 .align_x(Alignment::Center)
@@ -132,7 +132,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             ]
             .spacing(2)
             .width(Length::Fill),
-            icons::icon(icons::PLAY, 18.0, accent),
+            icons::icon(&icons::PLAY, 18.0, accent),
         ]
         .spacing(12)
         .align_y(Alignment::Center),
@@ -146,7 +146,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
 
     if !app.playlists.is_empty() {
         content = content.push(components::section_header(
-            icons::LIBRARY,
+            &icons::LIBRARY,
             "Плейлисты",
         ));
         for chunk in app.playlists.chunks(3) {
@@ -189,7 +189,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     }
 
     content = content.push(components::section_header(
-        icons::HEART_LINE,
+        &icons::HEART_LINE,
         "Любимые треки",
     ));
 

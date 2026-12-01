@@ -35,13 +35,13 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         Message::StartMyWave
     };
     let (wave_icon, wave_btn_label) = if app.is_wave_active && app.is_buffering {
-        (icons::WAVE, "Загрузка...")
+        (&icons::WAVE, "Загрузка...")
     } else if app.is_wave_active && app.is_playing {
-        (icons::PAUSE, "Пауза")
+        (&icons::PAUSE, "Пауза")
     } else if app.is_wave_active {
-        (icons::PLAY, "Продолжить")
+        (&icons::PLAY, "Продолжить")
     } else {
-        (icons::PLAY, "Запустить")
+        (&icons::PLAY, "Запустить")
     };
 
     let wave_banner = container(
@@ -49,7 +49,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             row![
                 column![
                     row![
-                        icons::icon(icons::WAVE, 22.0, accent),
+                        icons::icon(&icons::WAVE, 22.0, accent),
                         text("Моя волна")
                             .size(24)
                             .font(theme::FONT_BOLD)
@@ -149,7 +149,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
 
     // Daily mixes ("Твои миксы")
     if !app.mixes.is_empty() {
-        content = content.push(components::section_header(icons::SPARKLES, "Твои миксы"));
+        content = content.push(components::section_header(&icons::SPARKLES, "Твои миксы"));
         let mut mixes_row = row![].spacing(12);
         for mix in &app.mixes {
             let tracks = mix.tracks.clone();
@@ -190,7 +190,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     }
 
     // Trending ("В тренде") in 2 side-by-side FillSubtle glass panels
-    content = content.push(components::section_header(icons::FIRE, "В тренде"));
+    content = content.push(components::section_header(&icons::FIRE, "В тренде"));
     if app.home_loading && app.popular.is_empty() {
         content = content.push(
             text("Загрузка...")

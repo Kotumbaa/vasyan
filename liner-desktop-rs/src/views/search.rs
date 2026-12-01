@@ -5,7 +5,7 @@ use iced::{Alignment, Color, Element, Length, Padding};
 
 pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     let bar = row![
-        container(icons::icon(icons::SEARCH, 18.0, theme::TEXT_TERTIARY))
+        container(icons::icon(&icons::SEARCH, 18.0, theme::TEXT_TERTIARY))
             .padding(Padding::from([0, 4])),
         text_input("Поиск треков и артистов...", &app.search_query)
             .on_input(Message::SearchQueryChanged)

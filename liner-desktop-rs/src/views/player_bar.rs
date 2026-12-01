@@ -14,15 +14,15 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         .unwrap_or_else(|| "Выберите трек".to_string());
 
     let repeat_svg = if app.repeat_mode == RepeatMode::One {
-        icons::REPEAT_ONE
+        &icons::REPEAT_ONE
     } else {
-        icons::REPEAT
+        &icons::REPEAT
     };
     let repeat_active = app.repeat_mode != RepeatMode::Off;
 
     let shuffle_btn = button(
         container(icons::icon(
-            icons::SHUFFLE,
+            &icons::SHUFFLE,
             16.0,
             if app.is_shuffled {
                 accent
@@ -40,7 +40,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     .style(theme::ghost_icon_btn);
 
     let prev_btn = button(
-        container(icons::icon(icons::PREV, 18.0, theme::TEXT_PRIMARY))
+        container(icons::icon(&icons::PREV, 18.0, theme::TEXT_PRIMARY))
             .width(34)
             .height(34)
             .align_x(Alignment::Center)
@@ -57,9 +57,9 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
             .color(theme::BTN_PRIMARY_TEXT)
             .into()
     } else if app.is_playing {
-        icons::icon(icons::PAUSE, 18.0, theme::BTN_PRIMARY_TEXT)
+        icons::icon(&icons::PAUSE, 18.0, theme::BTN_PRIMARY_TEXT)
     } else {
-        icons::icon(icons::PLAY, 18.0, theme::BTN_PRIMARY_TEXT)
+        icons::icon(&icons::PLAY, 18.0, theme::BTN_PRIMARY_TEXT)
     };
 
     let play_btn = button(
@@ -74,7 +74,7 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     .style(theme::primary_pill_btn);
 
     let next_btn = button(
-        container(icons::icon(icons::NEXT, 18.0, theme::TEXT_PRIMARY))
+        container(icons::icon(&icons::NEXT, 18.0, theme::TEXT_PRIMARY))
             .width(34)
             .height(34)
             .align_x(Alignment::Center)
@@ -191,9 +191,9 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     if let Some(track) = current {
         let is_liked = app.liked_ids.contains(&track.id);
         let heart_svg = if is_liked {
-            icons::HEART_FILL
+            &icons::HEART_FILL
         } else {
-            icons::HEART_LINE
+            &icons::HEART_LINE
         };
         let heart_color = if is_liked {
             accent
@@ -215,9 +215,9 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
     }
 
     let vol_svg = if app.volume <= 0.01 {
-        icons::VOLUME_MUTE
+        &icons::VOLUME_MUTE
     } else {
-        icons::VOLUME
+        &icons::VOLUME
     };
     let right_col = container(
         row![
