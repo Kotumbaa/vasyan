@@ -50,7 +50,7 @@ fn main() -> iced::Result {
         .default_font(ui::theme::FONT_REGULAR)
         .window(iced::window::Settings {
             size: iced::Size::new(1240.0, 800.0),
-            min_size: Some(iced::Size::new(920.0, 620.0)),
+            min_size: Some(iced::Size::new(360.0, 140.0)),
             decorations: false,
             ..Default::default()
         })
@@ -165,6 +165,8 @@ pub(crate) enum Message {
     ClearLogs,
     ToggleNowPlaying,
     ToggleQueueDrawer,
+    ToggleMiniPlayer,
+    EnterMiniPlayerWithSize(iced::Size),
     SeekDirect(u64),
     LyricsLoaded {
         track_id: String,
@@ -233,6 +235,8 @@ pub(crate) struct VasyanApp {
     pub(crate) debug_logs: Vec<String>,
     pub(crate) show_now_playing: bool,
     pub(crate) show_queue_drawer: bool,
+    pub(crate) is_mini_player: bool,
+    pub(crate) saved_window_size: iced::Size,
     pub(crate) lyrics_track_id: Option<String>,
     pub(crate) lyrics_lines: Vec<LyricLine>,
     pub(crate) lyrics_loading: bool,
@@ -301,6 +305,8 @@ impl VasyanApp {
             debug_logs: logger::snapshot(),
             show_now_playing: false,
             show_queue_drawer: false,
+            is_mini_player: false,
+            saved_window_size: iced::Size::new(1240.0, 800.0),
             lyrics_track_id: None,
             lyrics_lines: Vec::new(),
             lyrics_loading: false,
@@ -463,6 +469,7 @@ impl VasyanApp {
                 self.playlist_loading = false;
                 self.show_now_playing = false;
                 self.show_queue_drawer = false;
+                self.is_mini_player = false;
                 self.lyrics_track_id = None;
                 self.lyrics_lines.clear();
                 self.lyrics_loading = false;
@@ -1015,6 +1022,46 @@ impl VasyanApp {
                 self.show_queue_drawer = !self.show_queue_drawer;
                 Task::none()
             }
+            Message::ToggleMiniPlayer => {
+                if !self.is_mini_player {
+                    iced::window::get_latest().then(|id| {
+                        id.map(|w| iced::window::get_size(w).map(Message::EnterMiniPlayerWithSize))
+                            .unwrap_or_else(Task::none)
+                    })
+                } else {
+                    self.is_mini_player = false;
+                    self.anim.on_tab_changed();
+                    let restore_size = self.saved_window_size;
+                    iced::window::get_latest().then(move |id| {
+                        if let Some(w) = id {
+                            Task::batch([
+                                iced::window::change_level(w, iced::window::Level::Normal),
+                                iced::window::resize(w, restore_size),
+                            ])
+                        } else {
+                            Task::none()
+                        }
+                    })
+                }
+            }
+            Message::EnterMiniPlayerWithSize(size) => {
+                if size.width >= 600.0 && size.height >= 300.0 {
+                    self.saved_window_size = size;
+                }
+                self.is_mini_player = true;
+                self.anim.on_tab_changed();
+                iced::window::get_latest().then(|id| {
+                    if let Some(w) = id {
+                        Task::batch([
+                            iced::window::maximize(w, false),
+                            iced::window::change_level(w, iced::window::Level::AlwaysOnTop),
+                            iced::window::resize(w, iced::Size::new(390.0, 156.0)),
+                        ])
+                    } else {
+                        Task::none()
+                    }
+                })
+            }
             Message::SeekDirect(ms) => self.seek_to(ms),
             Message::LyricsLoaded { track_id, result } => {
                 if self.current_track().map(|t| t.id.as_str()) == Some(track_id.as_str()) {
@@ -1056,6 +1103,8 @@ impl VasyanApp {
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .into()
+        } else if self.is_mini_player {
+            views::mini_player::view(self, accent)
         } else {
             let sidebar = views::sidebar::view(self, accent);
             let content = if self.show_now_playing {

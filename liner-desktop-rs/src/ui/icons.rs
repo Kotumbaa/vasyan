@@ -142,6 +142,14 @@ pub static LYRICS: Icon = Icon::new(
     br#"<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5 7H19M5 12H15M5 17H12" stroke="white" stroke-width="1.8" stroke-linecap="round"/><circle cx="17.5" cy="16.5" r="2.2" stroke="white" stroke-width="1.7"/></svg>"#,
 );
 
+pub static MINI_PLAYER: Icon = Icon::new(
+    br#"<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="3.5" y="5" width="17" height="14" rx="2.5" stroke="white" stroke-width="1.7"/><rect x="11.5" y="11" width="6.5" height="5" rx="1.2" fill="white"/></svg>"#,
+);
+
+pub static EXPAND: Icon = Icon::new(
+    br#"<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M14 5H19V10M10 19H5V14M19 5L13.5 10.5M5 19L10.5 13.5" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
+);
+
 pub fn icon<'a, M: 'a>(ic: &'static Icon, size: f32, color: Color) -> Element<'a, M> {
     svg::Svg::new(ic.handle())
         .width(size)

@@ -354,11 +354,41 @@ pub fn view<'a>(app: &'a VasyanApp, accent: Color) -> Element<'a, Message> {
         AnimTarget::PlayerQueueToggle,
     );
 
+    let mini_hover = app.anim.hover(AnimTarget::PlayerMiniToggle);
+    let mini_btn = anim::hover_wrap(
+        button(
+            container(icons::icon(
+                &icons::MINI_PLAYER,
+                16.0,
+                if app.is_mini_player {
+                    accent
+                } else {
+                    anim::lerp_color(theme::TEXT_TERTIARY, theme::TEXT_PRIMARY, mini_hover)
+                },
+            ))
+            .width(32)
+            .height(32)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
+        )
+        .padding(0)
+        .on_press(Message::ToggleMiniPlayer)
+        .style(theme::ghost_icon_btn_anim(
+            mini_hover,
+            app.is_mini_player,
+            accent,
+            theme::RADIUS_CONTROL,
+        ))
+        .into(),
+        AnimTarget::PlayerMiniToggle,
+    );
+
     let right_col = container(
         row![
             horizontal_space(),
             np_btn,
             q_btn,
+            mini_btn,
             icons::icon(vol_svg, 17.0, theme::TEXT_SECONDARY),
             slider(0.0..=1.0, app.volume, Message::VolumeChanged)
                 .on_release(Message::VolumeCommit)
