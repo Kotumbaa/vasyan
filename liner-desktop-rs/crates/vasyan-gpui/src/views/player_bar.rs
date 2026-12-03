@@ -1,4 +1,5 @@
 use crate::app::{RepeatMode, VasyanApp};
+use crate::icons;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::components;
 use gpui::{AnyElement, Context, MouseButton, canvas, div, prelude::*, px};
@@ -112,18 +113,24 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_sm()
                                     .cursor_pointer()
-                                    .text_color(if is_liked {
-                                        accent
-                                    } else {
-                                        theme::text_muted()
-                                    })
                                     .hover(|s| s.bg(theme::hex_alpha(0xFFFFFF, 0.10)))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.toggle_like(track_id.clone(), cx);
                                     }))
-                                    .child(if is_liked { "♥" } else { "♡" }),
+                                    .child(icons::icon(
+                                        if is_liked {
+                                            icons::HEART_FILL
+                                        } else {
+                                            icons::HEART_LINE
+                                        },
+                                        16.0,
+                                        if is_liked {
+                                            accent
+                                        } else {
+                                            theme::text_muted()
+                                        },
+                                    )),
                             )
                             .into_any_element()
                     }
@@ -150,7 +157,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .gap_3()
                         .child(ctrl_btn(
                             "btn-shuffle",
-                            "⇄",
+                            icons::SHUFFLE,
+                            16.0,
                             app.is_shuffled,
                             accent,
                             cx.listener(|this, _, _, cx| {
@@ -159,7 +167,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         ))
                         .child(ctrl_btn(
                             "btn-prev",
-                            "⏮",
+                            icons::PREV,
+                            17.0,
                             false,
                             accent,
                             cx.listener(|this, _, _, cx| {
@@ -186,16 +195,19 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                     this.toggle_play_pause(cx);
                                 }))
                                 .child(if app.is_buffering {
-                                    "…"
+                                    div().child("…").into_any_element()
                                 } else if app.is_playing {
-                                    "⏸"
+                                    icons::icon(icons::PAUSE, 16.0, theme::base_bg())
+                                        .into_any_element()
                                 } else {
-                                    "▶"
+                                    icons::icon(icons::PLAY, 16.0, theme::base_bg())
+                                        .into_any_element()
                                 }),
                         )
                         .child(ctrl_btn(
                             "btn-next",
-                            "⏭",
+                            icons::NEXT,
+                            17.0,
                             false,
                             accent,
                             cx.listener(|this, _, _, cx| {
@@ -205,9 +217,10 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .child(ctrl_btn(
                             "btn-repeat",
                             match app.repeat_mode {
-                                RepeatMode::One => "↻¹",
-                                _ => "↻",
+                                RepeatMode::One => icons::REPEAT_ONE,
+                                _ => icons::REPEAT,
                             },
+                            16.0,
                             app.repeat_mode != RepeatMode::Off,
                             accent,
                             cx.listener(|this, _, _, cx| {
@@ -297,7 +310,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .gap_2p5()
                 .child(ctrl_btn(
                     "btn-lyrics",
-                    "♪",
+                    icons::LYRICS,
+                    16.0,
                     app.now_playing_open,
                     accent,
                     cx.listener(|this, _, _, cx| {
@@ -306,19 +320,23 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 ))
                 .child(ctrl_btn(
                     "btn-queue-bar",
-                    "≡",
+                    icons::QUEUE,
+                    16.0,
                     app.queue_open,
                     accent,
                     cx.listener(|this, _, _, cx| {
                         this.toggle_queue(cx);
                     }),
                 ))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::text_secondary())
-                        .child("🔊"),
-                )
+                .child(icons::icon(
+                    if app.volume <= 0.001 {
+                        icons::VOLUME_MUTE
+                    } else {
+                        icons::VOLUME
+                    },
+                    16.0,
+                    theme::text_secondary(),
+                ))
                 .child(
                     div()
                         .id("volume-bar")
@@ -378,7 +396,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
 
 fn ctrl_btn(
     id: &'static str,
-    label: &'static str,
+    icon_path: &'static str,
+    icon_size: f32,
     active: bool,
     accent: gpui::Hsla,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
@@ -398,13 +417,15 @@ fn ctrl_btn(
         .flex()
         .items_center()
         .justify_center()
-        .text_sm()
-        .text_color(if active {
-            accent
-        } else {
-            theme::text_secondary()
-        })
         .on_click(on_click)
-        .child(label)
+        .child(icons::icon(
+            icon_path,
+            icon_size,
+            if active {
+                accent
+            } else {
+                theme::text_secondary()
+            },
+        ))
         .into_any_element()
 }

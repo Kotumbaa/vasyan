@@ -1,4 +1,5 @@
 use crate::app::VasyanApp;
+use crate::icons;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::components::{self, TrackClickAction};
 use gpui::{AnyElement, Context, SharedString, div, linear_color_stop, linear_gradient, prelude::*, px};
@@ -72,12 +73,15 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.start_wave(cx);
                         }))
+                        .when(!app.wave_loading, |el| {
+                            el.child(icons::icon(icons::PLAY, 14.0, theme::base_bg()))
+                        })
                         .child(if app.wave_loading {
                             "Загрузка..."
                         } else if app.is_wave_active && app.is_playing {
-                            "▶ Волна играет"
+                            "Волна играет"
                         } else {
-                            "▶ Запустить"
+                            "Запустить"
                         }),
                 ),
         )
@@ -168,9 +172,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_xs()
-                                        .text_color(theme::text_primary())
-                                        .child("▶"),
+                                        .child(icons::icon(icons::PLAY, 14.0, theme::text_primary())),
                                 ),
                         )
                         .child(

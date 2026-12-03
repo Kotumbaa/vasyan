@@ -1,4 +1,5 @@
 mod app;
+mod icons;
 mod input;
 mod playback;
 mod runtime;
@@ -20,7 +21,9 @@ const FONT_BOLD: &[u8] = include_bytes!("../../../assets/fonts/sf_pro_bold.ttf")
 fn main() {
     logger::log("gpui", "Starting vasyan-gpui");
 
-    Application::new().run(|cx: &mut App| {
+    Application::new()
+        .with_assets(icons::IconAssets)
+        .run(|cx: &mut App| {
         let fonts = vec![
             Cow::Borrowed(FONT_REGULAR),
             Cow::Borrowed(FONT_MEDIUM),

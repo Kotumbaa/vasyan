@@ -1,4 +1,5 @@
 use crate::app::{Page, VasyanApp};
+use crate::icons;
 use crate::theme::{self, FONT_FAMILY};
 use gpui::{AnyElement, Context, Hsla, SharedString, div, img, prelude::*, px};
 
@@ -48,7 +49,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .child(nav_item(
                             "nav-home",
                             "Главная",
-                            "⌂",
+                            icons::HOME,
                             app.page == Page::Home,
                             accent,
                             None,
@@ -59,7 +60,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .child(nav_item(
                             "nav-search",
                             "Поиск",
-                            "⌕",
+                            icons::SEARCH,
                             app.page == Page::Search,
                             accent,
                             None,
@@ -70,7 +71,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .child(nav_item(
                             "nav-library",
                             "Медиатека",
-                            "♫",
+                            icons::LIBRARY,
                             app.page == Page::Library,
                             accent,
                             None,
@@ -81,7 +82,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .child(nav_item(
                             "nav-queue",
                             "Очередь",
-                            "≡",
+                            icons::QUEUE,
                             app.queue_open,
                             accent,
                             if queue_len > 0 {
@@ -103,7 +104,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .child(nav_item(
                     "nav-settings",
                     "Настройки",
-                    "⚙",
+                    icons::SETTINGS,
                     app.page == Page::Settings,
                     accent,
                     None,
@@ -114,7 +115,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .child(nav_item(
                     "nav-logout",
                     "Выйти",
-                    "↪",
+                    icons::LOGOUT,
                     false,
                     accent,
                     None,
@@ -130,7 +131,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
 fn nav_item(
     id: &'static str,
     label: &'static str,
-    icon: &'static str,
+    icon_path: &'static str,
     active: bool,
     accent: Hsla,
     badge: Option<String>,
@@ -165,18 +166,15 @@ fn nav_item(
                 .flex()
                 .items_center()
                 .gap_2p5()
-                .child(
-                    div()
-                        .w(px(18.0))
-                        .text_sm()
-                        .text_center()
-                        .text_color(if active {
-                            accent
-                        } else {
-                            theme::text_secondary()
-                        })
-                        .child(icon),
-                )
+                .child(icons::icon(
+                    icon_path,
+                    16.0,
+                    if active {
+                        accent
+                    } else {
+                        theme::text_secondary()
+                    },
+                ))
                 .child(
                     div()
                         .text_sm()

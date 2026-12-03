@@ -1,4 +1,5 @@
 use crate::app::VasyanApp;
+use crate::icons;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::components;
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
@@ -61,13 +62,15 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .flex()
                         .items_center()
                         .justify_center()
+                        .gap_1()
                         .text_xs()
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme::text_primary())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.close_now_playing(cx);
                         }))
-                        .child("← Назад"),
+                        .child(icons::icon(icons::CHEVRON_LEFT, 14.0, theme::text_primary()))
+                        .child("Назад"),
                 )
                 .child(
                     div()
@@ -142,16 +145,22 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_sm()
-                                        .text_color(if is_liked {
-                                            accent
-                                        } else {
-                                            theme::text_secondary()
-                                        })
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.toggle_like(track_id.clone(), cx);
                                         }))
-                                        .child(if is_liked { "♥" } else { "♡" }),
+                                        .child(icons::icon(
+                                            if is_liked {
+                                                icons::HEART_FILL
+                                            } else {
+                                                icons::HEART_LINE
+                                            },
+                                            16.0,
+                                            if is_liked {
+                                                accent
+                                            } else {
+                                                theme::text_secondary()
+                                            },
+                                        )),
                                 ),
                         ),
                 )

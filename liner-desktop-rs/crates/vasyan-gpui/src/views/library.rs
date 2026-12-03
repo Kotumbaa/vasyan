@@ -1,4 +1,5 @@
 use crate::app::{LibraryTab, VasyanApp};
+use crate::icons;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::components::{self, TrackClickAction};
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
@@ -90,12 +91,20 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                     .bg(theme::surface_elevated(0.75))
                                     .hover(|s| s.bg(theme::surface_elevated(0.95)))
                                     .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
                                     .text_xs()
                                     .text_color(theme::text_primary())
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.close_playlist(cx);
                                     }))
-                                    .child("← Назад"),
+                                    .child(icons::icon(
+                                        icons::CHEVRON_LEFT,
+                                        14.0,
+                                        theme::text_primary(),
+                                    ))
+                                    .child("Назад"),
                             )
                             .child(
                                 div()

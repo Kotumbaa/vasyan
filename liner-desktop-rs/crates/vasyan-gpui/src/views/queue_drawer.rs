@@ -1,4 +1,5 @@
 use crate::app::VasyanApp;
+use crate::icons;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::components::{self, TrackClickAction};
 use gpui::{AnyElement, Context, div, prelude::*, px};
@@ -41,12 +42,10 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_xs()
-                        .text_color(theme::text_secondary())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.toggle_queue(cx);
                         }))
-                        .child("✕"),
+                        .child(icons::icon(icons::WIN_CLOSE, 14.0, theme::text_secondary())),
                 ),
         )
         .child(

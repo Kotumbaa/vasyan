@@ -1,4 +1,5 @@
 use crate::app::VasyanApp;
+use crate::icons;
 use crate::theme::{self, FONT_FAMILY};
 use gpui::{
     AnyElement, Context, Hsla, MouseButton, RenderImage, SharedString, Window, WindowControlArea,
@@ -17,8 +18,7 @@ pub enum TrackClickAction {
     PlayMix(usize, usize),
 }
 
-pub fn titlebar_controls(window: &Window) -> AnyElement {
-    let is_maximized = window.is_maximized();
+pub fn titlebar_controls(_window: &Window) -> AnyElement {
     div()
         .flex()
         .items_center()
@@ -26,7 +26,7 @@ pub fn titlebar_controls(window: &Window) -> AnyElement {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(window_btn(
             "win-min",
-            "—",
+            icons::WIN_MIN,
             false,
             WindowControlArea::Min,
             |_, window, _| {
@@ -35,7 +35,7 @@ pub fn titlebar_controls(window: &Window) -> AnyElement {
         ))
         .child(window_btn(
             "win-max",
-            if is_maximized { "❐" } else { "□" },
+            icons::WIN_MAX,
             false,
             WindowControlArea::Max,
             |_, window, _| {
@@ -44,7 +44,7 @@ pub fn titlebar_controls(window: &Window) -> AnyElement {
         ))
         .child(window_btn(
             "win-close",
-            "✕",
+            icons::WIN_CLOSE,
             true,
             WindowControlArea::Close,
             |_, window, _| {
@@ -56,7 +56,7 @@ pub fn titlebar_controls(window: &Window) -> AnyElement {
 
 fn window_btn(
     id: &'static str,
-    label: &'static str,
+    icon_path: &'static str,
     is_close: bool,
     area: WindowControlArea,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
@@ -75,13 +75,10 @@ fn window_btn(
         .flex()
         .items_center()
         .justify_center()
-        .text_xs()
-        .font_family(FONT_FAMILY)
-        .text_color(theme::text_secondary())
         .cursor_pointer()
-        .hover(move |s| s.bg(hover_bg).text_color(theme::text_primary()))
+        .hover(move |s| s.bg(hover_bg))
         .on_click(on_click)
-        .child(label)
+        .child(icons::icon(icon_path, 14.0, theme::text_secondary()))
 }
 
 pub fn render_cover(
@@ -105,9 +102,11 @@ pub fn render_cover(
             .flex()
             .items_center()
             .justify_center()
-            .text_xs()
-            .text_color(theme::text_muted())
-            .child("♪")
+            .child(icons::icon(
+                icons::MUSIC_NOTE,
+                (size_px * 0.36).clamp(16.0, 44.0),
+                theme::text_muted(),
+            ))
             .into_any_element(),
     }
 }
@@ -206,20 +205,26 @@ pub fn render_track_row(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_sm()
                         .cursor_pointer()
-                        .text_color(if is_liked {
-                            accent
-                        } else {
-                            theme::text_muted()
-                        })
                         .hover(|s| s.bg(theme::hex_alpha(0xFFFFFF, 0.10)))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.toggle_like(track_id_for_like.clone(), cx);
                         }))
-                        .child(if is_liked { "♥" } else { "♡" }),
+                        .child(icons::icon(
+                            if is_liked {
+                                icons::HEART_FILL
+                            } else {
+                                icons::HEART_LINE
+                            },
+                            15.0,
+                            if is_liked {
+                                accent
+                            } else {
+                                theme::text_muted()
+                            },
+                        )),
                 )
                 .when(!dur_text.is_empty(), |el| {
                     el.child(
