@@ -3,6 +3,7 @@ mod icons;
 mod input;
 mod playback;
 mod runtime;
+mod smooth_scroll;
 mod theme;
 mod views;
 

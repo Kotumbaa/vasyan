@@ -51,6 +51,12 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
         .child(
             div()
                 .id("queue-scroll")
+                .track_scroll(&app.queue_scroll.handle)
+                .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
+                    cx.stop_propagation();
+                    this.queue_scroll.on_wheel(ev);
+                    cx.notify();
+                }))
                 .flex_1()
                 .min_h_0()
                 .w_full()

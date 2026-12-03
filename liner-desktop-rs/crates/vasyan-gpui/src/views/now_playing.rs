@@ -2,7 +2,11 @@ use crate::app::VasyanApp;
 use crate::icons;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::components;
-use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
+use gpui::{
+    Animation, AnimationExt as _, AnyElement, Context, SharedString, div, ease_out_quint,
+    prelude::*, px,
+};
+use std::time::Duration;
 
 pub fn active_lyric_index(app: &VasyanApp) -> Option<usize> {
     let pos = app.position_ms;
@@ -38,6 +42,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let is_liked = app.liked_ids.contains(&track.id);
     let track_id = track.id.clone();
     let active_idx = active_lyric_index(app);
+    let track_gen = app.track_anim_gen;
+    let lyric_gen = app.lyric_anim_gen;
 
     div()
         .size_full()
@@ -95,7 +101,16 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .flex()
                         .flex_col()
                         .gap_4()
-                        .child(components::render_cover(cover, 280.0, 22.0))
+                        .child(
+                            div()
+                                .child(components::render_cover(cover, 280.0, 22.0))
+                                .with_animation(
+                                    ("np-cover-fade", track_gen),
+                                    Animation::new(Duration::from_millis(260))
+                                        .with_easing(ease_out_quint()),
+                                    |el, t| el.opacity(0.25 + 0.75 * t),
+                                ),
+                        )
                         .child(
                             div()
                                 .flex()
@@ -185,7 +200,12 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .child(
                             div()
                                 .id("lyrics-scroll")
-                                .track_scroll(&app.lyrics_scroll)
+                                .track_scroll(&app.lyrics_scroll.handle)
+                                .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
+                                    cx.stop_propagation();
+                                    this.lyrics_scroll.on_wheel(ev);
+                                    cx.notify();
+                                }))
                                 .flex_1()
                                 .min_h_0()
                                 .w_full()
@@ -237,17 +257,12 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                     } else {
                                         theme::text_secondary()
                                     };
-                                    div()
+                                    let row = div()
                                         .id(SharedString::from(format!("lyric-{idx}")))
                                         .w_full()
                                         .px_3()
                                         .py_1p5()
                                         .rounded_xl()
-                                        .bg(if is_active {
-                                            accent.opacity(0.22)
-                                        } else {
-                                            theme::hex_alpha(0xFFFFFF, 0.0)
-                                        })
                                         .when(target_ms.is_some(), |el| {
                                             let ms = target_ms.unwrap_or(0);
                                             el.cursor_pointer()
@@ -263,7 +278,22 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                             gpui::FontWeight::MEDIUM
                                         })
                                         .text_color(color)
-                                        .child(line.text.clone())
+                                        .child(line.text.clone());
+
+                                    if is_active {
+                                        row.with_animation(
+                                            ("lyric-active", lyric_gen),
+                                            Animation::new(Duration::from_millis(240))
+                                                .with_easing(ease_out_quint()),
+                                            move |el, t| {
+                                                el.bg(accent.opacity(0.22 * t))
+                                                    .opacity(0.55 + 0.45 * t)
+                                            },
+                                        )
+                                        .into_any_element()
+                                    } else {
+                                        row.into_any_element()
+                                    }
                                 })),
                         ),
                 ),

@@ -1,19 +1,20 @@
 use crate::input::SimpleInput;
 use crate::playback;
 use crate::runtime;
+use crate::smooth_scroll::SmoothScroll;
 use crate::theme::{self, DEFAULT_ACCENT, DEFAULT_BACKDROP, FONT_FAMILY};
 use crate::views::components::{self, TrackClickAction};
 use crate::views::{home, library, login, now_playing, player_bar, queue_drawer, search, settings, sidebar};
 use gpui::{
-    AnyElement, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Pixels,
-    RenderImage, ScrollHandle, Window, WindowControlArea, div, linear_color_stop, linear_gradient,
-    prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, Bounds, Context, Entity, FocusHandle, Focusable,
+    KeyDownEvent, Pixels, RenderImage, Window, WindowControlArea, div, ease_out_quint,
+    linear_color_stop, linear_gradient, prelude::*, px,
 };
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use vasyan_core::api::LinerApi;
 use vasyan_core::audio::{effective_audio_volume, play_from_source, ActiveStreamSource, AudioEngine};
 use vasyan_core::cover::{build_rounded_rgba, process_cover_bytes, COVER_SIZE};
@@ -103,8 +104,20 @@ pub struct VasyanApp {
     pub lyrics_lines: Vec<LyricLine>,
     pub lyrics_loading: bool,
     pub lyrics_error: Option<String>,
-    pub lyrics_scroll: ScrollHandle,
+    pub lyrics_scroll: SmoothScroll,
     pub last_scrolled_lyric: Option<usize>,
+
+    pub home_scroll: SmoothScroll,
+    pub search_scroll: SmoothScroll,
+    pub library_scroll: SmoothScroll,
+    pub queue_scroll: SmoothScroll,
+    pub settings_scroll: SmoothScroll,
+
+    pub queue_progress: f32,
+    pub page_anim_gen: u64,
+    pub now_playing_anim_gen: u64,
+    pub track_anim_gen: u64,
+    pub lyric_anim_gen: u64,
 
     pub logo_image: Option<Arc<RenderImage>>,
     pub cover_cache: HashMap<String, Arc<RenderImage>>,
@@ -204,8 +217,18 @@ impl VasyanApp {
             lyrics_lines: Vec::new(),
             lyrics_loading: false,
             lyrics_error: None,
-            lyrics_scroll: ScrollHandle::new(),
+            lyrics_scroll: SmoothScroll::new(),
             last_scrolled_lyric: None,
+            home_scroll: SmoothScroll::new(),
+            search_scroll: SmoothScroll::new(),
+            library_scroll: SmoothScroll::new(),
+            queue_scroll: SmoothScroll::new(),
+            settings_scroll: SmoothScroll::new(),
+            queue_progress: 0.0,
+            page_anim_gen: 0,
+            now_playing_anim_gen: 0,
+            track_anim_gen: 0,
+            lyric_anim_gen: 0,
             logo_image,
             cover_cache: HashMap::new(),
             cover_loading: HashSet::new(),
@@ -225,12 +248,45 @@ impl VasyanApp {
         app
     }
 
+    fn has_active_animations(&self) -> bool {
+        let d_acc = (self.accent_rgb[0] - self.target_accent_rgb[0]).abs()
+            + (self.accent_rgb[1] - self.target_accent_rgb[1]).abs()
+            + (self.accent_rgb[2] - self.target_accent_rgb[2]).abs();
+        let queue_target = if self.queue_open { 1.0 } else { 0.0 };
+        d_acc > 0.002
+            || (self.queue_progress - queue_target).abs() > 0.003
+            || self.home_scroll.is_animating()
+            || self.search_scroll.is_animating()
+            || self.library_scroll.is_animating()
+            || self.queue_scroll.is_animating()
+            || self.lyrics_scroll.is_animating()
+            || self.settings_scroll.is_animating()
+    }
+
     fn start_ticker(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
+            let mut last_tick = Instant::now();
             loop {
+                let sleep_ms = this
+                    .read_with(cx, |app, _| {
+                        if app.has_active_animations() {
+                            16
+                        } else if app.is_playing && !app.is_buffering {
+                            140
+                        } else {
+                            240
+                        }
+                    })
+                    .unwrap_or(240);
+
                 cx.background_executor()
-                    .timer(Duration::from_millis(120))
+                    .timer(Duration::from_millis(sleep_ms))
                     .await;
+
+                let now = Instant::now();
+                let dt = now.duration_since(last_tick).as_secs_f32().clamp(0.004, 0.05);
+                last_tick = now;
+
                 let keep_going = this.update(cx, |app, cx| {
                     let mut changed = false;
 
@@ -239,9 +295,42 @@ impl VasyanApp {
                         + (app.accent_rgb[1] - app.target_accent_rgb[1]).abs()
                         + (app.accent_rgb[2] - app.target_accent_rgb[2]).abs();
                     if d_acc > 0.002 {
-                        app.accent_rgb = theme::blend_rgb(app.accent_rgb, app.target_accent_rgb, 0.14);
+                        let t = (1.0 - (-dt * 7.5).exp()).clamp(0.03, 0.35);
+                        app.accent_rgb = theme::blend_rgb(app.accent_rgb, app.target_accent_rgb, t);
                         app.backdrop_rgb =
-                            theme::blend_rgb(app.backdrop_rgb, app.target_backdrop_rgb, 0.14);
+                            theme::blend_rgb(app.backdrop_rgb, app.target_backdrop_rgb, t);
+                        changed = true;
+                    }
+
+                    // Плавное открытие/закрытие панели очереди
+                    let queue_target = if app.queue_open { 1.0_f32 } else { 0.0_f32 };
+                    let dq = queue_target - app.queue_progress;
+                    if dq.abs() > 0.003 {
+                        let t = (1.0 - (-dt * 16.0).exp()).clamp(0.08, 0.55);
+                        app.queue_progress += dq * t;
+                        if (queue_target - app.queue_progress).abs() <= 0.003 {
+                            app.queue_progress = queue_target;
+                        }
+                        changed = true;
+                    }
+
+                    // Инерционный скролл всех списков
+                    if app.home_scroll.tick(dt) {
+                        changed = true;
+                    }
+                    if app.search_scroll.tick(dt) {
+                        changed = true;
+                    }
+                    if app.library_scroll.tick(dt) {
+                        changed = true;
+                    }
+                    if app.queue_scroll.tick(dt) {
+                        changed = true;
+                    }
+                    if app.lyrics_scroll.tick(dt) {
+                        changed = true;
+                    }
+                    if app.settings_scroll.tick(dt) {
                         changed = true;
                     }
 
@@ -255,7 +344,8 @@ impl VasyanApp {
                             if let Some(ix) = now_playing::active_lyric_index(app) {
                                 if app.last_scrolled_lyric != Some(ix) {
                                     app.last_scrolled_lyric = Some(ix);
-                                    app.lyrics_scroll.scroll_to_item(ix);
+                                    app.lyric_anim_gen = app.lyric_anim_gen.wrapping_add(1);
+                                    app.lyrics_scroll.scroll_to_center_item(ix);
                                     changed = true;
                                 }
                             }
@@ -466,6 +556,9 @@ impl VasyanApp {
     }
 
     pub fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.page != page || self.now_playing_open {
+            self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
+        }
         self.page = page;
         self.now_playing_open = false;
         cx.notify();
@@ -473,6 +566,7 @@ impl VasyanApp {
 
     pub fn set_library_tab(&mut self, tab: LibraryTab, cx: &mut Context<Self>) {
         self.library_tab = tab;
+        self.library_scroll.reset();
         cx.notify();
     }
 
@@ -481,14 +575,18 @@ impl VasyanApp {
             return;
         }
         self.now_playing_open = !self.now_playing_open;
+        self.now_playing_anim_gen = self.now_playing_anim_gen.wrapping_add(1);
         if self.now_playing_open {
             self.load_lyrics_for_current(cx);
+        } else {
+            self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
         }
         cx.notify();
     }
 
     pub fn close_now_playing(&mut self, cx: &mut Context<Self>) {
         self.now_playing_open = false;
+        self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
         cx.notify();
     }
 
@@ -736,6 +834,8 @@ impl VasyanApp {
         self.lyrics_loading = false;
         self.lyrics_error = None;
         self.last_scrolled_lyric = None;
+        self.lyrics_scroll.reset();
+        self.track_anim_gen = self.track_anim_gen.wrapping_add(1);
         self.sync_ambient();
         if self.now_playing_open {
             self.load_lyrics_for_current(cx);
@@ -1005,15 +1105,37 @@ impl Render for VasyanApp {
             1.0,
         );
         let main_content: AnyElement = if self.now_playing_open {
-            now_playing::render(self, cx)
+            let np_gen = self.now_playing_anim_gen;
+            div()
+                .size_full()
+                .child(now_playing::render(self, cx))
+                .with_animation(
+                    ("np-enter", np_gen),
+                    Animation::new(Duration::from_millis(280)).with_easing(ease_out_quint()),
+                    |el, delta| el.opacity(delta).pt(px((1.0 - delta) * 18.0)),
+                )
+                .into_any_element()
         } else {
-            match self.page {
+            let page_gen = self.page_anim_gen;
+            let page_el = match self.page {
                 Page::Home => home::render(self, cx),
                 Page::Search => search::render(self, cx),
                 Page::Library => library::render(self, cx),
                 Page::Settings => settings::render(self, cx),
-            }
+            };
+            div()
+                .size_full()
+                .child(page_el)
+                .with_animation(
+                    ("page-enter", page_gen),
+                    Animation::new(Duration::from_millis(210)).with_easing(ease_out_quint()),
+                    |el, delta| el.opacity(0.15 + 0.85 * delta),
+                )
+                .into_any_element()
         };
+
+        let queue_progress = self.queue_progress;
+        let show_queue = queue_progress > 0.005;
 
         div()
             .id("vasyan-root")
@@ -1067,7 +1189,17 @@ impl Render for VasyanApp {
                             .p_5()
                             .child(main_content),
                     )
-                    .when(self.queue_open, |el| el.child(queue_drawer::render(self, cx))),
+                    .when(show_queue, |el| {
+                        el.child(
+                            div()
+                                .w(px(280.0 * queue_progress))
+                                .h_full()
+                                .flex_none()
+                                .overflow_hidden()
+                                .opacity(queue_progress)
+                                .child(queue_drawer::render(self, cx)),
+                        )
+                    }),
             )
             // Bottom player bar
             .child(player_bar::render(self, cx))

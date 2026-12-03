@@ -10,6 +10,12 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
 
     div()
         .id("settings-scroll")
+        .track_scroll(&app.settings_scroll.handle)
+        .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
+            cx.stop_propagation();
+            this.settings_scroll.on_wheel(ev);
+            cx.notify();
+        }))
         .size_full()
         .overflow_y_scroll()
         .pr_2()

@@ -33,6 +33,12 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let body: AnyElement = match app.library_tab {
         LibraryTab::Liked => div()
             .id("lib-liked-scroll")
+            .track_scroll(&app.library_scroll.handle)
+            .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
+                cx.stop_propagation();
+                this.library_scroll.on_wheel(ev);
+                cx.notify();
+            }))
             .flex_1()
             .w_full()
             .overflow_y_scroll()
@@ -117,6 +123,12 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                     .child(
                         div()
                             .id("pl-tracks-scroll")
+                            .track_scroll(&app.library_scroll.handle)
+                            .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
+                                cx.stop_propagation();
+                                this.library_scroll.on_wheel(ev);
+                                cx.notify();
+                            }))
                             .flex_1()
                             .w_full()
                             .overflow_y_scroll()
@@ -148,6 +160,12 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
             } else {
                 div()
                     .id("lib-playlists-scroll")
+                    .track_scroll(&app.library_scroll.handle)
+                    .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
+                        cx.stop_propagation();
+                        this.library_scroll.on_wheel(ev);
+                        cx.notify();
+                    }))
                     .flex_1()
                     .w_full()
                     .overflow_y_scroll()

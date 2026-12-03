@@ -2,7 +2,11 @@ use crate::app::{RepeatMode, VasyanApp};
 use crate::icons;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::components;
-use gpui::{AnyElement, Context, MouseButton, canvas, div, prelude::*, px};
+use gpui::{
+    Animation, AnimationExt as _, AnyElement, Context, MouseButton, canvas, div, ease_out_quint,
+    prelude::*, pulsating_between, px,
+};
+use std::time::Duration;
 
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let accent = theme::rgb_f32(app.accent_rgb, 1.0);
@@ -60,7 +64,16 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.toggle_now_playing(cx);
                                     }))
-                                    .child(components::render_cover(cover, 46.0, 10.0))
+                                    .child(
+                                        div()
+                                            .child(components::render_cover(cover, 46.0, 10.0))
+                                            .with_animation(
+                                                ("bar-cover-fade", app.track_anim_gen),
+                                                Animation::new(Duration::from_millis(220))
+                                                    .with_easing(ease_out_quint()),
+                                                |el, t| el.opacity(0.3 + 0.7 * t),
+                                            ),
+                                    )
                                     .child(
                                         div()
                                             .flex_1()
@@ -195,7 +208,19 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                     this.toggle_play_pause(cx);
                                 }))
                                 .child(if app.is_buffering {
-                                    div().child("…").into_any_element()
+                                    div()
+                                        .w(px(10.0))
+                                        .h(px(10.0))
+                                        .rounded_full()
+                                        .bg(theme::base_bg())
+                                        .with_animation(
+                                            "buffering-pulse",
+                                            Animation::new(Duration::from_millis(900))
+                                                .repeat()
+                                                .with_easing(pulsating_between(0.3, 1.0)),
+                                            |el, t| el.opacity(t),
+                                        )
+                                        .into_any_element()
                                 } else if app.is_playing {
                                     icons::icon(icons::PAUSE, 16.0, theme::base_bg())
                                         .into_any_element()

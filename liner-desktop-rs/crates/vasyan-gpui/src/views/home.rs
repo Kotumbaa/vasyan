@@ -238,6 +238,12 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
 
     div()
         .id("home-scroll")
+        .track_scroll(&app.home_scroll.handle)
+        .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
+            cx.stop_propagation();
+            this.home_scroll.on_wheel(ev);
+            cx.notify();
+        }))
         .size_full()
         .overflow_y_scroll()
         .pr_2()
