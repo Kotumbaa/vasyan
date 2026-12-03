@@ -142,13 +142,20 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .tracks
                         .first()
                         .and_then(|t| app.cover_for_track(t));
+                    let cover_fade_key = mix
+                        .tracks
+                        .first()
+                        .and_then(|t| app.cover_fade_key(t, &format!("mix-{idx}")));
                     let count = mix.tracks.len();
+                    let mix_group = SharedString::from(format!("mix-group-{idx}"));
                     div()
                         .id(SharedString::from(format!("mix-card-{idx}")))
+                        .group(mix_group.clone())
                         .p_3()
                         .rounded_2xl()
                         .bg(theme::surface_glass(0.65))
                         .hover(|s| s.bg(theme::surface_elevated(0.75)))
+                        .active(|s| s.opacity(0.84))
                         .cursor_pointer()
                         .flex()
                         .flex_col()
@@ -162,13 +169,21 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .child(components::render_cover(cover, 72.0, 12.0))
+                                .child(components::render_cover_animated(
+                                    cover,
+                                    72.0,
+                                    12.0,
+                                    cover_fade_key,
+                                ))
                                 .child(
                                     div()
                                         .w(px(34.0))
                                         .h(px(34.0))
                                         .rounded_full()
-                                        .bg(accent.opacity(0.25))
+                                        .bg(accent.opacity(0.22))
+                                        .group_hover(mix_group, move |s| {
+                                            s.bg(accent.opacity(0.85))
+                                        })
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -241,7 +256,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
         .track_scroll(&app.home_scroll.handle)
         .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
             cx.stop_propagation();
-            this.home_scroll.on_wheel(ev);
+            this.home_scroll.on_wheel(ev, this.reduced_motion);
+            this.wake_ticker();
             cx.notify();
         }))
         .size_full()

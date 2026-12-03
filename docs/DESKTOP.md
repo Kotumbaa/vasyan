@@ -62,7 +62,8 @@ liner-desktop-rs\
 │       ├── playback.rs           # Резолв и воспроизведение треков (кэш, YouTube, SoundCloud relay)
 │       ├── theme.rs              # Палитра «Atmospheric Monochrome Glass» и конвертация RGBA → RenderImage
 │       ├── icons.rs              # Встроенные векторные SVG-иконки (AssetSource)
-│       ├── smooth_scroll.rs      # Инерционный плавный скролл (60fps damping + плавный автоскролл лирики)
+│       ├── motion.rs             # Единые motion-токены (LinerMotion), Spring1D, cubic-bezier(0.23,1,0.32,1), reduced_motion
+│       ├── smooth_scroll.rs      # Инерционный скролл колеса + 1:1 тачпад + 3.5s cooldown автоскролла лирики
 │       ├── input.rs              # Лёгкий SimpleInput (кириллица, маска пароля, Ctrl+V)
 │       ├── app.rs                # VasyanApp: состояние, тикер позиции/цветов, очередь, шорткаты
 │       └── views\                # Модульные экраны (login, sidebar, home, search, library, now_playing, queue_drawer, settings, player_bar)

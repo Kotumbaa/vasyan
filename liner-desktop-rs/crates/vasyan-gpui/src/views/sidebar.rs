@@ -156,6 +156,7 @@ fn nav_item(
         .rounded_xl()
         .bg(bg)
         .hover(move |s| s.bg(hover_bg))
+        .active(|s| s.opacity(0.78))
         .cursor_pointer()
         .flex()
         .items_center()

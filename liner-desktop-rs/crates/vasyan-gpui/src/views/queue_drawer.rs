@@ -2,7 +2,7 @@ use crate::app::VasyanApp;
 use crate::icons;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::components::{self, TrackClickAction};
-use gpui::{AnyElement, Context, div, prelude::*, px};
+use gpui::{AnyElement, BoxShadow, Context, div, point, prelude::*, px};
 
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let accent = theme::rgb_f32(app.accent_rgb, 1.0);
@@ -12,7 +12,13 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
         .h_full()
         .flex_none()
         .rounded_2xl()
-        .bg(theme::surface_glass(0.84))
+        .bg(theme::surface_glass(0.92))
+        .shadow(vec![BoxShadow {
+            color: theme::hex_alpha(0x000000, 0.38),
+            offset: point(px(-8.0), px(0.0)),
+            blur_radius: px(24.0),
+            spread_radius: px(0.0),
+        }])
         .p_3()
         .flex()
         .flex_col()
@@ -54,7 +60,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .track_scroll(&app.queue_scroll.handle)
                 .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
                     cx.stop_propagation();
-                    this.queue_scroll.on_wheel(ev);
+                    this.queue_scroll.on_wheel(ev, this.reduced_motion);
+                    this.wake_ticker();
                     cx.notify();
                 }))
                 .flex_1()

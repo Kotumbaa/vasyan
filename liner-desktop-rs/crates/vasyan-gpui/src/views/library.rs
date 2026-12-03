@@ -36,7 +36,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
             .track_scroll(&app.library_scroll.handle)
             .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
                 cx.stop_propagation();
-                this.library_scroll.on_wheel(ev);
+                this.library_scroll.on_wheel(ev, this.reduced_motion);
+                this.wake_ticker();
                 cx.notify();
             }))
             .flex_1()
@@ -126,7 +127,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             .track_scroll(&app.library_scroll.handle)
                             .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
                                 cx.stop_propagation();
-                                this.library_scroll.on_wheel(ev);
+                                this.library_scroll.on_wheel(ev, this.reduced_motion);
+                                this.wake_ticker();
                                 cx.notify();
                             }))
                             .flex_1()
@@ -163,7 +165,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                     .track_scroll(&app.library_scroll.handle)
                     .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
                         cx.stop_propagation();
-                        this.library_scroll.on_wheel(ev);
+                        this.library_scroll.on_wheel(ev, this.reduced_motion);
+                        this.wake_ticker();
                         cx.notify();
                     }))
                     .flex_1()

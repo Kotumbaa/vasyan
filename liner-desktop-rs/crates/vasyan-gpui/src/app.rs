@@ -1,4 +1,5 @@
 use crate::input::SimpleInput;
+use crate::motion::{self, Spring1D};
 use crate::playback;
 use crate::runtime;
 use crate::smooth_scroll::SmoothScroll;
@@ -7,11 +8,13 @@ use crate::views::components::{self, TrackClickAction};
 use crate::views::{home, library, login, now_playing, player_bar, queue_drawer, search, settings, sidebar};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Bounds, Context, Entity, FocusHandle, Focusable,
-    KeyDownEvent, Pixels, RenderImage, Window, WindowControlArea, div, ease_out_quint,
-    linear_color_stop, linear_gradient, prelude::*, px,
+    KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, RenderImage, Window,
+    WindowControlArea, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 use std::cell::Cell;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -106,6 +109,7 @@ pub struct VasyanApp {
     pub lyrics_error: Option<String>,
     pub lyrics_scroll: SmoothScroll,
     pub last_scrolled_lyric: Option<usize>,
+    pub prev_active_lyric: Option<usize>,
 
     pub home_scroll: SmoothScroll,
     pub search_scroll: SmoothScroll,
@@ -113,14 +117,24 @@ pub struct VasyanApp {
     pub queue_scroll: SmoothScroll,
     pub settings_scroll: SmoothScroll,
 
-    pub queue_progress: f32,
+    pub reduced_motion: bool,
+    pub ticker_wake: Arc<tokio::sync::Notify>,
+    pub queue_spring: Spring1D,
+    pub now_playing_spring: Spring1D,
     pub page_anim_gen: u64,
-    pub now_playing_anim_gen: u64,
     pub track_anim_gen: u64,
     pub lyric_anim_gen: u64,
+    pub play_state_gen: u64,
+    pub like_anim_gen: u64,
+    pub last_liked_track_id: Option<String>,
+
+    pub dragging_seek: bool,
+    pub seek_preview_ms: Option<u64>,
+    pub dragging_vol: bool,
 
     pub logo_image: Option<Arc<RenderImage>>,
     pub cover_cache: HashMap<String, Arc<RenderImage>>,
+    pub cover_loaded_at: HashMap<String, Instant>,
     pub cover_loading: HashSet<String>,
     pub cover_ambient: HashMap<String, ([f32; 3], [f32; 3])>,
     pub accent_rgb: [f32; 3],
@@ -219,18 +233,28 @@ impl VasyanApp {
             lyrics_error: None,
             lyrics_scroll: SmoothScroll::new(),
             last_scrolled_lyric: None,
+            prev_active_lyric: None,
             home_scroll: SmoothScroll::new(),
             search_scroll: SmoothScroll::new(),
             library_scroll: SmoothScroll::new(),
             queue_scroll: SmoothScroll::new(),
             settings_scroll: SmoothScroll::new(),
-            queue_progress: 0.0,
+            reduced_motion: motion::system_reduced_motion(),
+            ticker_wake: Arc::new(tokio::sync::Notify::new()),
+            queue_spring: Spring1D::critically_damped(0.0, 0.26),
+            now_playing_spring: Spring1D::critically_damped(0.0, 0.28),
             page_anim_gen: 0,
-            now_playing_anim_gen: 0,
             track_anim_gen: 0,
             lyric_anim_gen: 0,
+            play_state_gen: 0,
+            like_anim_gen: 0,
+            last_liked_track_id: None,
+            dragging_seek: false,
+            seek_preview_ms: None,
+            dragging_vol: false,
             logo_image,
             cover_cache: HashMap::new(),
+            cover_loaded_at: HashMap::new(),
             cover_loading: HashSet::new(),
             cover_ambient: HashMap::new(),
             accent_rgb: DEFAULT_ACCENT,
@@ -248,13 +272,26 @@ impl VasyanApp {
         app
     }
 
+    pub fn wake_ticker(&self) {
+        self.ticker_wake.notify_one();
+    }
+
+    fn set_playback_state(&mut self, playing: bool, buffering: bool) {
+        if self.is_playing != playing || self.is_buffering != buffering {
+            self.is_playing = playing;
+            self.is_buffering = buffering;
+            self.play_state_gen = self.play_state_gen.wrapping_add(1);
+            self.wake_ticker();
+        }
+    }
+
     fn has_active_animations(&self) -> bool {
         let d_acc = (self.accent_rgb[0] - self.target_accent_rgb[0]).abs()
             + (self.accent_rgb[1] - self.target_accent_rgb[1]).abs()
             + (self.accent_rgb[2] - self.target_accent_rgb[2]).abs();
-        let queue_target = if self.queue_open { 1.0 } else { 0.0 };
         d_acc > 0.002
-            || (self.queue_progress - queue_target).abs() > 0.003
+            || self.queue_spring.is_active()
+            || self.now_playing_spring.is_active()
             || self.home_scroll.is_animating()
             || self.search_scroll.is_animating()
             || self.library_scroll.is_animating()
@@ -264,24 +301,47 @@ impl VasyanApp {
     }
 
     fn start_ticker(&self, cx: &mut Context<Self>) {
+        let wake = self.ticker_wake.clone();
         cx.spawn(async move |this, cx| {
             let mut last_tick = Instant::now();
             loop {
-                let sleep_ms = this
-                    .read_with(cx, |app, _| {
-                        if app.has_active_animations() {
-                            16
-                        } else if app.is_playing && !app.is_buffering {
-                            140
-                        } else {
-                            240
-                        }
-                    })
-                    .unwrap_or(240);
+                let Ok(mode) = this.read_with(cx, |app, _| {
+                    if app.has_active_animations() {
+                        0u8
+                    } else if app.is_playing && !app.is_buffering {
+                        1u8
+                    } else {
+                        2u8
+                    }
+                }) else {
+                    break;
+                };
 
-                cx.background_executor()
-                    .timer(Duration::from_millis(sleep_ms))
-                    .await;
+                match mode {
+                    0 => {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(16))
+                            .await;
+                    }
+                    1 => {
+                        let notify = wake.clone();
+                        runtime::run_tokio(async move {
+                            tokio::select! {
+                                _ = tokio::time::sleep(Duration::from_millis(140)) => {}
+                                _ = notify.notified() => {}
+                            }
+                        })
+                        .await;
+                    }
+                    _ => {
+                        let notify = wake.clone();
+                        runtime::run_tokio(async move {
+                            notify.notified().await;
+                        })
+                        .await;
+                        last_tick = Instant::now() - Duration::from_millis(16);
+                    }
+                }
 
                 let now = Instant::now();
                 let dt = now.duration_since(last_tick).as_secs_f32().clamp(0.004, 0.05);
@@ -299,18 +359,23 @@ impl VasyanApp {
                         app.accent_rgb = theme::blend_rgb(app.accent_rgb, app.target_accent_rgb, t);
                         app.backdrop_rgb =
                             theme::blend_rgb(app.backdrop_rgb, app.target_backdrop_rgb, t);
+                        let rem = (app.accent_rgb[0] - app.target_accent_rgb[0]).abs()
+                            + (app.accent_rgb[1] - app.target_accent_rgb[1]).abs()
+                            + (app.accent_rgb[2] - app.target_accent_rgb[2]).abs();
+                        if rem <= 0.002 {
+                            app.accent_rgb = app.target_accent_rgb;
+                            app.backdrop_rgb = app.target_backdrop_rgb;
+                        }
                         changed = true;
                     }
 
-                    // Плавное открытие/закрытие панели очереди
-                    let queue_target = if app.queue_open { 1.0_f32 } else { 0.0_f32 };
-                    let dq = queue_target - app.queue_progress;
-                    if dq.abs() > 0.003 {
-                        let t = (1.0 - (-dt * 16.0).exp()).clamp(0.08, 0.55);
-                        app.queue_progress += dq * t;
-                        if (queue_target - app.queue_progress).abs() <= 0.003 {
-                            app.queue_progress = queue_target;
-                        }
+                    // Критически затухающие пружины очереди и экрана «Сейчас играет»
+                    if app.queue_spring.is_active() {
+                        app.queue_spring.step(dt, app.reduced_motion);
+                        changed = true;
+                    }
+                    if app.now_playing_spring.is_active() {
+                        app.now_playing_spring.step(dt, app.reduced_motion);
                         changed = true;
                     }
 
@@ -343,9 +408,16 @@ impl VasyanApp {
                         if app.now_playing_open {
                             if let Some(ix) = now_playing::active_lyric_index(app) {
                                 if app.last_scrolled_lyric != Some(ix) {
+                                    app.prev_active_lyric = app.last_scrolled_lyric;
                                     app.last_scrolled_lyric = Some(ix);
                                     app.lyric_anim_gen = app.lyric_anim_gen.wrapping_add(1);
-                                    app.lyrics_scroll.scroll_to_center_item(ix);
+                                    if !app
+                                        .lyrics_scroll
+                                        .user_scrolled_recently(Duration::from_millis(3500))
+                                    {
+                                        app.lyrics_scroll
+                                            .scroll_to_center_item(ix, app.reduced_motion);
+                                    }
                                     changed = true;
                                 }
                             }
@@ -380,6 +452,21 @@ impl VasyanApp {
             .and_then(|u| self.cover_cache.get(u).cloned())
     }
 
+    pub fn cover_fade_key(&self, track: &Track, slot: &str) -> Option<u64> {
+        if self.reduced_motion {
+            return None;
+        }
+        let url = track.cover.as_ref()?.url.as_deref()?;
+        let loaded_at = self.cover_loaded_at.get(url)?;
+        if loaded_at.elapsed() >= Duration::from_millis(600) {
+            return None;
+        }
+        let mut hasher = DefaultHasher::new();
+        slot.hash(&mut hasher);
+        url.hash(&mut hasher);
+        Some(hasher.finish())
+    }
+
     fn sync_ambient(&mut self) {
         let (acc, back) = self
             .current_track()
@@ -389,6 +476,12 @@ impl VasyanApp {
             .unwrap_or((DEFAULT_ACCENT, DEFAULT_BACKDROP));
         self.target_accent_rgb = acc;
         self.target_backdrop_rgb = back;
+        if self.reduced_motion {
+            self.accent_rgb = acc;
+            self.backdrop_rgb = back;
+        } else {
+            self.wake_ticker();
+        }
     }
 
     fn save_settings(&self) {
@@ -439,8 +532,7 @@ impl VasyanApp {
 
     pub fn logout(&mut self, cx: &mut Context<Self>) {
         self.audio.stop();
-        self.is_playing = false;
-        self.is_buffering = false;
+        self.set_playback_state(false, false);
         self.current_index = None;
         self.queue.clear();
         self.original_queue.clear();
@@ -448,6 +540,11 @@ impl VasyanApp {
         self.logged_in = false;
         self.now_playing_open = false;
         self.queue_open = false;
+        self.now_playing_spring.set_target(0.0, true);
+        self.queue_spring.set_target(0.0, true);
+        self.dragging_seek = false;
+        self.seek_preview_ms = None;
+        self.dragging_vol = false;
         storage::save_session(None);
         let api = self.api.clone();
         cx.spawn(async move |_, _| {
@@ -543,6 +640,7 @@ impl VasyanApp {
                             theme::rgba_to_render_image(p.rounded_rgba, COVER_SIZE, COVER_SIZE)
                         {
                             app.cover_cache.insert(u.clone(), img);
+                            app.cover_loaded_at.insert(u.clone(), Instant::now());
                         }
                         app.cover_ambient
                             .insert(u, (p.accent_rgb, p.backdrop_rgb));
@@ -556,11 +654,15 @@ impl VasyanApp {
     }
 
     pub fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
-        if self.page != page || self.now_playing_open {
+        if self.page != page {
             self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
         }
         self.page = page;
-        self.now_playing_open = false;
+        if self.now_playing_open {
+            self.now_playing_open = false;
+            self.now_playing_spring.set_target(0.0, self.reduced_motion);
+            self.wake_ticker();
+        }
         cx.notify();
     }
 
@@ -575,23 +677,48 @@ impl VasyanApp {
             return;
         }
         self.now_playing_open = !self.now_playing_open;
-        self.now_playing_anim_gen = self.now_playing_anim_gen.wrapping_add(1);
+        self.now_playing_spring.set_target(
+            if self.now_playing_open { 1.0 } else { 0.0 },
+            self.reduced_motion,
+        );
         if self.now_playing_open {
             self.load_lyrics_for_current(cx);
-        } else {
-            self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
         }
+        self.wake_ticker();
         cx.notify();
     }
 
     pub fn close_now_playing(&mut self, cx: &mut Context<Self>) {
+        if !self.now_playing_open {
+            return;
+        }
         self.now_playing_open = false;
-        self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
+        self.now_playing_spring.set_target(0.0, self.reduced_motion);
+        self.wake_ticker();
         cx.notify();
     }
 
     pub fn toggle_queue(&mut self, cx: &mut Context<Self>) {
         self.queue_open = !self.queue_open;
+        self.queue_spring.set_target(
+            if self.queue_open { 1.0 } else { 0.0 },
+            self.reduced_motion,
+        );
+        self.wake_ticker();
+        cx.notify();
+    }
+
+    pub fn set_reduced_motion(&mut self, reduced: bool, cx: &mut Context<Self>) {
+        self.reduced_motion = reduced;
+        if reduced {
+            self.queue_spring
+                .set_target(if self.queue_open { 1.0 } else { 0.0 }, true);
+            self.now_playing_spring
+                .set_target(if self.now_playing_open { 1.0 } else { 0.0 }, true);
+            self.accent_rgb = self.target_accent_rgb;
+            self.backdrop_rgb = self.target_backdrop_rgb;
+        }
+        self.wake_ticker();
         cx.notify();
     }
 
@@ -741,6 +868,8 @@ impl VasyanApp {
             if !self.liked_tracks.iter().any(|t| t.id == track_id) {
                 self.liked_tracks.insert(0, track.clone());
             }
+            self.like_anim_gen = self.like_anim_gen.wrapping_add(1);
+            self.last_liked_track_id = Some(track_id.clone());
         }
         cx.notify();
 
@@ -824,9 +953,10 @@ impl VasyanApp {
             return;
         };
         self.current_index = Some(index);
-        self.is_buffering = true;
-        self.is_playing = false;
+        self.set_playback_state(false, true);
         self.position_ms = 0;
+        self.seek_preview_ms = None;
+        self.dragging_seek = false;
         self.duration_ms = track.duration_ms;
         self.active_stream = None;
         self.lyrics_track_id = None;
@@ -834,6 +964,7 @@ impl VasyanApp {
         self.lyrics_loading = false;
         self.lyrics_error = None;
         self.last_scrolled_lyric = None;
+        self.prev_active_lyric = None;
         self.lyrics_scroll.reset();
         self.track_anim_gen = self.track_anim_gen.wrapping_add(1);
         self.sync_ambient();
@@ -868,7 +999,6 @@ impl VasyanApp {
                 if app.audio.current_epoch() != outcome.epoch {
                     return;
                 }
-                app.is_buffering = false;
                 if let Some(db) = outcome.measured_loudness {
                     app.loudness_map.insert(outcome.track_id.clone(), db);
                     let snapshot = app.loudness_map.clone();
@@ -878,7 +1008,7 @@ impl VasyanApp {
                 }
                 match outcome.result {
                     Ok(()) => {
-                        app.is_playing = true;
+                        app.set_playback_state(true, false);
                         app.current_norm_gain = outcome.norm_gain;
                         app.duration_ms = outcome.duration_ms;
                         app.stream_source_label = outcome.source_label;
@@ -886,7 +1016,7 @@ impl VasyanApp {
                     }
                     Err(e) => {
                         logger::log("gpui-player", format!("Playback error: {e}"));
-                        app.is_playing = false;
+                        app.set_playback_state(false, false);
                     }
                 }
                 cx.notify();
@@ -911,6 +1041,8 @@ impl VasyanApp {
         self.lyrics_lines.clear();
         self.lyrics_loading = true;
         self.lyrics_error = None;
+        self.last_scrolled_lyric = None;
+        self.prev_active_lyric = None;
         let api = self.api.clone();
 
         cx.spawn(async move |this, cx| {
@@ -924,6 +1056,7 @@ impl VasyanApp {
                     Ok(lines) => app.lyrics_lines = lines,
                     Err(e) => app.lyrics_error = Some(e),
                 }
+                app.wake_ticker();
                 cx.notify();
             });
         })
@@ -936,10 +1069,10 @@ impl VasyanApp {
         }
         if self.is_playing {
             self.audio.pause();
-            self.is_playing = false;
+            self.set_playback_state(false, self.is_buffering);
         } else {
             self.audio.resume();
-            self.is_playing = true;
+            self.set_playback_state(true, self.is_buffering);
         }
         cx.notify();
     }
@@ -990,7 +1123,7 @@ impl VasyanApp {
                 return;
             }
         }
-        self.is_playing = false;
+        self.set_playback_state(false, false);
         self.position_ms = 0;
     }
 
@@ -998,7 +1131,7 @@ impl VasyanApp {
         self.position_ms = target_ms;
         if let Some(src) = self.active_stream.clone() {
             let epoch = self.audio.next_epoch();
-            self.is_buffering = true;
+            self.set_playback_state(self.is_playing, true);
             let api = self.api.clone();
             let engine = self.audio.clone();
             let effective_vol = effective_audio_volume(self.volume, self.current_norm_gain);
@@ -1017,8 +1150,7 @@ impl VasyanApp {
                 .await;
                 let _ = this.update(cx, |app, cx| {
                     if app.audio.current_epoch() == epoch {
-                        app.is_buffering = false;
-                        app.is_playing = res.is_ok();
+                        app.set_playback_state(res.is_ok(), false);
                         cx.notify();
                     }
                 });
@@ -1028,12 +1160,66 @@ impl VasyanApp {
         cx.notify();
     }
 
-    pub fn set_volume(&mut self, vol: f32, cx: &mut Context<Self>) {
+    pub fn set_volume_live(&mut self, vol: f32, cx: &mut Context<Self>) {
         self.volume = vol.clamp(0.0, 1.0);
         let eff = effective_audio_volume(self.volume, self.current_norm_gain);
         self.audio.set_volume(eff);
-        self.save_settings();
         cx.notify();
+    }
+
+    pub fn update_seek_preview_from_x(&mut self, x_px: Pixels, cx: &mut Context<Self>) {
+        if let Some(bounds) = self.seek_bar_bounds.get() {
+            let w = f32::from(bounds.size.width).max(1.0);
+            let x = f32::from(x_px - bounds.left());
+            let ratio = (x / w).clamp(0.0, 1.0);
+            let target = ((self.duration_ms as f64) * (ratio as f64)) as u64;
+            self.seek_preview_ms = Some(target);
+            cx.notify();
+        }
+    }
+
+    pub fn update_vol_from_x(&mut self, x_px: Pixels, cx: &mut Context<Self>) {
+        if let Some(bounds) = self.vol_bar_bounds.get() {
+            let w = f32::from(bounds.size.width).max(1.0);
+            let x = f32::from(x_px - bounds.left());
+            let ratio = (x / w).clamp(0.0, 1.0);
+            self.set_volume_live(ratio, cx);
+        }
+    }
+
+    fn handle_mouse_move(
+        &mut self,
+        ev: &MouseMoveEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dragging_seek {
+            self.update_seek_preview_from_x(ev.position.x, cx);
+        }
+        if self.dragging_vol {
+            self.update_vol_from_x(ev.position.x, cx);
+        }
+    }
+
+    fn handle_mouse_up(
+        &mut self,
+        _: &MouseUpEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dragging_seek {
+            self.dragging_seek = false;
+            if let Some(target_ms) = self.seek_preview_ms.take() {
+                self.seek_to(target_ms, cx);
+            } else {
+                cx.notify();
+            }
+        }
+        if self.dragging_vol {
+            self.dragging_vol = false;
+            self.save_settings();
+            cx.notify();
+        }
     }
 
     pub fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
@@ -1104,43 +1290,56 @@ impl Render for VasyanApp {
             theme::blend_rgb(theme::BASE_BG_RGB, self.backdrop_rgb, 0.45),
             1.0,
         );
-        let main_content: AnyElement = if self.now_playing_open {
-            let np_gen = self.now_playing_anim_gen;
-            div()
-                .size_full()
-                .child(now_playing::render(self, cx))
-                .with_animation(
-                    ("np-enter", np_gen),
-                    Animation::new(Duration::from_millis(280)).with_easing(ease_out_quint()),
-                    |el, delta| el.opacity(delta).pt(px((1.0 - delta) * 18.0)),
-                )
-                .into_any_element()
+        let np_bg_top = theme::rgb_f32(
+            theme::blend_rgb(theme::BASE_BG_RGB, self.backdrop_rgb, 0.55),
+            1.0,
+        );
+
+        let page_gen = self.page_anim_gen;
+        let page_el = match self.page {
+            Page::Home => home::render(self, cx),
+            Page::Search => search::render(self, cx),
+            Page::Library => library::render(self, cx),
+            Page::Settings => settings::render(self, cx),
+        };
+        let base_page: AnyElement = if self.reduced_motion {
+            div().size_full().p_5().child(page_el).into_any_element()
         } else {
-            let page_gen = self.page_anim_gen;
-            let page_el = match self.page {
-                Page::Home => home::render(self, cx),
-                Page::Search => search::render(self, cx),
-                Page::Library => library::render(self, cx),
-                Page::Settings => settings::render(self, cx),
-            };
             div()
                 .size_full()
+                .p_5()
                 .child(page_el)
                 .with_animation(
                     ("page-enter", page_gen),
-                    Animation::new(Duration::from_millis(210)).with_easing(ease_out_quint()),
-                    |el, delta| el.opacity(0.15 + 0.85 * delta),
+                    Animation::new(motion::DURATION_TAB).with_easing(motion::ease_out_strong),
+                    |el, delta| el.opacity(0.72 + 0.28 * delta),
                 )
                 .into_any_element()
         };
 
-        let queue_progress = self.queue_progress;
-        let show_queue = queue_progress > 0.005;
+        let np_p = self.now_playing_spring.value.clamp(0.0, 1.0);
+        let show_now_playing = np_p > 0.005;
+        let np_top = if self.reduced_motion {
+            0.0
+        } else {
+            (1.0 - np_p) * 28.0
+        };
+
+        let q = self.queue_spring.value.clamp(0.0, 1.0);
+        let show_queue = q > 0.005;
+        let q_right = if self.reduced_motion {
+            0.0
+        } else {
+            -288.0 * (1.0 - q)
+        };
 
         div()
             .id("vasyan-root")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_key_down))
+            .on_mouse_move(cx.listener(Self::handle_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::handle_mouse_up))
             .size_full()
             .bg(linear_gradient(
                 145.0,
@@ -1169,7 +1368,7 @@ impl Render for VasyanApp {
                     )
                     .child(components::titlebar_controls(window)),
             )
-            // Center workspace: sidebar + main content + optional queue drawer
+            // Center workspace: sidebar + main content container (overlays live inside .relative().overflow_hidden())
             .child(
                 div()
                     .flex_1()
@@ -1184,22 +1383,53 @@ impl Render for VasyanApp {
                             .h_full()
                             .min_w_0()
                             .min_h_0()
+                            .relative()
+                            .overflow_hidden()
                             .rounded_2xl()
                             .bg(theme::surface_glass(0.45))
-                            .p_5()
-                            .child(main_content),
-                    )
-                    .when(show_queue, |el| {
-                        el.child(
-                            div()
-                                .w(px(280.0 * queue_progress))
-                                .h_full()
-                                .flex_none()
-                                .overflow_hidden()
-                                .opacity(queue_progress)
-                                .child(queue_drawer::render(self, cx)),
-                        )
-                    }),
+                            .child(base_page)
+                            .when(show_now_playing, |el| {
+                                el.child(
+                                    div()
+                                        .id("now-playing-overlay")
+                                        .absolute()
+                                        .left_0()
+                                        .right_0()
+                                        .top(px(np_top))
+                                        .h_full()
+                                        .rounded_2xl()
+                                        .bg(linear_gradient(
+                                            145.0,
+                                            linear_color_stop(np_bg_top, 0.0),
+                                            linear_color_stop(theme::base_bg(), 0.78),
+                                        ))
+                                        .p_5()
+                                        .opacity(np_p)
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                                        .child(now_playing::render(self, cx)),
+                                )
+                            })
+                            .when(show_queue, |el| {
+                                el.child(
+                                    div()
+                                        .id("queue-overlay")
+                                        .absolute()
+                                        .top_0()
+                                        .bottom_0()
+                                        .right(px(q_right))
+                                        .w(px(280.0))
+                                        .opacity(q)
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                                        .child(queue_drawer::render(self, cx)),
+                                )
+                            }),
+                    ),
             )
             // Bottom player bar
             .child(player_bar::render(self, cx))

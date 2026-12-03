@@ -1,12 +1,9 @@
 use crate::app::VasyanApp;
 use crate::icons;
+use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::components;
-use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, SharedString, div, ease_out_quint,
-    prelude::*, px,
-};
-use std::time::Duration;
+use gpui::{Animation, AnimationExt as _, AnyElement, Context, SharedString, div, prelude::*, px};
 
 pub fn active_lyric_index(app: &VasyanApp) -> Option<usize> {
     let pos = app.position_ms;
@@ -42,8 +39,10 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let is_liked = app.liked_ids.contains(&track.id);
     let track_id = track.id.clone();
     let active_idx = active_lyric_index(app);
+    let prev_active_idx = app.prev_active_lyric;
     let track_gen = app.track_anim_gen;
     let lyric_gen = app.lyric_anim_gen;
+    let reduced = app.reduced_motion;
 
     div()
         .size_full()
@@ -64,6 +63,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .rounded_full()
                         .bg(theme::surface_elevated(0.75))
                         .hover(|s| s.bg(theme::surface_elevated(0.95)))
+                        .active(|s| s.opacity(0.78))
                         .cursor_pointer()
                         .flex()
                         .items_center()
@@ -101,16 +101,19 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .flex()
                         .flex_col()
                         .gap_4()
-                        .child(
+                        .child(if reduced {
+                            components::render_cover(cover, 280.0, 22.0)
+                        } else {
                             div()
                                 .child(components::render_cover(cover, 280.0, 22.0))
                                 .with_animation(
                                     ("np-cover-fade", track_gen),
-                                    Animation::new(Duration::from_millis(260))
-                                        .with_easing(ease_out_quint()),
-                                    |el, t| el.opacity(0.25 + 0.75 * t),
-                                ),
-                        )
+                                    Animation::new(motion::DURATION_NORMAL)
+                                        .with_easing(motion::ease_out_strong),
+                                    |el, t| el.opacity(0.28 + 0.72 * t),
+                                )
+                                .into_any_element()
+                        })
                         .child(
                             div()
                                 .flex()
@@ -203,7 +206,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 .track_scroll(&app.lyrics_scroll.handle)
                                 .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
                                     cx.stop_propagation();
-                                    this.lyrics_scroll.on_wheel(ev);
+                                    this.lyrics_scroll.on_wheel(ev, this.reduced_motion);
+                                    this.wake_ticker();
                                     cx.notify();
                                 }))
                                 .flex_1()
@@ -257,6 +261,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                     } else {
                                         theme::text_secondary()
                                     };
+                                    let is_prev_active =
+                                        !is_active && prev_active_idx == Some(idx);
                                     let row = div()
                                         .id(SharedString::from(format!("lyric-{idx}")))
                                         .w_full()
@@ -267,6 +273,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                             let ms = target_ms.unwrap_or(0);
                                             el.cursor_pointer()
                                                 .hover(|s| s.bg(theme::hex_alpha(0xFFFFFF, 0.08)))
+                                                .active(|s| s.opacity(0.75))
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.seek_to(ms, cx);
                                                 }))
@@ -281,14 +288,26 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                         .child(line.text.clone());
 
                                     if is_active {
+                                        if reduced {
+                                            row.bg(accent.opacity(0.22)).into_any_element()
+                                        } else {
+                                            row.with_animation(
+                                                ("lyric-active", lyric_gen),
+                                                Animation::new(motion::DURATION_LYRICS)
+                                                    .with_easing(motion::ease_out_strong),
+                                                move |el, t| {
+                                                    el.bg(accent.opacity(0.22 * t))
+                                                        .opacity(0.62 + 0.38 * t)
+                                                },
+                                            )
+                                            .into_any_element()
+                                        }
+                                    } else if is_prev_active && !reduced {
                                         row.with_animation(
-                                            ("lyric-active", lyric_gen),
-                                            Animation::new(Duration::from_millis(240))
-                                                .with_easing(ease_out_quint()),
-                                            move |el, t| {
-                                                el.bg(accent.opacity(0.22 * t))
-                                                    .opacity(0.55 + 0.45 * t)
-                                            },
+                                            ("lyric-prev", lyric_gen),
+                                            Animation::new(motion::DURATION_LYRICS)
+                                                .with_easing(motion::ease_out_strong),
+                                            move |el, t| el.bg(accent.opacity(0.22 * (1.0 - t))),
                                         )
                                         .into_any_element()
                                     } else {

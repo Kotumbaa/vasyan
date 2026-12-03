@@ -1,6 +1,7 @@
 mod app;
 mod icons;
 mod input;
+mod motion;
 mod playback;
 mod runtime;
 mod smooth_scroll;

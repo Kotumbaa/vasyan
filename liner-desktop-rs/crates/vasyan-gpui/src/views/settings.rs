@@ -13,7 +13,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
         .track_scroll(&app.settings_scroll.handle)
         .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
             cx.stop_propagation();
-            this.settings_scroll.on_wheel(ev);
+            this.settings_scroll.on_wheel(ev, this.reduced_motion);
+            this.wake_ticker();
             cx.notify();
         }))
         .size_full()
@@ -122,6 +123,51 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .child("Очистить кэш"),
                 ),
         )
+        .child(
+            div()
+                .p_5()
+                .rounded_2xl()
+                .bg(theme::surface_glass(0.68))
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme::text_primary())
+                        .child("Движение и анимации"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::text_secondary())
+                        .child("Уменьшение движения заменяет пространственные пружины и инерцию на мягкие переходы прозрачности"),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(platform_chip(
+                            "rm-off",
+                            "Плавные анимации",
+                            !app.reduced_motion,
+                            accent,
+                            cx.listener(|this, _, _, cx| {
+                                this.set_reduced_motion(false, cx);
+                            }),
+                        ))
+                        .child(platform_chip(
+                            "rm-on",
+                            "Уменьшение движения",
+                            app.reduced_motion,
+                            accent,
+                            cx.listener(|this, _, _, cx| {
+                                this.set_reduced_motion(true, cx);
+                            }),
+                        )),
+                ),
+        )
         .into_any_element()
 }
 
@@ -143,6 +189,7 @@ fn platform_chip(
             theme::surface_elevated(0.65)
         })
         .hover(|s| s.bg(accent.opacity(0.22)))
+        .active(|s| s.opacity(0.78))
         .cursor_pointer()
         .flex()
         .items_center()
