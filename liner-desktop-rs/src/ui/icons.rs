@@ -1,19 +1,13 @@
-use crate::ui::ambient;
-use ::image::imageops::FilterType;
 use iced::widget::{image as iced_image, svg};
 use iced::{Color, ContentFit, Element};
 use std::sync::OnceLock;
+use vasyan_core::cover;
 
 const LOGO_PNG_BYTES: &[u8] = include_bytes!("../../assets/logo.png");
 static LOGO_HANDLE: OnceLock<Option<iced_image::Handle>> = OnceLock::new();
 
 fn build_rounded_logo_rgba(size: u32) -> Option<Vec<u8>> {
-    let decoded = ::image::load_from_memory(LOGO_PNG_BYTES).ok()?;
-    let mut rgba = decoded
-        .resize_exact(size, size, FilterType::Triangle)
-        .to_rgba8();
-    ambient::apply_rounded_corners(&mut rgba, size as f32 * 0.20);
-    Some(rgba.into_raw())
+    cover::build_rounded_rgba(LOGO_PNG_BYTES, size, 0.20)
 }
 
 pub fn window_icon() -> Option<iced::window::Icon> {

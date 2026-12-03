@@ -1,12 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod api;
-mod audio;
-mod innertube;
-mod logger;
-mod models;
+pub(crate) use vasyan_core::{api, audio, innertube, logger, models, storage};
+
 mod player;
-mod storage;
 mod ui;
 mod views;
 

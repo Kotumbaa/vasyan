@@ -43,24 +43,28 @@ liner-desktop\
 Нативный лёгкий десктоп-клиент без Electron/Chromium:
 ```text
 liner-desktop-rs\
-├── Cargo.toml                    # iced 0.13 (wgpu GPU + tiny-skia fallback, tokio, image, svg), reqwest 0.12, rodio 0.20, symphonia 0.5
-├── assets\fonts\                 # Встроенные шрифты sf_pro_{regular,medium,semibold,bold}.ttf
+├── Cargo.toml                    # Cargo workspace: vasyan (iced 0.13 UI) + crates/vasyan-core
+├── assets\                       # Встроенные шрифты sf_pro_*.ttf и logo.png
+├── crates\vasyan-core\           # UI-независимое ядро (готовность под GPUI/другие фронтенды)
+│   └── src\
+│       ├── lib.rs                # Экспорт модулей ядра (без зависимости от iced/wgpu)
+│       ├── api.rs                # HTTP-клиент к liner-worker (+ репорт loudnessDb, лирика)
+│       ├── innertube.rs          # Прямой YouTube Innertube (VISIONOS → ANDROID_VR → IOS), sw.js_data visitorData, 1MB probe
+│       ├── audio.rs              # 4-поточная чанковая загрузка googlevideo, потоковый декодер SymphoniaSource + WASAPI/cpal, BS.1770 loudness
+│       ├── cover.rs              # Платформо-независимая обработка обложек (160×160 скругление, 48×48 box-blur, RGB-акцент/фон)
+│       ├── models.rs             # Доменные модели треков/плейлистов/сессии/лирики
+│       ├── storage.rs            # Сессия/громкость/платформа (%APPDATA%\vasyan-rs) и кэш аудио (%LOCALAPPDATA%\vasyan-rs\cache)
+│       └── logger.rs             # Логирование в %APPDATA%\vasyan-rs\debug.log и секцию «Дебаг-лог» в Настройках
 └── src\
     ├── main.rs                   # Состояние приложения, горячие клавиши, безрамочное окно
     ├── player.rs                 # Управление очередью, воспроизведением, перемоткой и кэшем обложек
     ├── ui\                       # Дизайн-система «Atmospheric Monochrome Glass»
     │   ├── anim.rs               # UiAnimations: централизованный контроллер плавных hover/ambient/gradient/tab анимаций
     │   ├── theme.rs              # Токены LinerColors/LinerShapes, шрифты SF Pro, анимированные стили кнопок и стекла
-    │   ├── icons.rs              # Встроенные SVG-иконки
-    │   ├── ambient.rs            # Порт CoverAmbientExtractor (160×160 скругление + 48×48 box-blur/акцент)
+    │   ├── icons.rs              # Встроенные SVG-иконки и логотип (vasyan-core::cover)
+    │   ├── ambient.rs            # Тонкая обёртка iced над vasyan-core::cover
     │   └── components.rs         # atmospheric_backdrop, кастомный titlebar, cover_art, track_row
-    ├── views\                    # Модульные экраны (login, sidebar, home, search, library, queue, settings, player_bar, now_playing, queue_drawer, mini_player)
-    ├── api.rs                    # HTTP-клиент к liner-worker (+ репорт loudnessDb)
-    ├── innertube.rs              # Прямой YouTube Innertube (VISIONOS → ANDROID_VR → IOS), sw.js_data visitorData, 1MB probe
-    ├── audio.rs                  # 4-поточная чанковая загрузка googlevideo, потоковый декодер SymphoniaSource + WASAPI/cpal, BS.1770 loudness
-    ├── models.rs                 # Доменные модели треков/плейлистов/сессии
-    ├── storage.rs                # Сессия/громкость/платформа (%APPDATA%\vasyan-rs) и кэш аудио (%LOCALAPPDATA%\vasyan-rs\cache)
-    └── logger.rs                 # Логирование в %APPDATA%\vasyan-rs\debug.log и секцию «Дебаг-лог» в Настройках
+    └── views\                    # Модульные экраны (login, sidebar, home, search, library, queue, settings, player_bar, now_playing, queue_drawer, mini_player)
 ```
 
 ### Особенности `liner-desktop-rs`
