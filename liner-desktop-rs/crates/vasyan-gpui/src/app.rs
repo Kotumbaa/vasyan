@@ -5,8 +5,9 @@ use crate::theme::{self, DEFAULT_ACCENT, DEFAULT_BACKDROP, FONT_FAMILY};
 use crate::views::components::{self, TrackClickAction};
 use crate::views::{home, library, login, now_playing, player_bar, queue_drawer, search, settings, sidebar};
 use gpui::{
-    AnyElement, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, Pixels,
-    RenderImage, ScrollHandle, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
+    AnyElement, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Pixels,
+    RenderImage, ScrollHandle, Window, WindowControlArea, div, linear_color_stop, linear_gradient,
+    prelude::*, px,
 };
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -999,7 +1000,10 @@ impl Render for VasyanApp {
             return login::render(self, window, cx);
         }
 
-        let backdrop = theme::rgb_f32(self.backdrop_rgb, 0.48);
+        let backdrop = theme::rgb_f32(
+            theme::blend_rgb(theme::BASE_BG_RGB, self.backdrop_rgb, 0.45),
+            1.0,
+        );
         let main_content: AnyElement = if self.now_playing_open {
             now_playing::render(self, cx)
         } else {
@@ -1035,10 +1039,12 @@ impl Render for VasyanApp {
                     .px_1()
                     .flex()
                     .items_center()
-                    .justify_end()
-                    .on_mouse_down(MouseButton::Left, |_, window, _| {
-                        window.start_window_move();
-                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .h_full()
+                            .window_control_area(WindowControlArea::Drag),
+                    )
                     .child(components::titlebar_controls(window)),
             )
             // Center workspace: sidebar + main content + optional queue drawer

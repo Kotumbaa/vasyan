@@ -6,6 +6,7 @@ use std::sync::Arc;
 pub const FONT_FAMILY: &str = "SF Pro Display";
 
 pub const BASE_BG_HEX: u32 = 0x0D0F14;
+pub const BASE_BG_RGB: [f32; 3] = [13.0 / 255.0, 15.0 / 255.0, 20.0 / 255.0];
 
 pub const DEFAULT_ACCENT: [f32; 3] = [0.76, 0.78, 0.84];
 pub const DEFAULT_BACKDROP: [f32; 3] = [0.10, 0.12, 0.17];

@@ -1,7 +1,7 @@
 use crate::app::VasyanApp;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::components;
-use gpui::{AnyElement, Context, MouseButton, Window, div, img, prelude::*, px};
+use gpui::{AnyElement, Context, Window, WindowControlArea, div, img, prelude::*, px};
 
 pub fn render(app: &VasyanApp, window: &Window, cx: &Context<VasyanApp>) -> AnyElement {
     let accent = theme::rgb_f32(app.accent_rgb, 1.0);
@@ -17,13 +17,15 @@ pub fn render(app: &VasyanApp, window: &Window, cx: &Context<VasyanApp>) -> AnyE
             div()
                 .w_full()
                 .h(px(40.0))
-                .px_4()
+                .px_3()
                 .flex()
                 .items_center()
-                .justify_end()
-                .on_mouse_down(MouseButton::Left, |_, window, _| {
-                    window.start_window_move();
-                })
+                .child(
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .window_control_area(WindowControlArea::Drag),
+                )
                 .child(components::titlebar_controls(window)),
         )
         .child(

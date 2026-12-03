@@ -1,8 +1,8 @@
 use crate::app::VasyanApp;
 use crate::theme::{self, FONT_FAMILY};
 use gpui::{
-    AnyElement, Context, Hsla, MouseButton, RenderImage, SharedString, Window, div, img,
-    prelude::*, px,
+    AnyElement, Context, Hsla, MouseButton, RenderImage, SharedString, Window, WindowControlArea,
+    div, img, prelude::*, px,
 };
 use std::sync::Arc;
 use vasyan_core::models::Track;
@@ -24,20 +24,33 @@ pub fn titlebar_controls(window: &Window) -> AnyElement {
         .items_center()
         .gap_1()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(window_btn("win-min", "—", false, |_, window, _| {
-            window.minimize_window();
-        }))
+        .child(window_btn(
+            "win-min",
+            "—",
+            false,
+            WindowControlArea::Min,
+            |_, window, _| {
+                window.minimize_window();
+            },
+        ))
         .child(window_btn(
             "win-max",
             if is_maximized { "❐" } else { "□" },
             false,
+            WindowControlArea::Max,
             |_, window, _| {
                 window.zoom_window();
             },
         ))
-        .child(window_btn("win-close", "✕", true, |_, window, _| {
-            window.remove_window();
-        }))
+        .child(window_btn(
+            "win-close",
+            "✕",
+            true,
+            WindowControlArea::Close,
+            |_, window, _| {
+                window.remove_window();
+            },
+        ))
         .into_any_element()
 }
 
@@ -45,6 +58,7 @@ fn window_btn(
     id: &'static str,
     label: &'static str,
     is_close: bool,
+    area: WindowControlArea,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     let hover_bg = if is_close {
@@ -54,6 +68,7 @@ fn window_btn(
     };
     div()
         .id(id)
+        .window_control_area(area)
         .w(px(34.0))
         .h(px(28.0))
         .rounded_lg()
