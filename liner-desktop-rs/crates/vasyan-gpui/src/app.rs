@@ -296,13 +296,10 @@ impl VasyanApp {
         &mut self,
         key: u64,
         hovered: bool,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.hover.set(key, hovered, self.reduced_motion) {
-            if !self.reduced_motion {
-                window.request_animation_frame();
-            }
             cx.notify();
         }
     }
@@ -328,8 +325,8 @@ impl VasyanApp {
     }
 
     /// Runs strictly at the monitor's native VSync refresh rate (60Hz / 144Hz / 180Hz / 240Hz)
-    /// via `window.request_animation_frame()`, consuming 0 frames when idle.
-    fn step_frame_animations(&mut self, window: &mut Window) {
+    /// via `window.on_next_frame()`, consuming 0 frames when idle.
+    fn step_frame_animations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.has_active_animations() {
             self.was_animating = false;
             return;
@@ -383,7 +380,10 @@ impl VasyanApp {
 
         if self.has_active_animations() {
             self.was_animating = true;
-            window.request_animation_frame();
+            let entity = cx.entity().downgrade();
+            window.on_next_frame(move |_, cx| {
+                let _ = entity.update(cx, |_, cx| cx.notify());
+            });
         } else {
             self.was_animating = false;
         }
@@ -1302,7 +1302,7 @@ impl Focusable for VasyanApp {
 
 impl Render for VasyanApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.step_frame_animations(window);
+        self.step_frame_animations(window, cx);
 
         if !self.logged_in {
             return login::render(self, window, cx);

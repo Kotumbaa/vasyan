@@ -39,10 +39,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
         LibraryTab::Liked => div()
             .id("lib-liked-scroll")
             .track_scroll(&app.library_scroll.handle)
-            .on_scroll_wheel(cx.listener(|this, ev, window, cx| {
+            .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
                 cx.stop_propagation();
                 this.library_scroll.on_wheel(ev, this.reduced_motion);
-                window.request_animation_frame();
                 cx.notify();
             }))
             .flex_1()
@@ -135,10 +134,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         div()
                             .id("pl-tracks-scroll")
                             .track_scroll(&app.library_scroll.handle)
-                            .on_scroll_wheel(cx.listener(|this, ev, window, cx| {
+                            .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
                                 cx.stop_propagation();
                                 this.library_scroll.on_wheel(ev, this.reduced_motion);
-                                window.request_animation_frame();
                                 cx.notify();
                             }))
                             .flex_1()
@@ -173,10 +171,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 div()
                     .id("lib-playlists-scroll")
                     .track_scroll(&app.library_scroll.handle)
-                    .on_scroll_wheel(cx.listener(|this, ev, window, cx| {
+                    .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
                         cx.stop_propagation();
                         this.library_scroll.on_wheel(ev, this.reduced_motion);
-                        window.request_animation_frame();
                         cx.notify();
                     }))
                     .flex_1()

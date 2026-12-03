@@ -427,10 +427,9 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
     div()
         .id("home-scroll")
         .track_scroll(&app.home_scroll.handle)
-        .on_scroll_wheel(cx.listener(|this, ev, window, cx| {
+        .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
             cx.stop_propagation();
             this.home_scroll.on_wheel(ev, this.reduced_motion);
-            window.request_animation_frame();
             cx.notify();
         }))
         .size_full()

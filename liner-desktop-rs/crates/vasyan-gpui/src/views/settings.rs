@@ -14,10 +14,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     div()
         .id("settings-scroll")
         .track_scroll(&app.settings_scroll.handle)
-        .on_scroll_wheel(cx.listener(|this, ev, window, cx| {
+        .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
             cx.stop_propagation();
             this.settings_scroll.on_wheel(ev, this.reduced_motion);
-            window.request_animation_frame();
             cx.notify();
         }))
         .size_full()

@@ -51,10 +51,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
             div()
                 .id("search-scroll")
                 .track_scroll(&app.search_scroll.handle)
-                .on_scroll_wheel(cx.listener(|this, ev, window, cx| {
+                .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
                     cx.stop_propagation();
                     this.search_scroll.on_wheel(ev, this.reduced_motion);
-                    window.request_animation_frame();
                     cx.notify();
                 }))
                 .flex_1()
