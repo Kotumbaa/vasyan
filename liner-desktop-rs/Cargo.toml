@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/vasyan-core"]
+members = [".", "crates/vasyan-core", "crates/vasyan-gpui"]
 resolver = "2"
 
 [package]

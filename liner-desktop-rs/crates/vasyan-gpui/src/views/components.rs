@@ -1,0 +1,221 @@
+use crate::app::VasyanApp;
+use crate::theme::{self, FONT_FAMILY};
+use gpui::{
+    AnyElement, Context, Hsla, MouseButton, RenderImage, SharedString, Window, div, img,
+    prelude::*, px,
+};
+use std::sync::Arc;
+use vasyan_core::models::Track;
+
+#[derive(Clone, Copy)]
+pub enum TrackClickAction {
+    PlayIndexInQueue(usize),
+    PlayPopular(usize),
+    PlayLiked(usize),
+    PlayPlaylist(usize),
+    PlaySearch(usize),
+    PlayMix(usize, usize),
+}
+
+pub fn titlebar_controls(window: &Window) -> AnyElement {
+    let is_maximized = window.is_maximized();
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(window_btn("win-min", "—", false, |_, window, _| {
+            window.minimize_window();
+        }))
+        .child(window_btn(
+            "win-max",
+            if is_maximized { "❐" } else { "□" },
+            false,
+            |_, window, _| {
+                window.zoom_window();
+            },
+        ))
+        .child(window_btn("win-close", "✕", true, |_, window, _| {
+            window.remove_window();
+        }))
+        .into_any_element()
+}
+
+fn window_btn(
+    id: &'static str,
+    label: &'static str,
+    is_close: bool,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    let hover_bg = if is_close {
+        theme::hex_alpha(0xD94848, 0.85)
+    } else {
+        theme::hex_alpha(0xFFFFFF, 0.12)
+    };
+    div()
+        .id(id)
+        .w(px(34.0))
+        .h(px(28.0))
+        .rounded_lg()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_xs()
+        .font_family(FONT_FAMILY)
+        .text_color(theme::text_secondary())
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg).text_color(theme::text_primary()))
+        .on_click(on_click)
+        .child(label)
+}
+
+pub fn render_cover(
+    cover: Option<Arc<RenderImage>>,
+    size_px: f32,
+    rounding_px: f32,
+) -> AnyElement {
+    match cover {
+        Some(render_img) => img(render_img)
+            .w(px(size_px))
+            .h(px(size_px))
+            .rounded(px(rounding_px))
+            .flex_none()
+            .into_any_element(),
+        None => div()
+            .w(px(size_px))
+            .h(px(size_px))
+            .rounded(px(rounding_px))
+            .bg(theme::surface_elevated(0.75))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_xs()
+            .text_color(theme::text_muted())
+            .child("♪")
+            .into_any_element(),
+    }
+}
+
+pub fn render_track_row(
+    app: &VasyanApp,
+    track: &Track,
+    row_id: String,
+    action: TrackClickAction,
+    accent: Hsla,
+    cx: &Context<VasyanApp>,
+) -> AnyElement {
+    let is_active = app
+        .current_track()
+        .map(|t| t.id == track.id)
+        .unwrap_or(false);
+    let is_liked = app.liked_ids.contains(&track.id);
+    let cover = app.cover_for_track(track);
+    let track_id_for_like = track.id.clone();
+
+    let row_bg = if is_active {
+        accent.opacity(0.18)
+    } else {
+        theme::hex_alpha(0xFFFFFF, 0.0)
+    };
+    let hover_bg = if is_active {
+        accent.opacity(0.24)
+    } else {
+        theme::hex_alpha(0xFFFFFF, 0.07)
+    };
+
+    let title_color = if is_active {
+        accent
+    } else {
+        theme::text_primary()
+    };
+
+    let dur_text = if track.duration_ms > 0 {
+        theme::format_duration(track.duration_ms)
+    } else {
+        String::new()
+    };
+
+    div()
+        .id(SharedString::from(row_id.clone()))
+        .w_full()
+        .px_3()
+        .py_2()
+        .rounded_xl()
+        .bg(row_bg)
+        .hover(move |s| s.bg(hover_bg))
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .gap_3()
+        .font_family(FONT_FAMILY)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.handle_track_click(action, cx);
+        }))
+        .child(render_cover(cover, 44.0, 10.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(title_color)
+                        .line_clamp(2)
+                        .child(track.title.clone()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::text_secondary())
+                        .line_clamp(1)
+                        .child(track.artist_names()),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .flex_none()
+                .child(
+                    div()
+                        .id(SharedString::from(format!("{row_id}-like")))
+                        .w(px(30.0))
+                        .h(px(30.0))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_sm()
+                        .cursor_pointer()
+                        .text_color(if is_liked {
+                            accent
+                        } else {
+                            theme::text_muted()
+                        })
+                        .hover(|s| s.bg(theme::hex_alpha(0xFFFFFF, 0.10)))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.toggle_like(track_id_for_like.clone(), cx);
+                        }))
+                        .child(if is_liked { "♥" } else { "♡" }),
+                )
+                .when(!dur_text.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .w(px(42.0))
+                            .text_right()
+                            .text_xs()
+                            .text_color(theme::text_muted())
+                            .child(dur_text),
+                    )
+                }),
+        )
+        .into_any_element()
+}

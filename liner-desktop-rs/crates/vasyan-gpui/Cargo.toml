@@ -1,0 +1,13 @@
+[package]
+name = "vasyan-gpui"
+version = "0.1.0"
+edition = "2024"
+description = "vasyan native desktop music player (Rust + GPUI + vasyan-core)"
+
+[dependencies]
+vasyan-core = { path = "../vasyan-core" }
+gpui = "0.2.2"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+smallvec = "1"
+anyhow = "1"

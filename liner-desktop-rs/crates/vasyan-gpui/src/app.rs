@@ -1,0 +1,1070 @@
+use crate::input::SimpleInput;
+use crate::playback;
+use crate::runtime;
+use crate::theme::{self, DEFAULT_ACCENT, DEFAULT_BACKDROP, FONT_FAMILY};
+use crate::views::components::{self, TrackClickAction};
+use crate::views::{home, library, login, now_playing, player_bar, queue_drawer, search, settings, sidebar};
+use gpui::{
+    AnyElement, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, Pixels,
+    RenderImage, ScrollHandle, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
+};
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+use vasyan_core::api::LinerApi;
+use vasyan_core::audio::{effective_audio_volume, play_from_source, ActiveStreamSource, AudioEngine};
+use vasyan_core::cover::{build_rounded_rgba, process_cover_bytes, COVER_SIZE};
+use vasyan_core::logger;
+use vasyan_core::models::{DailyMixItem, LyricLine, Track, UserPlaylist};
+use vasyan_core::storage::{self, AppSettings};
+
+const LOGO_PNG: &[u8] = include_bytes!("../../../assets/logo.png");
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Home,
+    Search,
+    Library,
+    Settings,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LibraryTab {
+    Liked,
+    Playlists,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RepeatMode {
+    Off,
+    All,
+    One,
+}
+
+pub struct VasyanApp {
+    pub api: LinerApi,
+    pub audio: AudioEngine,
+    pub focus_handle: FocusHandle,
+    pub logged_in: bool,
+    pub login_loading: bool,
+    pub login_error: Option<String>,
+    pub email_input: Entity<SimpleInput>,
+    pub password_input: Entity<SimpleInput>,
+    pub search_input: Entity<SimpleInput>,
+
+    pub page: Page,
+    pub library_tab: LibraryTab,
+    pub now_playing_open: bool,
+    pub queue_open: bool,
+
+    pub wave_vibe: String,
+    pub wave_loading: bool,
+    pub is_wave_active: bool,
+    pub wave_refilling: bool,
+
+    pub home_loading: bool,
+    pub home_error: Option<String>,
+    pub popular: Vec<Track>,
+    pub mixes: Vec<DailyMixItem>,
+
+    pub search_loading: bool,
+    pub search_error: Option<String>,
+    pub search_results: Vec<Track>,
+
+    pub library_loading: bool,
+    pub liked_tracks: Vec<Track>,
+    pub liked_ids: HashSet<String>,
+    pub playlists: Vec<UserPlaylist>,
+    pub selected_playlist: Option<UserPlaylist>,
+    pub playlist_tracks: Vec<Track>,
+    pub playlist_loading: bool,
+
+    pub queue: Vec<Track>,
+    pub original_queue: Vec<Track>,
+    pub current_index: Option<usize>,
+    pub is_playing: bool,
+    pub is_buffering: bool,
+    pub is_shuffled: bool,
+    pub repeat_mode: RepeatMode,
+    pub position_ms: u64,
+    pub duration_ms: u64,
+    pub volume: f32,
+    pub current_norm_gain: f32,
+    pub preferred_platform: String,
+    pub cache_max_mb: u64,
+    pub active_stream: Option<ActiveStreamSource>,
+    pub stream_source_label: String,
+    pub loudness_map: HashMap<String, f32>,
+
+    pub lyrics_track_id: Option<String>,
+    pub lyrics_lines: Vec<LyricLine>,
+    pub lyrics_loading: bool,
+    pub lyrics_error: Option<String>,
+    pub lyrics_scroll: ScrollHandle,
+    pub last_scrolled_lyric: Option<usize>,
+
+    pub logo_image: Option<Arc<RenderImage>>,
+    pub cover_cache: HashMap<String, Arc<RenderImage>>,
+    pub cover_loading: HashSet<String>,
+    pub cover_ambient: HashMap<String, ([f32; 3], [f32; 3])>,
+    pub accent_rgb: [f32; 3],
+    pub target_accent_rgb: [f32; 3],
+    pub backdrop_rgb: [f32; 3],
+    pub target_backdrop_rgb: [f32; 3],
+
+    pub seek_bar_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub vol_bar_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
+impl VasyanApp {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let _ = runtime::tokio_runtime();
+        let settings = storage::load_settings();
+        let session = storage::load_session();
+        let logged_in = session.is_some();
+        let api = LinerApi::new(session);
+        let audio = AudioEngine::new();
+        let loudness_map = storage::load_loudness_map();
+
+        let logo_image = build_rounded_rgba(LOGO_PNG, 96, 0.24)
+            .and_then(|rgba| theme::rgba_to_render_image(rgba, 96, 96));
+
+        let weak_for_login = cx.entity().downgrade();
+        let email_input = cx.new(|cx| SimpleInput::new(cx, "Email", false));
+        let password_input = cx.new(|cx| {
+            SimpleInput::new(cx, "Пароль", true).on_submit(move |_, _, cx| {
+                let _ = weak_for_login.update(cx, |app, cx| app.submit_login(cx));
+            })
+        });
+
+        let weak_for_search = cx.entity().downgrade();
+        let search_input = cx.new(|cx| {
+            SimpleInput::new(cx, "Поиск треков и артистов...", false).on_submit(
+                move |_, _, cx| {
+                    let _ = weak_for_search.update(cx, |app, cx| app.submit_search(cx));
+                },
+            )
+        });
+
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle);
+
+        let mut app = Self {
+            api,
+            audio,
+            focus_handle,
+            logged_in,
+            login_loading: false,
+            login_error: None,
+            email_input,
+            password_input,
+            search_input,
+            page: Page::Home,
+            library_tab: LibraryTab::Liked,
+            now_playing_open: false,
+            queue_open: false,
+            wave_vibe: settings.wave_vibe,
+            wave_loading: false,
+            is_wave_active: false,
+            wave_refilling: false,
+            home_loading: false,
+            home_error: None,
+            popular: Vec::new(),
+            mixes: Vec::new(),
+            search_loading: false,
+            search_error: None,
+            search_results: Vec::new(),
+            library_loading: false,
+            liked_tracks: Vec::new(),
+            liked_ids: HashSet::new(),
+            playlists: Vec::new(),
+            selected_playlist: None,
+            playlist_tracks: Vec::new(),
+            playlist_loading: false,
+            queue: Vec::new(),
+            original_queue: Vec::new(),
+            current_index: None,
+            is_playing: false,
+            is_buffering: false,
+            is_shuffled: false,
+            repeat_mode: RepeatMode::Off,
+            position_ms: 0,
+            duration_ms: 0,
+            volume: settings.volume.clamp(0.0, 1.0),
+            current_norm_gain: 0.90,
+            preferred_platform: settings.preferred_platform,
+            cache_max_mb: settings.cache_max_mb,
+            active_stream: None,
+            stream_source_label: String::new(),
+            loudness_map,
+            lyrics_track_id: None,
+            lyrics_lines: Vec::new(),
+            lyrics_loading: false,
+            lyrics_error: None,
+            lyrics_scroll: ScrollHandle::new(),
+            last_scrolled_lyric: None,
+            logo_image,
+            cover_cache: HashMap::new(),
+            cover_loading: HashSet::new(),
+            cover_ambient: HashMap::new(),
+            accent_rgb: DEFAULT_ACCENT,
+            target_accent_rgb: DEFAULT_ACCENT,
+            backdrop_rgb: DEFAULT_BACKDROP,
+            target_backdrop_rgb: DEFAULT_BACKDROP,
+            seek_bar_bounds: Rc::new(Cell::new(None)),
+            vol_bar_bounds: Rc::new(Cell::new(None)),
+        };
+
+        app.start_ticker(cx);
+        if app.logged_in {
+            app.load_initial_data(cx);
+        }
+        app
+    }
+
+    fn start_ticker(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(120))
+                    .await;
+                let keep_going = this.update(cx, |app, cx| {
+                    let mut changed = false;
+
+                    // Плавная интерполяция цветов фона и акцента
+                    let d_acc = (app.accent_rgb[0] - app.target_accent_rgb[0]).abs()
+                        + (app.accent_rgb[1] - app.target_accent_rgb[1]).abs()
+                        + (app.accent_rgb[2] - app.target_accent_rgb[2]).abs();
+                    if d_acc > 0.002 {
+                        app.accent_rgb = theme::blend_rgb(app.accent_rgb, app.target_accent_rgb, 0.14);
+                        app.backdrop_rgb =
+                            theme::blend_rgb(app.backdrop_rgb, app.target_backdrop_rgb, 0.14);
+                        changed = true;
+                    }
+
+                    if app.is_playing && !app.is_buffering {
+                        let pos = app.audio.position_ms();
+                        if pos != app.position_ms {
+                            app.position_ms = pos;
+                            changed = true;
+                        }
+                        if app.now_playing_open {
+                            if let Some(ix) = now_playing::active_lyric_index(app) {
+                                if app.last_scrolled_lyric != Some(ix) {
+                                    app.last_scrolled_lyric = Some(ix);
+                                    app.lyrics_scroll.scroll_to_item(ix);
+                                    changed = true;
+                                }
+                            }
+                        }
+                        if app.audio.take_finished() {
+                            app.on_track_finished(cx);
+                            changed = true;
+                        }
+                    }
+
+                    if changed {
+                        cx.notify();
+                    }
+                });
+                if keep_going.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn current_track(&self) -> Option<&Track> {
+        self.current_index.and_then(|i| self.queue.get(i))
+    }
+
+    pub fn cover_for_track(&self, track: &Track) -> Option<Arc<RenderImage>> {
+        track
+            .cover
+            .as_ref()
+            .and_then(|c| c.url.as_deref())
+            .and_then(|u| self.cover_cache.get(u).cloned())
+    }
+
+    fn sync_ambient(&mut self) {
+        let (acc, back) = self
+            .current_track()
+            .and_then(|t| t.cover.as_ref())
+            .and_then(|c| c.url.as_deref())
+            .and_then(|u| self.cover_ambient.get(u).copied())
+            .unwrap_or((DEFAULT_ACCENT, DEFAULT_BACKDROP));
+        self.target_accent_rgb = acc;
+        self.target_backdrop_rgb = back;
+    }
+
+    fn save_settings(&self) {
+        storage::save_settings(&AppSettings {
+            volume: self.volume,
+            wave_vibe: self.wave_vibe.clone(),
+            preferred_platform: self.preferred_platform.clone(),
+            cache_max_mb: self.cache_max_mb,
+        });
+    }
+
+    pub fn submit_login(&mut self, cx: &mut Context<Self>) {
+        if self.login_loading {
+            return;
+        }
+        let email = self.email_input.read(cx).value.trim().to_string();
+        let password = self.password_input.read(cx).value.clone();
+        if email.is_empty() || password.is_empty() {
+            self.login_error = Some("Введите email и пароль".to_string());
+            cx.notify();
+            return;
+        }
+        self.login_loading = true;
+        self.login_error = None;
+        cx.notify();
+
+        let api = self.api.clone();
+        cx.spawn(async move |this, cx| {
+            let res = runtime::run_tokio(async move { api.login(email, password).await }).await;
+            let _ = this.update(cx, |app, cx| {
+                app.login_loading = false;
+                match res {
+                    Ok(session) => {
+                        storage::save_session(Some(&session));
+                        app.logged_in = true;
+                        app.login_error = None;
+                        app.load_initial_data(cx);
+                    }
+                    Err(e) => {
+                        app.login_error = Some(e);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn logout(&mut self, cx: &mut Context<Self>) {
+        self.audio.stop();
+        self.is_playing = false;
+        self.is_buffering = false;
+        self.current_index = None;
+        self.queue.clear();
+        self.original_queue.clear();
+        self.active_stream = None;
+        self.logged_in = false;
+        self.now_playing_open = false;
+        self.queue_open = false;
+        storage::save_session(None);
+        let api = self.api.clone();
+        cx.spawn(async move |_, _| {
+            runtime::run_tokio(async move { api.logout().await }).await;
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn load_initial_data(&mut self, cx: &mut Context<Self>) {
+        self.home_loading = true;
+        self.home_error = None;
+        self.library_loading = true;
+        let api = self.api.clone();
+
+        cx.spawn(async move |this, cx| {
+            let (pop, mixes, liked, playlists) = runtime::run_tokio(async move {
+                tokio::join!(
+                    api.get_popular(),
+                    api.get_daily_mixes(),
+                    api.list_liked_tracks(),
+                    api.list_playlists()
+                )
+            })
+            .await;
+
+            let _ = this.update(cx, |app, cx| {
+                app.home_loading = false;
+                app.library_loading = false;
+                match pop {
+                    Ok(tracks) => app.popular = tracks,
+                    Err(e) => app.home_error = Some(e),
+                }
+                if let Ok(m) = mixes {
+                    app.mixes = m;
+                }
+                if let Ok(l) = liked {
+                    app.liked_ids = l.iter().map(|t| t.id.clone()).collect();
+                    app.liked_tracks = l;
+                }
+                if let Ok(p) = playlists {
+                    app.playlists = p;
+                }
+                app.enqueue_missing_covers(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn enqueue_missing_covers(&mut self, cx: &mut Context<Self>) {
+        let mut urls = Vec::new();
+        for t in self
+            .queue
+            .iter()
+            .chain(self.popular.iter())
+            .chain(self.liked_tracks.iter())
+            .chain(self.playlist_tracks.iter())
+            .chain(self.search_results.iter())
+            .chain(self.mixes.iter().flat_map(|m| m.tracks.iter()))
+        {
+            if let Some(url) = t.cover.as_ref().and_then(|c| c.url.as_ref()) {
+                if !url.is_empty()
+                    && !self.cover_cache.contains_key(url)
+                    && !self.cover_loading.contains(url)
+                {
+                    urls.push(url.clone());
+                    if urls.len() >= 28 {
+                        break;
+                    }
+                }
+            }
+        }
+
+        for url in urls {
+            self.cover_loading.insert(url.clone());
+            let api = self.api.clone();
+            cx.spawn(async move |this, cx| {
+                let processed = runtime::run_tokio(async move {
+                    let bytes = api.fetch_image_bytes(&url).await.ok()?;
+                    tokio::task::spawn_blocking(move || process_cover_bytes(&bytes))
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|p| (url, p))
+                })
+                .await;
+
+                if let Some((u, p)) = processed {
+                    let _ = this.update(cx, |app, cx| {
+                        app.cover_loading.remove(&u);
+                        if let Some(img) =
+                            theme::rgba_to_render_image(p.rounded_rgba, COVER_SIZE, COVER_SIZE)
+                        {
+                            app.cover_cache.insert(u.clone(), img);
+                        }
+                        app.cover_ambient
+                            .insert(u, (p.accent_rgb, p.backdrop_rgb));
+                        app.sync_ambient();
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
+        }
+    }
+
+    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.page = page;
+        self.now_playing_open = false;
+        cx.notify();
+    }
+
+    pub fn set_library_tab(&mut self, tab: LibraryTab, cx: &mut Context<Self>) {
+        self.library_tab = tab;
+        cx.notify();
+    }
+
+    pub fn toggle_now_playing(&mut self, cx: &mut Context<Self>) {
+        if self.current_track().is_none() {
+            return;
+        }
+        self.now_playing_open = !self.now_playing_open;
+        if self.now_playing_open {
+            self.load_lyrics_for_current(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn close_now_playing(&mut self, cx: &mut Context<Self>) {
+        self.now_playing_open = false;
+        cx.notify();
+    }
+
+    pub fn toggle_queue(&mut self, cx: &mut Context<Self>) {
+        self.queue_open = !self.queue_open;
+        cx.notify();
+    }
+
+    pub fn set_wave_vibe(&mut self, vibe: String, cx: &mut Context<Self>) {
+        self.wave_vibe = vibe;
+        self.save_settings();
+        if self.is_wave_active {
+            self.start_wave(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    pub fn set_preferred_platform(&mut self, platform: String, cx: &mut Context<Self>) {
+        self.preferred_platform = platform;
+        self.save_settings();
+        cx.notify();
+    }
+
+    pub fn start_wave(&mut self, cx: &mut Context<Self>) {
+        if self.wave_loading {
+            return;
+        }
+        self.wave_loading = true;
+        cx.notify();
+        let api = self.api.clone();
+        let vibe = self.wave_vibe.clone();
+        cx.spawn(async move |this, cx| {
+            let res = runtime::run_tokio(async move { api.get_my_wave(&vibe, vec![]).await }).await;
+            let _ = this.update(cx, |app, cx| {
+                app.wave_loading = false;
+                if let Ok(tracks) = res {
+                    if !tracks.is_empty() {
+                        app.is_wave_active = true;
+                        app.is_shuffled = false;
+                        app.original_queue = tracks.clone();
+                        app.queue = tracks;
+                        app.enqueue_missing_covers(cx);
+                        app.play_index(0, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn maybe_refill_wave(&mut self, index: usize, cx: &mut Context<Self>) {
+        if !self.is_wave_active
+            || self.wave_refilling
+            || self.queue.len().saturating_sub(index + 1) > 3
+        {
+            return;
+        }
+        self.wave_refilling = true;
+        let start = self.queue.len().saturating_sub(150);
+        let exclude_ids: Vec<String> = self.queue[start..].iter().map(|t| t.id.clone()).collect();
+        let api = self.api.clone();
+        let vibe = self.wave_vibe.clone();
+        cx.spawn(async move |this, cx| {
+            let res =
+                runtime::run_tokio(async move { api.get_my_wave(&vibe, exclude_ids).await }).await;
+            let _ = this.update(cx, |app, cx| {
+                app.wave_refilling = false;
+                if let Ok(more) = res {
+                    let existing: HashSet<String> =
+                        app.queue.iter().map(|t| t.id.clone()).collect();
+                    for t in more {
+                        if !existing.contains(&t.id) {
+                            app.queue.push(t);
+                        }
+                    }
+                    app.enqueue_missing_covers(cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn submit_search(&mut self, cx: &mut Context<Self>) {
+        let query = self.search_input.read(cx).value.trim().to_string();
+        if query.is_empty() {
+            return;
+        }
+        self.search_loading = true;
+        self.search_error = None;
+        cx.notify();
+
+        let api = self.api.clone();
+        cx.spawn(async move |this, cx| {
+            let res = runtime::run_tokio(async move { api.search_tracks(&query).await }).await;
+            let _ = this.update(cx, |app, cx| {
+                app.search_loading = false;
+                match res {
+                    Ok(items) => {
+                        app.search_results = items;
+                        app.enqueue_missing_covers(cx);
+                    }
+                    Err(e) => app.search_error = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn open_playlist(&mut self, playlist: UserPlaylist, cx: &mut Context<Self>) {
+        let pid = playlist.id.clone();
+        self.selected_playlist = Some(playlist);
+        self.playlist_tracks.clear();
+        self.playlist_loading = true;
+        cx.notify();
+
+        let api = self.api.clone();
+        cx.spawn(async move |this, cx| {
+            let res =
+                runtime::run_tokio(async move { api.get_playlist_tracks(&pid).await }).await;
+            let _ = this.update(cx, |app, cx| {
+                app.playlist_loading = false;
+                if let Ok(tracks) = res {
+                    app.playlist_tracks = tracks;
+                    app.enqueue_missing_covers(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn close_playlist(&mut self, cx: &mut Context<Self>) {
+        self.selected_playlist = None;
+        self.playlist_tracks.clear();
+        cx.notify();
+    }
+
+    pub fn toggle_like(&mut self, track_id: String, cx: &mut Context<Self>) {
+        let Some(track) = self.find_track_by_id(&track_id) else {
+            return;
+        };
+        let was_liked = self.liked_ids.contains(&track_id);
+        if was_liked {
+            self.liked_ids.remove(&track_id);
+            self.liked_tracks.retain(|t| t.id != track_id);
+        } else {
+            self.liked_ids.insert(track_id.clone());
+            if !self.liked_tracks.iter().any(|t| t.id == track_id) {
+                self.liked_tracks.insert(0, track.clone());
+            }
+        }
+        cx.notify();
+
+        let api = self.api.clone();
+        cx.spawn(async move |this, cx| {
+            let res = runtime::run_tokio(async move {
+                if was_liked {
+                    api.unlike_track(&track.id).await
+                } else {
+                    api.like_track(&track).await
+                }
+            })
+            .await;
+            if res.is_err() {
+                let _ = this.update(cx, |app, cx| {
+                    if was_liked {
+                        app.liked_ids.insert(track_id);
+                    } else {
+                        app.liked_ids.remove(&track_id);
+                        app.liked_tracks.retain(|t| t.id != track_id);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn find_track_by_id(&self, track_id: &str) -> Option<Track> {
+        self.queue
+            .iter()
+            .chain(self.popular.iter())
+            .chain(self.liked_tracks.iter())
+            .chain(self.playlist_tracks.iter())
+            .chain(self.search_results.iter())
+            .chain(self.mixes.iter().flat_map(|m| m.tracks.iter()))
+            .find(|t| t.id == track_id)
+            .cloned()
+    }
+
+    pub fn handle_track_click(&mut self, action: TrackClickAction, cx: &mut Context<Self>) {
+        match action {
+            TrackClickAction::PlayIndexInQueue(idx) => {
+                self.play_index(idx, cx);
+            }
+            TrackClickAction::PlayPopular(idx) => {
+                self.play_list(self.popular.clone(), idx, cx);
+            }
+            TrackClickAction::PlayLiked(idx) => {
+                self.play_list(self.liked_tracks.clone(), idx, cx);
+            }
+            TrackClickAction::PlayPlaylist(idx) => {
+                self.play_list(self.playlist_tracks.clone(), idx, cx);
+            }
+            TrackClickAction::PlaySearch(idx) => {
+                self.play_list(self.search_results.clone(), idx, cx);
+            }
+            TrackClickAction::PlayMix(mix_idx, idx) => {
+                if let Some(mix) = self.mixes.get(mix_idx) {
+                    self.play_list(mix.tracks.clone(), idx, cx);
+                }
+            }
+        }
+    }
+
+    fn play_list(&mut self, tracks: Vec<Track>, idx: usize, cx: &mut Context<Self>) {
+        if tracks.is_empty() {
+            return;
+        }
+        self.is_wave_active = false;
+        self.wave_refilling = false;
+        self.is_shuffled = false;
+        self.original_queue = tracks.clone();
+        let target = idx.min(tracks.len() - 1);
+        self.queue = tracks;
+        self.play_index(target, cx);
+    }
+
+    pub fn play_index(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(track) = self.queue.get(index).cloned() else {
+            return;
+        };
+        self.current_index = Some(index);
+        self.is_buffering = true;
+        self.is_playing = false;
+        self.position_ms = 0;
+        self.duration_ms = track.duration_ms;
+        self.active_stream = None;
+        self.lyrics_track_id = None;
+        self.lyrics_lines.clear();
+        self.lyrics_loading = false;
+        self.lyrics_error = None;
+        self.last_scrolled_lyric = None;
+        self.sync_ambient();
+        if self.now_playing_open {
+            self.load_lyrics_for_current(cx);
+        }
+        self.maybe_refill_wave(index, cx);
+        cx.notify();
+
+        let epoch = self.audio.next_epoch();
+        let api = self.api.clone();
+        let engine = self.audio.clone();
+        let user_vol = self.volume;
+        let preferred_platform = self.preferred_platform.clone();
+        let cache_max_mb = self.cache_max_mb;
+        let known_loudness = self.loudness_map.get(&track.id).copied();
+
+        cx.spawn(async move |this, cx| {
+            let outcome = runtime::run_tokio(playback::resolve_and_play_track(
+                api,
+                engine,
+                track,
+                epoch,
+                user_vol,
+                preferred_platform,
+                cache_max_mb,
+                known_loudness,
+            ))
+            .await;
+
+            let _ = this.update(cx, |app, cx| {
+                if app.audio.current_epoch() != outcome.epoch {
+                    return;
+                }
+                app.is_buffering = false;
+                if let Some(db) = outcome.measured_loudness {
+                    app.loudness_map.insert(outcome.track_id.clone(), db);
+                    let snapshot = app.loudness_map.clone();
+                    runtime::tokio_runtime().spawn_blocking(move || {
+                        storage::save_loudness_map(&snapshot);
+                    });
+                }
+                match outcome.result {
+                    Ok(()) => {
+                        app.is_playing = true;
+                        app.current_norm_gain = outcome.norm_gain;
+                        app.duration_ms = outcome.duration_ms;
+                        app.stream_source_label = outcome.source_label;
+                        app.active_stream = outcome.active_stream;
+                    }
+                    Err(e) => {
+                        logger::log("gpui-player", format!("Playback error: {e}"));
+                        app.is_playing = false;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn load_lyrics_for_current(&mut self, cx: &mut Context<Self>) {
+        let Some(track) = self.current_track().cloned() else {
+            return;
+        };
+        if self.lyrics_track_id.as_deref() == Some(track.id.as_str())
+            && (!self.lyrics_lines.is_empty()
+                || self.lyrics_loading
+                || self.lyrics_error.is_some())
+        {
+            return;
+        }
+        let track_id = track.id.clone();
+        self.lyrics_track_id = Some(track_id.clone());
+        self.lyrics_lines.clear();
+        self.lyrics_loading = true;
+        self.lyrics_error = None;
+        let api = self.api.clone();
+
+        cx.spawn(async move |this, cx| {
+            let res = runtime::run_tokio(async move { api.search_lyrics(&track).await }).await;
+            let _ = this.update(cx, |app, cx| {
+                if app.lyrics_track_id.as_deref() != Some(track_id.as_str()) {
+                    return;
+                }
+                app.lyrics_loading = false;
+                match res {
+                    Ok(lines) => app.lyrics_lines = lines,
+                    Err(e) => app.lyrics_error = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn toggle_play_pause(&mut self, cx: &mut Context<Self>) {
+        if self.current_track().is_none() {
+            return;
+        }
+        if self.is_playing {
+            self.audio.pause();
+            self.is_playing = false;
+        } else {
+            self.audio.resume();
+            self.is_playing = true;
+        }
+        cx.notify();
+    }
+
+    pub fn next_track(&mut self, cx: &mut Context<Self>) {
+        if self.queue.is_empty() {
+            return;
+        }
+        let next = match self.current_index {
+            Some(i) if i + 1 < self.queue.len() => Some(i + 1),
+            Some(_) if self.repeat_mode == RepeatMode::All => Some(0),
+            None => Some(0),
+            _ => None,
+        };
+        if let Some(idx) = next {
+            self.play_index(idx, cx);
+        }
+    }
+
+    pub fn prev_track(&mut self, cx: &mut Context<Self>) {
+        if self.position_ms > 3000 {
+            self.seek_to(0, cx);
+            return;
+        }
+        if let Some(i) = self.current_index {
+            if i > 0 {
+                self.play_index(i - 1, cx);
+            } else {
+                self.seek_to(0, cx);
+            }
+        }
+    }
+
+    fn on_track_finished(&mut self, cx: &mut Context<Self>) {
+        if self.repeat_mode == RepeatMode::One {
+            if let Some(idx) = self.current_index {
+                self.play_index(idx, cx);
+                return;
+            }
+        }
+        if let Some(i) = self.current_index {
+            if i + 1 < self.queue.len() {
+                self.play_index(i + 1, cx);
+                return;
+            }
+            if self.repeat_mode == RepeatMode::All && !self.queue.is_empty() {
+                self.play_index(0, cx);
+                return;
+            }
+        }
+        self.is_playing = false;
+        self.position_ms = 0;
+    }
+
+    pub fn seek_to(&mut self, target_ms: u64, cx: &mut Context<Self>) {
+        self.position_ms = target_ms;
+        if let Some(src) = self.active_stream.clone() {
+            let epoch = self.audio.next_epoch();
+            self.is_buffering = true;
+            let api = self.api.clone();
+            let engine = self.audio.clone();
+            let effective_vol = effective_audio_volume(self.volume, self.current_norm_gain);
+            cx.spawn(async move |this, cx| {
+                let res = runtime::run_tokio(async move {
+                    play_from_source(
+                        api.http().clone(),
+                        engine,
+                        &src,
+                        epoch,
+                        target_ms,
+                        effective_vol,
+                    )
+                    .await
+                })
+                .await;
+                let _ = this.update(cx, |app, cx| {
+                    if app.audio.current_epoch() == epoch {
+                        app.is_buffering = false;
+                        app.is_playing = res.is_ok();
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    pub fn set_volume(&mut self, vol: f32, cx: &mut Context<Self>) {
+        self.volume = vol.clamp(0.0, 1.0);
+        let eff = effective_audio_volume(self.volume, self.current_norm_gain);
+        self.audio.set_volume(eff);
+        self.save_settings();
+        cx.notify();
+    }
+
+    pub fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
+        if self.queue.len() <= 1 {
+            return;
+        }
+        let current_id = self.current_track().map(|t| t.id.clone());
+        self.is_shuffled = !self.is_shuffled;
+        if self.is_shuffled {
+            let mut rest: Vec<Track> = self
+                .queue
+                .iter()
+                .filter(|t| Some(&t.id) != current_id.as_ref())
+                .cloned()
+                .collect();
+            let mut seed = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.subsec_nanos() as u64)
+                .unwrap_or(42);
+            for i in (1..rest.len()).rev() {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let j = (seed as usize) % (i + 1);
+                rest.swap(i, j);
+            }
+            if let Some(cur) = self.current_track().cloned() {
+                rest.insert(0, cur);
+                self.current_index = Some(0);
+            }
+            self.queue = rest;
+        } else {
+            self.queue = self.original_queue.clone();
+            if let Some(id) = current_id {
+                self.current_index = self.queue.iter().position(|t| t.id == id);
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn cycle_repeat(&mut self, cx: &mut Context<Self>) {
+        self.repeat_mode = match self.repeat_mode {
+            RepeatMode::Off => RepeatMode::All,
+            RepeatMode::All => RepeatMode::One,
+            RepeatMode::One => RepeatMode::Off,
+        };
+        cx.notify();
+    }
+
+    fn handle_key_down(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if ev.keystroke.key == "space" && self.logged_in {
+            self.toggle_play_pause(cx);
+        }
+    }
+}
+
+impl Focusable for VasyanApp {
+    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for VasyanApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.logged_in {
+            return login::render(self, window, cx);
+        }
+
+        let backdrop = theme::rgb_f32(self.backdrop_rgb, 0.48);
+        let main_content: AnyElement = if self.now_playing_open {
+            now_playing::render(self, cx)
+        } else {
+            match self.page {
+                Page::Home => home::render(self, cx),
+                Page::Search => search::render(self, cx),
+                Page::Library => library::render(self, cx),
+                Page::Settings => settings::render(self, cx),
+            }
+        };
+
+        div()
+            .id("vasyan-root")
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::handle_key_down))
+            .size_full()
+            .bg(linear_gradient(
+                145.0,
+                linear_color_stop(backdrop, 0.0),
+                linear_color_stop(theme::base_bg(), 0.72),
+            ))
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .font_family(FONT_FAMILY)
+            // Top window drag & controls bar
+            .child(
+                div()
+                    .w_full()
+                    .h(px(30.0))
+                    .flex_none()
+                    .px_1()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .on_mouse_down(MouseButton::Left, |_, window, _| {
+                        window.start_window_move();
+                    })
+                    .child(components::titlebar_controls(window)),
+            )
+            // Center workspace: sidebar + main content + optional queue drawer
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .gap_3()
+                    .child(sidebar::render(self, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .h_full()
+                            .min_w_0()
+                            .min_h_0()
+                            .rounded_2xl()
+                            .bg(theme::surface_glass(0.45))
+                            .p_5()
+                            .child(main_content),
+                    )
+                    .when(self.queue_open, |el| el.child(queue_drawer::render(self, cx))),
+            )
+            // Bottom player bar
+            .child(player_bar::render(self, cx))
+            .into_any_element()
+    }
+}

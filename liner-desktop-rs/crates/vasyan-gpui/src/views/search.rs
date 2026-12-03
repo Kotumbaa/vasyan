@@ -1,0 +1,97 @@
+use crate::app::VasyanApp;
+use crate::theme::{self, FONT_FAMILY};
+use crate::views::components::{self, TrackClickAction};
+use gpui::{AnyElement, Context, div, prelude::*, px};
+
+pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
+    let accent = theme::rgb_f32(app.accent_rgb, 1.0);
+
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .font_family(FONT_FAMILY)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2p5()
+                .child(div().flex_1().child(app.search_input.clone()))
+                .child(
+                    div()
+                        .id("search-submit-btn")
+                        .px_4()
+                        .h(px(42.0))
+                        .rounded_xl()
+                        .bg(accent.opacity(0.28))
+                        .hover(|s| s.bg(accent.opacity(0.38)))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme::text_primary())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.submit_search(cx);
+                        }))
+                        .child("Найти"),
+                ),
+        )
+        .child(
+            div()
+                .id("search-scroll")
+                .flex_1()
+                .w_full()
+                .overflow_y_scroll()
+                .pr_2()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .when(app.search_loading, |el| {
+                    el.child(
+                        div()
+                            .py_6()
+                            .text_sm()
+                            .text_color(theme::text_secondary())
+                            .child("Поиск треков..."),
+                    )
+                })
+                .when_some(app.search_error.as_ref(), |el, err| {
+                    el.child(
+                        div()
+                            .px_3()
+                            .py_2()
+                            .rounded_xl()
+                            .bg(theme::hex_alpha(0xE05252, 0.16))
+                            .text_xs()
+                            .text_color(theme::hex_alpha(0xFF9A9A, 1.0))
+                            .child(err.clone()),
+                    )
+                })
+                .when(
+                    !app.search_loading && app.search_results.is_empty() && app.search_error.is_none(),
+                    |el| {
+                        el.child(
+                            div()
+                                .py_8()
+                                .text_sm()
+                                .text_color(theme::text_muted())
+                                .child("Введите название трека или имя артиста и нажмите Enter"),
+                        )
+                    },
+                )
+                .children(app.search_results.iter().enumerate().map(|(idx, track)| {
+                    components::render_track_row(
+                        app,
+                        track,
+                        format!("search-{idx}"),
+                        TrackClickAction::PlaySearch(idx),
+                        accent,
+                        cx,
+                    )
+                })),
+        )
+        .into_any_element()
+}

@@ -1,0 +1,84 @@
+use crate::app::VasyanApp;
+use crate::theme::{self, FONT_FAMILY};
+use crate::views::components::{self, TrackClickAction};
+use gpui::{AnyElement, Context, div, prelude::*, px};
+
+pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
+    let accent = theme::rgb_f32(app.accent_rgb, 1.0);
+
+    div()
+        .w(px(280.0))
+        .h_full()
+        .flex_none()
+        .rounded_2xl()
+        .bg(theme::surface_glass(0.84))
+        .p_3()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .font_family(FONT_FAMILY)
+        .child(
+            div()
+                .px_1()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme::text_primary())
+                        .child(format!("Очередь ({})", app.queue.len())),
+                )
+                .child(
+                    div()
+                        .id("queue-close-btn")
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .rounded_full()
+                        .hover(|s| s.bg(theme::hex_alpha(0xFFFFFF, 0.10)))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .text_color(theme::text_secondary())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toggle_queue(cx);
+                        }))
+                        .child("✕"),
+                ),
+        )
+        .child(
+            div()
+                .id("queue-scroll")
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_y_scroll()
+                .pr_1()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .when(app.queue.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .py_6()
+                            .text_xs()
+                            .text_color(theme::text_muted())
+                            .child("Очередь пуста"),
+                    )
+                })
+                .children(app.queue.iter().enumerate().map(|(idx, track)| {
+                    components::render_track_row(
+                        app,
+                        track,
+                        format!("q-{idx}"),
+                        TrackClickAction::PlayIndexInQueue(idx),
+                        accent,
+                        cx,
+                    )
+                })),
+        )
+        .into_any_element()
+}

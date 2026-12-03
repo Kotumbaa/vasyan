@@ -43,11 +43,11 @@ liner-desktop\
 Нативный лёгкий десктоп-клиент без Electron/Chromium:
 ```text
 liner-desktop-rs\
-├── Cargo.toml                    # Cargo workspace: vasyan (iced 0.13 UI) + crates/vasyan-core
+├── Cargo.toml                    # Cargo workspace: vasyan (iced 0.13 UI), crates/vasyan-core, crates/vasyan-gpui
 ├── assets\                       # Встроенные шрифты sf_pro_*.ttf и logo.png
-├── crates\vasyan-core\           # UI-независимое ядро (готовность под GPUI/другие фронтенды)
+├── crates\vasyan-core\           # UI-независимое ядро (общее для iced и GPUI фронтендов)
 │   └── src\
-│       ├── lib.rs                # Экспорт модулей ядра (без зависимости от iced/wgpu)
+│       ├── lib.rs                # Экспорт модулей ядра (без зависимости от iced/wgpu/gpui)
 │       ├── api.rs                # HTTP-клиент к liner-worker (+ репорт loudnessDb, лирика)
 │       ├── innertube.rs          # Прямой YouTube Innertube (VISIONOS → ANDROID_VR → IOS), sw.js_data visitorData, 1MB probe
 │       ├── audio.rs              # 4-поточная чанковая загрузка googlevideo, потоковый декодер SymphoniaSource + WASAPI/cpal, BS.1770 loudness
@@ -55,6 +55,15 @@ liner-desktop-rs\
 │       ├── models.rs             # Доменные модели треков/плейлистов/сессии/лирики
 │       ├── storage.rs            # Сессия/громкость/платформа (%APPDATA%\vasyan-rs) и кэш аудио (%LOCALAPPDATA%\vasyan-rs\cache)
 │       └── logger.rs             # Логирование в %APPDATA%\vasyan-rs\debug.log и секцию «Дебаг-лог» в Настройках
+├── crates\vasyan-gpui\           # Новый фронтенд на GPUI 0.2.2 поверх vasyan-core
+│   └── src\
+│       ├── main.rs               # Точка входа, регистрация шрифтов SF Pro, окно с прозрачным titlebar
+│       ├── runtime.rs            # Мост к Tokio-рантайму для async-вызовов vasyan-core
+│       ├── playback.rs           # Резолв и воспроизведение треков (кэш, YouTube, SoundCloud relay)
+│       ├── theme.rs              # Палитра «Atmospheric Monochrome Glass» и конвертация RGBA → RenderImage
+│       ├── input.rs              # Лёгкий SimpleInput (кириллица, маска пароля, Ctrl+V)
+│       ├── app.rs                # VasyanApp: состояние, тикер позиции/цветов, очередь, шорткаты
+│       └── views\                # Модульные экраны (login, sidebar, home, search, library, now_playing, queue_drawer, settings, player_bar)
 └── src\
     ├── main.rs                   # Состояние приложения, горячие клавиши, безрамочное окно
     ├── player.rs                 # Управление очередью, воспроизведением, перемоткой и кэшем обложек
