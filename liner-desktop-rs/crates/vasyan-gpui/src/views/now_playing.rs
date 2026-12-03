@@ -49,8 +49,8 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
 
     // Responsive cover & column sizing for 1080p vs 2K/4K fullscreen
     let is_wide = viewport_w >= 1500.0;
-    let cover_size = if is_wide { 360.0 } else { 290.0 };
-    let left_col_w = if is_wide { 390.0 } else { 310.0 };
+    let cover_size = if is_wide { 360.0 } else { 270.0 };
+    let left_col_w = if is_wide { 390.0 } else { 290.0 };
 
     let back_hk = motion::hover_key("np-back-btn");
     let back_h = app.hover_val(back_hk);
@@ -107,11 +107,11 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
             div()
                 .flex_1()
                 .min_h_0()
+                .min_w_0()
                 .w_full()
                 .flex()
-                .gap_12()
+                .gap_10()
                 .items_center()
-                .justify_center()
                 .child(
                     div()
                         .w(px(left_col_w))
@@ -219,6 +219,7 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .max_w(px(680.0))
                         .h_full()
                         .min_h_0()
@@ -237,6 +238,7 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                                 }))
                                 .flex_1()
                                 .min_h_0()
+                                .min_w_0()
                                 .w_full()
                                 .overflow_y_scroll()
                                 .pr_3()
@@ -253,12 +255,20 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                                     )
                                 })
                                 .when_some(app.lyrics_error.as_ref(), |el, err| {
+                                    let friendly = if err.contains("404")
+                                        || err.contains("LYRICS_NOT_FOUND")
+                                        || err.to_lowercase().contains("not found")
+                                    {
+                                        "Текст песни не найден"
+                                    } else {
+                                        "Не удалось загрузить текст песни"
+                                    };
                                     el.child(
                                         div()
                                             .py_8()
                                             .text_base()
                                             .text_color(theme::text_muted())
-                                            .child(err.clone()),
+                                            .child(friendly),
                                     )
                                 })
                                 .when(

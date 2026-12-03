@@ -166,16 +166,20 @@ impl VasyanApp {
         let weak_for_login = cx.entity().downgrade();
         let email_input = cx.new(|cx| SimpleInput::new(cx, "Email", false));
         let password_input = cx.new(|cx| {
-            SimpleInput::new(cx, "Пароль", true).on_submit(move |_, _, cx| {
-                let _ = weak_for_login.update(cx, |app, cx| app.submit_login(cx));
+            SimpleInput::new(cx, "Пароль", true).on_submit(move |pw, _, cx| {
+                let password = pw.to_string();
+                let _ = weak_for_login
+                    .update(cx, |app, cx| app.submit_login_with_password(password, cx));
             })
         });
 
         let weak_for_search = cx.entity().downgrade();
         let search_input = cx.new(|cx| {
             SimpleInput::new(cx, "Поиск треков и артистов...", false).on_submit(
-                move |_, _, cx| {
-                    let _ = weak_for_search.update(cx, |app, cx| app.submit_search(cx));
+                move |q, _, cx| {
+                    let query = q.to_string();
+                    let _ = weak_for_search
+                        .update(cx, |app, cx| app.submit_search_query(query, cx));
                 },
             )
         });
@@ -514,11 +518,15 @@ impl VasyanApp {
     }
 
     pub fn submit_login(&mut self, cx: &mut Context<Self>) {
+        let password = self.password_input.read(cx).value.clone();
+        self.submit_login_with_password(password, cx);
+    }
+
+    pub fn submit_login_with_password(&mut self, password: String, cx: &mut Context<Self>) {
         if self.login_loading {
             return;
         }
         let email = self.email_input.read(cx).value.trim().to_string();
-        let password = self.password_input.read(cx).value.clone();
         if email.is_empty() || password.is_empty() {
             self.login_error = Some("Введите email и пароль".to_string());
             cx.notify();
@@ -820,7 +828,12 @@ impl VasyanApp {
     }
 
     pub fn submit_search(&mut self, cx: &mut Context<Self>) {
-        let query = self.search_input.read(cx).value.trim().to_string();
+        let query = self.search_input.read(cx).value.clone();
+        self.submit_search_query(query, cx);
+    }
+
+    pub fn submit_search_query(&mut self, raw_query: String, cx: &mut Context<Self>) {
+        let query = raw_query.trim().to_string();
         if query.is_empty() {
             return;
         }
