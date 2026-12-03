@@ -11,9 +11,9 @@ mod imp {
     unsafe extern "system" {
         fn GetActiveWindow() -> *mut c_void;
         fn IsZoomed(hwnd: *mut c_void) -> i32;
-        fn ShowWindow(hwnd: *mut c_void, cmd_show: i32) -> i32;
+        fn ShowWindowAsync(hwnd: *mut c_void, cmd_show: i32) -> i32;
         fn ReleaseCapture() -> i32;
-        fn SendMessageW(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize) -> isize;
+        fn PostMessageW(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize) -> i32;
     }
 
     pub fn toggle_maximize() {
@@ -23,9 +23,9 @@ mod imp {
                 return;
             }
             if IsZoomed(hwnd) != 0 {
-                ShowWindow(hwnd, SW_RESTORE);
+                ShowWindowAsync(hwnd, SW_RESTORE);
             } else {
-                ShowWindow(hwnd, SW_MAXIMIZE);
+                ShowWindowAsync(hwnd, SW_MAXIMIZE);
             }
         }
     }
@@ -37,7 +37,9 @@ mod imp {
                 return;
             }
             ReleaseCapture();
-            SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+            // Must be async (PostMessageW, never SendMessageW) to avoid re-entering
+            // GPUI's window_procedure while App's RefCell is mutably borrowed.
+            PostMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
         }
     }
 }
