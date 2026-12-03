@@ -22,8 +22,11 @@ pub const VOLUME_MUTE: &str = "icons/volume_mute.svg";
 pub const LYRICS: &str = "icons/lyrics.svg";
 pub const MUSIC_NOTE: &str = "icons/music_note.svg";
 pub const CHEVRON_LEFT: &str = "icons/chevron_left.svg";
+pub const WAVE: &str = "icons/wave.svg";
+pub const FIRE: &str = "icons/fire.svg";
 pub const WIN_MIN: &str = "icons/win_min.svg";
 pub const WIN_MAX: &str = "icons/win_max.svg";
+pub const WIN_RESTORE: &str = "icons/win_restore.svg";
 pub const WIN_CLOSE: &str = "icons/win_close.svg";
 
 pub struct IconAssets;
@@ -51,8 +54,11 @@ impl AssetSource for IconAssets {
             LYRICS => Some(br#"<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5 7H19M5 12H15M5 17H12" stroke="white" stroke-width="1.8" stroke-linecap="round"/><circle cx="17.5" cy="16.5" r="2.2" stroke="white" stroke-width="1.7"/></svg>"#),
             MUSIC_NOTE => Some(br#"<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M10 16.5V6.5L19 4.5V14.5" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7.5" cy="16.5" r="2.5" stroke="white" stroke-width="1.8"/><circle cx="16.5" cy="14.5" r="2.5" stroke="white" stroke-width="1.8"/></svg>"#),
             CHEVRON_LEFT => Some(br#"<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M15 6L9 12L15 18" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"#),
+            WAVE => Some(br#"<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 13C5.2 9 7.8 9 10 13C12.2 17 14.8 17 17 13C18.5 10.3 20 10.3 21 12M3 8.5C5.2 4.5 7.8 4.5 10 8.5C12.2 12.5 14.8 12.5 17 8.5C18.5 5.8 20 5.8 21 7.5M3 17.5C5.2 13.5 7.8 13.5 10 17.5C12.2 21.5 14.8 21.5 17 17.5C18.5 14.8 20 14.8 21 16.5" stroke="white" stroke-width="1.8" stroke-linecap="round"/></svg>"#),
+            FIRE => Some(br#"<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M12.5 3C12.5 3 17.5 6.8 17.5 12.2C17.5 16.1 14.9 19.5 11.8 19.5C8.5 19.5 6.5 16.9 6.5 13.8C6.5 11.4 7.8 9.2 9.2 8C9.2 8 9 10.6 10.8 11.2C10.5 8.2 12.5 3 12.5 3Z" stroke="white" stroke-width="1.8" stroke-linejoin="round"/></svg>"#),
             WIN_MIN => Some(br#"<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M6 12H18" stroke="white" stroke-width="1.7" stroke-linecap="round"/></svg>"#),
             WIN_MAX => Some(br#"<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="6.5" y="6.5" width="11" height="11" rx="1.8" stroke="white" stroke-width="1.7"/></svg>"#),
+            WIN_RESTORE => Some(br#"<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="5.5" y="8.5" width="9.5" height="9.5" rx="1.5" stroke="white" stroke-width="1.6"/><path d="M9 8.5V7C9 6.17 9.67 5.5 10.5 5.5H17C17.83 5.5 18.5 6.17 18.5 7V13.5C18.5 14.33 17.83 15 17 15H15" stroke="white" stroke-width="1.6" stroke-linecap="round"/></svg>"#),
             WIN_CLOSE => Some(br#"<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M7 7L17 17M17 7L7 17" stroke="white" stroke-width="1.8" stroke-linecap="round"/></svg>"#),
             _ => None,
         };

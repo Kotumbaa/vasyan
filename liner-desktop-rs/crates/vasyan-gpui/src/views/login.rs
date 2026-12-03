@@ -1,7 +1,8 @@
 use crate::app::VasyanApp;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::components;
-use gpui::{AnyElement, Context, Window, WindowControlArea, div, img, prelude::*, px};
+use crate::win32_window;
+use gpui::{AnyElement, Context, MouseButton, Window, WindowControlArea, div, img, prelude::*, px};
 
 pub fn render(app: &VasyanApp, window: &Window, cx: &Context<VasyanApp>) -> AnyElement {
     let accent = theme::rgb_f32(app.accent_rgb, 1.0);
@@ -16,17 +17,26 @@ pub fn render(app: &VasyanApp, window: &Window, cx: &Context<VasyanApp>) -> AnyE
         .child(
             div()
                 .w_full()
-                .h(px(40.0))
+                .h(px(36.0))
                 .px_3()
                 .flex()
                 .items_center()
                 .child(
                     div()
+                        .id("login-titlebar-drag")
                         .flex_1()
                         .h_full()
-                        .window_control_area(WindowControlArea::Drag),
+                        .window_control_area(WindowControlArea::Drag)
+                        .on_mouse_down(MouseButton::Left, |ev, _, cx| {
+                            cx.stop_propagation();
+                            if ev.click_count >= 2 {
+                                win32_window::toggle_maximize();
+                            } else {
+                                win32_window::start_drag();
+                            }
+                        }),
                 )
-                .child(components::titlebar_controls(window)),
+                .child(components::titlebar_controls(app, window, cx)),
         )
         .child(
             div()

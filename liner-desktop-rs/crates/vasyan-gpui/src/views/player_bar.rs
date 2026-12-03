@@ -20,14 +20,29 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let seek_bounds_cell = app.seek_bar_bounds.clone();
     let vol_bounds_cell = app.vol_bar_bounds.clone();
 
-    let seek_thumb_x = app
-        .seek_bar_bounds
-        .get()
-        .map(|b| (f32::from(b.size.width) * progress - 6.0).clamp(0.0, (f32::from(b.size.width) - 12.0).max(0.0)));
-    let vol_thumb_x = app
-        .vol_bar_bounds
-        .get()
-        .map(|b| (f32::from(b.size.width) * app.volume - 5.5).clamp(0.0, (f32::from(b.size.width) - 11.0).max(0.0)));
+    let seek_hk = motion::hover_key("seek-bar");
+    let seek_h = if app.dragging_seek {
+        1.0
+    } else {
+        app.hover_val(seek_hk)
+    };
+    let vol_hk = motion::hover_key("volume-bar");
+    let vol_h = if app.dragging_vol {
+        1.0
+    } else {
+        app.hover_val(vol_hk)
+    };
+    let play_hk = motion::hover_key("btn-play-pause");
+    let play_h = app.hover_val(play_hk);
+
+    let seek_thumb_x = app.seek_bar_bounds.get().map(|b| {
+        (f32::from(b.size.width) * progress - 6.0)
+            .clamp(0.0, (f32::from(b.size.width) - 12.0).max(0.0))
+    });
+    let vol_thumb_x = app.vol_bar_bounds.get().map(|b| {
+        (f32::from(b.size.width) * app.volume - 5.5)
+            .clamp(0.0, (f32::from(b.size.width) - 11.0).max(0.0))
+    });
 
     div()
         .w_full()
@@ -58,6 +73,10 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             && is_liked
                             && app.last_liked_track_id.as_deref() == Some(track.id.as_str());
                         let like_gen = app.like_anim_gen;
+                        let info_hk = motion::hover_key("player-track-info");
+                        let info_h = app.hover_val(info_hk);
+                        let like_hk = motion::hover_key("player-like-btn");
+                        let like_h = app.hover_val(like_hk);
                         div()
                             .w_full()
                             .flex()
@@ -71,12 +90,15 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                     .px_1p5()
                                     .py_1()
                                     .rounded_xl()
-                                    .hover(|s| s.bg(theme::hex_alpha(0xFFFFFF, 0.07)))
+                                    .bg(theme::hex_alpha(0xFFFFFF, 0.08 * info_h))
                                     .active(|s| s.opacity(0.82))
                                     .cursor_pointer()
                                     .flex()
                                     .items_center()
                                     .gap_2p5()
+                                    .on_hover(cx.listener(move |this, hovered, window, cx| {
+                                        this.set_hover(info_hk, *hovered, window, cx);
+                                    }))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.toggle_now_playing(cx);
                                     }))
@@ -142,12 +164,15 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                     .w(px(32.0))
                                     .h(px(32.0))
                                     .rounded_full()
+                                    .bg(theme::hex_alpha(0xFFFFFF, 0.11 * like_h))
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(theme::hex_alpha(0xFFFFFF, 0.10)))
                                     .active(|s| s.opacity(0.70))
+                                    .on_hover(cx.listener(move |this, hovered, window, cx| {
+                                        this.set_hover(like_hk, *hovered, window, cx);
+                                    }))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.toggle_like(track_id.clone(), cx);
                                     }))
@@ -161,6 +186,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                             16.0,
                                             if is_liked {
                                                 accent
+                                            } else if like_h > 0.3 {
+                                                theme::text_primary()
                                             } else {
                                                 theme::text_muted()
                                             },
@@ -193,7 +220,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
         .child(
             div()
                 .flex_1()
-                .max_w(px(520.0))
+                .max_w(px(540.0))
                 .flex()
                 .flex_col()
                 .items_center()
@@ -204,23 +231,27 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .items_center()
                         .gap_3()
                         .child(ctrl_btn(
+                            app,
                             "btn-shuffle",
                             icons::SHUFFLE,
                             16.0,
                             app.is_shuffled,
                             true,
                             accent,
+                            cx,
                             cx.listener(|this, _, _, cx| {
                                 this.toggle_shuffle(cx);
                             }),
                         ))
                         .child(ctrl_btn(
+                            app,
                             "btn-prev",
                             icons::PREV,
                             17.0,
                             false,
                             false,
                             accent,
+                            cx,
                             cx.listener(|this, _, _, cx| {
                                 this.prev_track(cx);
                             }),
@@ -231,16 +262,16 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 .w(px(38.0))
                                 .h(px(38.0))
                                 .rounded_full()
-                                .bg(theme::text_primary())
+                                .bg(theme::text_primary().opacity(1.0 - 0.10 * play_h))
                                 .text_color(theme::base_bg())
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_sm()
-                                .font_weight(gpui::FontWeight::BOLD)
                                 .cursor_pointer()
-                                .hover(|s| s.opacity(0.90))
                                 .active(|s| s.opacity(0.78))
+                                .on_hover(cx.listener(move |this, hovered, window, cx| {
+                                    this.set_hover(play_hk, *hovered, window, cx);
+                                }))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.toggle_play_pause(cx);
                                 }))
@@ -289,17 +320,20 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 }),
                         )
                         .child(ctrl_btn(
+                            app,
                             "btn-next",
                             icons::NEXT,
                             17.0,
                             false,
                             false,
                             accent,
+                            cx,
                             cx.listener(|this, _, _, cx| {
                                 this.next_track(cx);
                             }),
                         ))
                         .child(ctrl_btn(
+                            app,
                             "btn-repeat",
                             match app.repeat_mode {
                                 RepeatMode::One => icons::REPEAT_ONE,
@@ -309,6 +343,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             app.repeat_mode != RepeatMode::Off,
                             true,
                             accent,
+                            cx,
                             cx.listener(|this, _, _, cx| {
                                 this.cycle_repeat(cx);
                             }),
@@ -335,13 +370,15 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .child(
                             div()
                                 .id("seek-bar")
-                                .group("seek-bar")
                                 .flex_1()
                                 .h(px(18.0))
                                 .flex()
                                 .items_center()
                                 .cursor_pointer()
                                 .relative()
+                                .on_hover(cx.listener(move |this, hovered, window, cx| {
+                                    this.set_hover(seek_hk, *hovered, window, cx);
+                                }))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
@@ -353,10 +390,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 .child(
                                     div()
                                         .w_full()
-                                        .h(px(if app.dragging_seek { 6.0 } else { 4.0 }))
-                                        .group_hover("seek-bar", |s| s.h(px(6.0)))
+                                        .h(px(4.0 + 2.0 * seek_h))
                                         .rounded_full()
-                                        .bg(theme::hex_alpha(0xFFFFFF, 0.14))
+                                        .bg(theme::hex_alpha(0xFFFFFF, 0.14 + 0.06 * seek_h))
                                         .overflow_hidden()
                                         .child(
                                             div()
@@ -367,18 +403,19 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                         ),
                                 )
                                 .when_some(seek_thumb_x, |el, tx| {
-                                    el.child(
-                                        div()
-                                            .absolute()
-                                            .left(px(tx))
-                                            .top(px(3.0))
-                                            .w(px(12.0))
-                                            .h(px(12.0))
-                                            .rounded_full()
-                                            .bg(theme::text_primary())
-                                            .opacity(if app.dragging_seek { 1.0 } else { 0.0 })
-                                            .group_hover("seek-bar", |s| s.opacity(1.0)),
-                                    )
+                                    el.when(seek_h > 0.02, |el| {
+                                        el.child(
+                                            div()
+                                                .absolute()
+                                                .left(px(tx))
+                                                .top(px(3.0))
+                                                .w(px(12.0))
+                                                .h(px(12.0))
+                                                .rounded_full()
+                                                .bg(theme::text_primary())
+                                                .opacity(seek_h),
+                                        )
+                                    })
                                 })
                                 .child(
                                     canvas(
@@ -410,23 +447,27 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .justify_end()
                 .gap_2p5()
                 .child(ctrl_btn(
+                    app,
                     "btn-lyrics",
                     icons::LYRICS,
                     16.0,
                     app.now_playing_open,
                     true,
                     accent,
+                    cx,
                     cx.listener(|this, _, _, cx| {
                         this.toggle_now_playing(cx);
                     }),
                 ))
                 .child(ctrl_btn(
+                    app,
                     "btn-queue-bar",
                     icons::QUEUE,
                     16.0,
                     app.queue_open,
                     true,
                     accent,
+                    cx,
                     cx.listener(|this, _, _, cx| {
                         this.toggle_queue(cx);
                     }),
@@ -443,13 +484,15 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .child(
                     div()
                         .id("volume-bar")
-                        .group("vol-bar")
                         .w(px(86.0))
                         .h(px(18.0))
                         .flex()
                         .items_center()
                         .cursor_pointer()
                         .relative()
+                        .on_hover(cx.listener(move |this, hovered, window, cx| {
+                            this.set_hover(vol_hk, *hovered, window, cx);
+                        }))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
@@ -461,10 +504,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .child(
                             div()
                                 .w_full()
-                                .h(px(if app.dragging_vol { 6.0 } else { 4.0 }))
-                                .group_hover("vol-bar", |s| s.h(px(6.0)))
+                                .h(px(4.0 + 2.0 * vol_h))
                                 .rounded_full()
-                                .bg(theme::hex_alpha(0xFFFFFF, 0.14))
+                                .bg(theme::hex_alpha(0xFFFFFF, 0.14 + 0.06 * vol_h))
                                 .overflow_hidden()
                                 .child(
                                     div()
@@ -475,18 +517,19 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 ),
                         )
                         .when_some(vol_thumb_x, |el, tx| {
-                            el.child(
-                                div()
-                                    .absolute()
-                                    .left(px(tx))
-                                    .top(px(3.5))
-                                    .w(px(11.0))
-                                    .h(px(11.0))
-                                    .rounded_full()
-                                    .bg(theme::text_primary())
-                                    .opacity(if app.dragging_vol { 1.0 } else { 0.0 })
-                                    .group_hover("vol-bar", |s| s.opacity(1.0)),
-                            )
+                            el.when(vol_h > 0.02, |el| {
+                                el.child(
+                                    div()
+                                        .absolute()
+                                        .left(px(tx))
+                                        .top(px(3.5))
+                                        .w(px(11.0))
+                                        .h(px(11.0))
+                                        .rounded_full()
+                                        .bg(theme::text_primary())
+                                        .opacity(vol_h),
+                                )
+                            })
                         })
                         .child(
                             canvas(
@@ -517,25 +560,29 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
 
 #[allow(clippy::too_many_arguments)]
 fn ctrl_btn(
+    app: &VasyanApp,
     id: &'static str,
     icon_path: &'static str,
     icon_size: f32,
     active: bool,
     show_dot: bool,
     accent: gpui::Hsla,
+    cx: &Context<VasyanApp>,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
+    let hk = motion::hover_key(id);
+    let h = app.hover_val(hk);
+    let bg = if active {
+        accent.opacity(0.20 + 0.08 * h)
+    } else {
+        theme::hex_alpha(0xFFFFFF, 0.11 * h)
+    };
     div()
         .id(id)
         .w(px(34.0))
         .h(px(34.0))
         .rounded_full()
-        .bg(if active {
-            accent.opacity(0.20)
-        } else {
-            theme::hex_alpha(0xFFFFFF, 0.0)
-        })
-        .hover(|s| s.bg(theme::hex_alpha(0xFFFFFF, 0.10)))
+        .bg(bg)
         .active(|s| s.bg(theme::hex_alpha(0xFFFFFF, 0.16)).opacity(0.78))
         .cursor_pointer()
         .flex()
@@ -543,12 +590,17 @@ fn ctrl_btn(
         .items_center()
         .justify_center()
         .gap(px(2.0))
+        .on_hover(cx.listener(move |this, hovered, window, cx| {
+            this.set_hover(hk, *hovered, window, cx);
+        }))
         .on_click(on_click)
         .child(icons::icon(
             icon_path,
             icon_size,
             if active {
                 accent
+            } else if h > 0.35 {
+                theme::text_primary()
             } else {
                 theme::text_secondary()
             },

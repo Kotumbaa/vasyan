@@ -1,13 +1,18 @@
 use crate::app::VasyanApp;
+use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::components::{self, TrackClickAction};
 use gpui::{AnyElement, Context, div, prelude::*, px};
 
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let accent = theme::rgb_f32(app.accent_rgb, 1.0);
+    let btn_hk = motion::hover_key("search-submit-btn");
+    let btn_h = app.hover_val(btn_hk);
 
     div()
         .size_full()
+        .max_w(px(1160.0))
+        .mx_auto()
         .flex()
         .flex_col()
         .gap_4()
@@ -24,8 +29,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .px_4()
                         .h(px(42.0))
                         .rounded_xl()
-                        .bg(accent.opacity(0.28))
-                        .hover(|s| s.bg(accent.opacity(0.38)))
+                        .bg(accent.opacity(0.28 + 0.14 * btn_h))
+                        .active(|s| s.opacity(0.78))
                         .cursor_pointer()
                         .flex()
                         .items_center()
@@ -33,6 +38,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .text_sm()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme::text_primary())
+                        .on_hover(cx.listener(move |this, hovered, window, cx| {
+                            this.set_hover(btn_hk, *hovered, window, cx);
+                        }))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.submit_search(cx);
                         }))
@@ -43,10 +51,10 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
             div()
                 .id("search-scroll")
                 .track_scroll(&app.search_scroll.handle)
-                .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
+                .on_scroll_wheel(cx.listener(|this, ev, window, cx| {
                     cx.stop_propagation();
                     this.search_scroll.on_wheel(ev, this.reduced_motion);
-                    this.wake_ticker();
+                    window.request_animation_frame();
                     cx.notify();
                 }))
                 .flex_1()
@@ -78,7 +86,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                     )
                 })
                 .when(
-                    !app.search_loading && app.search_results.is_empty() && app.search_error.is_none(),
+                    !app.search_loading
+                        && app.search_results.is_empty()
+                        && app.search_error.is_none(),
                     |el| {
                         el.child(
                             div()

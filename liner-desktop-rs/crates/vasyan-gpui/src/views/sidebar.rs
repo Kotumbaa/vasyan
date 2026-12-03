@@ -1,5 +1,6 @@
 use crate::app::{Page, VasyanApp};
 use crate::icons;
+use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
 use gpui::{AnyElement, Context, Hsla, SharedString, div, img, prelude::*, px};
 
@@ -8,12 +9,12 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let queue_len = app.queue.len();
 
     div()
-        .w(px(196.0))
+        .w(px(184.0))
         .h_full()
         .flex_none()
         .rounded_2xl()
         .bg(theme::surface_glass(0.72))
-        .p_3()
+        .p_2p5()
         .flex()
         .flex_col()
         .justify_between()
@@ -47,39 +48,46 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .flex_col()
                         .gap_1()
                         .child(nav_item(
+                            app,
                             "nav-home",
                             "Главная",
                             icons::HOME,
-                            app.page == Page::Home,
+                            app.page == Page::Home && !app.now_playing_open,
                             accent,
                             None,
+                            cx,
                             cx.listener(|this, _, _, cx| {
                                 this.set_page(Page::Home, cx);
                             }),
                         ))
                         .child(nav_item(
+                            app,
                             "nav-search",
                             "Поиск",
                             icons::SEARCH,
-                            app.page == Page::Search,
+                            app.page == Page::Search && !app.now_playing_open,
                             accent,
                             None,
+                            cx,
                             cx.listener(|this, _, _, cx| {
                                 this.set_page(Page::Search, cx);
                             }),
                         ))
                         .child(nav_item(
+                            app,
                             "nav-library",
                             "Медиатека",
                             icons::LIBRARY,
-                            app.page == Page::Library,
+                            app.page == Page::Library && !app.now_playing_open,
                             accent,
                             None,
+                            cx,
                             cx.listener(|this, _, _, cx| {
                                 this.set_page(Page::Library, cx);
                             }),
                         ))
                         .child(nav_item(
+                            app,
                             "nav-queue",
                             "Очередь",
                             icons::QUEUE,
@@ -90,6 +98,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             } else {
                                 None
                             },
+                            cx,
                             cx.listener(|this, _, _, cx| {
                                 this.toggle_queue(cx);
                             }),
@@ -102,23 +111,27 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .flex_col()
                 .gap_1()
                 .child(nav_item(
+                    app,
                     "nav-settings",
                     "Настройки",
                     icons::SETTINGS,
-                    app.page == Page::Settings,
+                    app.page == Page::Settings && !app.now_playing_open,
                     accent,
                     None,
+                    cx,
                     cx.listener(|this, _, _, cx| {
                         this.set_page(Page::Settings, cx);
                     }),
                 ))
                 .child(nav_item(
+                    app,
                     "nav-logout",
                     "Выйти",
                     icons::LOGOUT,
                     false,
                     accent,
                     None,
+                    cx,
                     cx.listener(|this, _, _, cx| {
                         this.logout(cx);
                     }),
@@ -129,23 +142,22 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
 
 #[allow(clippy::too_many_arguments)]
 fn nav_item(
+    app: &VasyanApp,
     id: &'static str,
     label: &'static str,
     icon_path: &'static str,
     active: bool,
     accent: Hsla,
     badge: Option<String>,
+    cx: &Context<VasyanApp>,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
+    let hk = motion::hover_key(id);
+    let h = app.hover_val(hk);
     let bg = if active {
-        accent.opacity(0.22)
+        accent.opacity(0.22 + 0.08 * h)
     } else {
-        theme::hex_alpha(0xFFFFFF, 0.0)
-    };
-    let hover_bg = if active {
-        accent.opacity(0.28)
-    } else {
-        theme::hex_alpha(0xFFFFFF, 0.07)
+        theme::hex_alpha(0xFFFFFF, 0.08 * h)
     };
 
     div()
@@ -155,12 +167,14 @@ fn nav_item(
         .px_3()
         .rounded_xl()
         .bg(bg)
-        .hover(move |s| s.bg(hover_bg))
         .active(|s| s.opacity(0.78))
         .cursor_pointer()
         .flex()
         .items_center()
         .justify_between()
+        .on_hover(cx.listener(move |this, hovered, window, cx| {
+            this.set_hover(hk, *hovered, window, cx);
+        }))
         .on_click(on_click)
         .child(
             div()
@@ -172,6 +186,8 @@ fn nav_item(
                     16.0,
                     if active {
                         accent
+                    } else if h > 0.35 {
+                        theme::text_primary()
                     } else {
                         theme::text_secondary()
                     },
@@ -184,7 +200,7 @@ fn nav_item(
                         } else {
                             gpui::FontWeight::MEDIUM
                         })
-                        .text_color(if active {
+                        .text_color(if active || h > 0.45 {
                             theme::text_primary()
                         } else {
                             theme::text_secondary()

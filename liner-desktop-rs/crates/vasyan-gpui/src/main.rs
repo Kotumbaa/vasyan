@@ -7,6 +7,7 @@ mod runtime;
 mod smooth_scroll;
 mod theme;
 mod views;
+mod win32_window;
 
 use gpui::{
     App, Application, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,

@@ -1,11 +1,14 @@
 use crate::app::VasyanApp;
 use crate::icons;
+use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::components::{self, TrackClickAction};
 use gpui::{AnyElement, BoxShadow, Context, div, point, prelude::*, px};
 
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let accent = theme::rgb_f32(app.accent_rgb, 1.0);
+    let close_hk = motion::hover_key("queue-close-btn");
+    let close_h = app.hover_val(close_hk);
 
     div()
         .w(px(280.0))
@@ -43,11 +46,15 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .w(px(28.0))
                         .h(px(28.0))
                         .rounded_full()
-                        .hover(|s| s.bg(theme::hex_alpha(0xFFFFFF, 0.10)))
+                        .bg(theme::hex_alpha(0xFFFFFF, 0.12 * close_h))
+                        .active(|s| s.opacity(0.72))
                         .cursor_pointer()
                         .flex()
                         .items_center()
                         .justify_center()
+                        .on_hover(cx.listener(move |this, hovered, window, cx| {
+                            this.set_hover(close_hk, *hovered, window, cx);
+                        }))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.toggle_queue(cx);
                         }))
@@ -58,10 +65,10 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
             div()
                 .id("queue-scroll")
                 .track_scroll(&app.queue_scroll.handle)
-                .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
+                .on_scroll_wheel(cx.listener(|this, ev, window, cx| {
                     cx.stop_propagation();
                     this.queue_scroll.on_wheel(ev, this.reduced_motion);
-                    this.wake_ticker();
+                    window.request_animation_frame();
                     cx.notify();
                 }))
                 .flex_1()

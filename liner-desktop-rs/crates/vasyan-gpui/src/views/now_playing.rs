@@ -3,7 +3,10 @@ use crate::icons;
 use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::components;
-use gpui::{Animation, AnimationExt as _, AnyElement, Context, SharedString, div, prelude::*, px};
+use gpui::{
+    Animation, AnimationExt as _, AnyElement, BoxShadow, Context, SharedString, div, point,
+    prelude::*, px,
+};
 
 pub fn active_lyric_index(app: &VasyanApp) -> Option<usize> {
     let pos = app.position_ms;
@@ -20,7 +23,7 @@ pub fn active_lyric_index(app: &VasyanApp) -> Option<usize> {
     active
 }
 
-pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
+pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyElement {
     let accent = theme::rgb_f32(app.accent_rgb, 1.0);
     let Some(track) = app.current_track().cloned() else {
         return div()
@@ -44,8 +47,20 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let lyric_gen = app.lyric_anim_gen;
     let reduced = app.reduced_motion;
 
+    // Responsive cover & column sizing for 1080p vs 2K/4K fullscreen
+    let is_wide = viewport_w >= 1500.0;
+    let cover_size = if is_wide { 360.0 } else { 290.0 };
+    let left_col_w = if is_wide { 390.0 } else { 310.0 };
+
+    let back_hk = motion::hover_key("np-back-btn");
+    let back_h = app.hover_val(back_hk);
+    let like_hk = motion::hover_key("np-like-btn");
+    let like_h = app.hover_val(like_hk);
+
     div()
         .size_full()
+        .max_w(px(1200.0))
+        .mx_auto()
         .flex()
         .flex_col()
         .gap_5()
@@ -61,8 +76,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .px_3p5()
                         .h(px(34.0))
                         .rounded_full()
-                        .bg(theme::surface_elevated(0.75))
-                        .hover(|s| s.bg(theme::surface_elevated(0.95)))
+                        .bg(theme::hex_alpha(0xFFFFFF, 0.08 + 0.09 * back_h))
                         .active(|s| s.opacity(0.78))
                         .cursor_pointer()
                         .flex()
@@ -72,6 +86,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .text_xs()
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme::text_primary())
+                        .on_hover(cx.listener(move |this, hovered, window, cx| {
+                            this.set_hover(back_hk, *hovered, window, cx);
+                        }))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.close_now_playing(cx);
                         }))
@@ -92,27 +109,40 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .min_h_0()
                 .w_full()
                 .flex()
-                .gap_8()
+                .gap_12()
                 .items_center()
+                .justify_center()
                 .child(
                     div()
-                        .w(px(300.0))
+                        .w(px(left_col_w))
                         .flex_none()
                         .flex()
                         .flex_col()
-                        .gap_4()
-                        .child(if reduced {
-                            components::render_cover(cover, 280.0, 22.0)
-                        } else {
-                            div()
-                                .child(components::render_cover(cover, 280.0, 22.0))
-                                .with_animation(
-                                    ("np-cover-fade", track_gen),
-                                    Animation::new(motion::DURATION_NORMAL)
-                                        .with_easing(motion::ease_out_strong),
-                                    |el, t| el.opacity(0.28 + 0.72 * t),
-                                )
-                                .into_any_element()
+                        .gap_5()
+                        .child({
+                            let cover_box = div()
+                                .w(px(cover_size))
+                                .h(px(cover_size))
+                                .rounded(px(24.0))
+                                .shadow(vec![BoxShadow {
+                                    color: theme::hex_alpha(0x000000, 0.45),
+                                    offset: point(px(0.0), px(18.0)),
+                                    blur_radius: px(42.0),
+                                    spread_radius: px(0.0),
+                                }])
+                                .child(components::render_cover(cover, cover_size, 24.0));
+                            if reduced {
+                                cover_box.into_any_element()
+                            } else {
+                                cover_box
+                                    .with_animation(
+                                        ("np-cover-fade", track_gen),
+                                        Animation::new(motion::DURATION_NORMAL)
+                                            .with_easing(motion::ease_out_strong),
+                                        |el, t| el.opacity(0.28 + 0.72 * t),
+                                    )
+                                    .into_any_element()
+                            }
                         })
                         .child(
                             div()
@@ -121,14 +151,14 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 .gap_1()
                                 .child(
                                     div()
-                                        .text_xl()
+                                        .text_2xl()
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(theme::text_primary())
                                         .child(track.title.clone()),
                                 )
                                 .child(
                                     div()
-                                        .text_sm()
+                                        .text_base()
                                         .text_color(theme::text_secondary())
                                         .child(track.artist_names()),
                                 ),
@@ -144,7 +174,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                             .px_2p5()
                                             .py_1()
                                             .rounded_full()
-                                            .bg(theme::surface_elevated(0.80))
+                                            .bg(theme::hex_alpha(0xFFFFFF, 0.10))
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(theme::text_secondary())
@@ -154,15 +184,18 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 .child(
                                     div()
                                         .id("np-like-btn")
-                                        .w(px(34.0))
-                                        .h(px(34.0))
+                                        .w(px(36.0))
+                                        .h(px(36.0))
                                         .rounded_full()
-                                        .bg(theme::surface_elevated(0.75))
-                                        .hover(|s| s.bg(theme::surface_elevated(0.95)))
+                                        .bg(theme::hex_alpha(0xFFFFFF, 0.08 + 0.10 * like_h))
+                                        .active(|s| s.opacity(0.72))
                                         .cursor_pointer()
                                         .flex()
                                         .items_center()
                                         .justify_center()
+                                        .on_hover(cx.listener(move |this, hovered, window, cx| {
+                                            this.set_hover(like_hk, *hovered, window, cx);
+                                        }))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.toggle_like(track_id.clone(), cx);
                                         }))
@@ -172,7 +205,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                             } else {
                                                 icons::HEART_LINE
                                             },
-                                            16.0,
+                                            17.0,
                                             if is_liked {
                                                 accent
                                             } else {
@@ -182,47 +215,40 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 ),
                         ),
                 )
+                // Clean frameless lyrics column directly on the ambient backdrop (Apple Music / Electron style)
                 .child(
                     div()
                         .flex_1()
+                        .max_w(px(680.0))
                         .h_full()
                         .min_h_0()
-                        .rounded_2xl()
-                        .bg(theme::surface_glass(0.55))
-                        .p_5()
+                        .py_2()
                         .flex()
                         .flex_col()
                         .gap_3()
                         .child(
                             div()
-                                .text_xs()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(theme::text_secondary())
-                                .child("Текст песни"),
-                        )
-                        .child(
-                            div()
                                 .id("lyrics-scroll")
                                 .track_scroll(&app.lyrics_scroll.handle)
-                                .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
+                                .on_scroll_wheel(cx.listener(|this, ev, window, cx| {
                                     cx.stop_propagation();
                                     this.lyrics_scroll.on_wheel(ev, this.reduced_motion);
-                                    this.wake_ticker();
+                                    window.request_animation_frame();
                                     cx.notify();
                                 }))
                                 .flex_1()
                                 .min_h_0()
                                 .w_full()
                                 .overflow_y_scroll()
-                                .pr_2()
+                                .pr_3()
                                 .flex()
                                 .flex_col()
-                                .gap_2()
+                                .gap_2p5()
                                 .when(app.lyrics_loading, |el| {
                                     el.child(
                                         div()
-                                            .py_6()
-                                            .text_sm()
+                                            .py_8()
+                                            .text_base()
                                             .text_color(theme::text_muted())
                                             .child("Поиск текста песни..."),
                                     )
@@ -230,8 +256,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 .when_some(app.lyrics_error.as_ref(), |el, err| {
                                     el.child(
                                         div()
-                                            .py_6()
-                                            .text_sm()
+                                            .py_8()
+                                            .text_base()
                                             .text_color(theme::text_muted())
                                             .child(err.clone()),
                                     )
@@ -243,8 +269,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                     |el| {
                                         el.child(
                                             div()
-                                                .py_6()
-                                                .text_sm()
+                                                .py_8()
+                                                .text_base()
                                                 .text_color(theme::text_muted())
                                                 .child("Текст песни не найден"),
                                         )
@@ -253,32 +279,41 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 .children(app.lyrics_lines.iter().enumerate().map(|(idx, line)| {
                                     let is_active = active_idx == Some(idx);
                                     let is_past = active_idx.map(|a| idx < a).unwrap_or(false);
+                                    let is_prev_active =
+                                        !is_active && prev_active_idx == Some(idx);
                                     let target_ms = line.time_ms;
+                                    let lhk = motion::hover_key_indexed("lyric-line", idx);
+                                    let lh = app.hover_val(lhk);
+
                                     let color = if is_active {
                                         theme::text_primary()
                                     } else if is_past {
-                                        theme::text_secondary().opacity(0.60)
+                                        theme::text_secondary().opacity(0.45 + 0.35 * lh)
                                     } else {
-                                        theme::text_secondary()
+                                        theme::text_secondary().opacity(0.70 + 0.28 * lh)
                                     };
-                                    let is_prev_active =
-                                        !is_active && prev_active_idx == Some(idx);
+
                                     let row = div()
                                         .id(SharedString::from(format!("lyric-{idx}")))
                                         .w_full()
-                                        .px_3()
-                                        .py_1p5()
+                                        .px_3p5()
+                                        .py_2()
                                         .rounded_xl()
                                         .when(target_ms.is_some(), |el| {
                                             let ms = target_ms.unwrap_or(0);
                                             el.cursor_pointer()
-                                                .hover(|s| s.bg(theme::hex_alpha(0xFFFFFF, 0.08)))
+                                                .bg(theme::hex_alpha(0xFFFFFF, 0.08 * lh))
                                                 .active(|s| s.opacity(0.75))
+                                                .on_hover(cx.listener(
+                                                    move |this, hovered, window, cx| {
+                                                        this.set_hover(lhk, *hovered, window, cx);
+                                                    },
+                                                ))
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.seek_to(ms, cx);
                                                 }))
                                         })
-                                        .text_lg()
+                                        .text_xl()
                                         .font_weight(if is_active {
                                             gpui::FontWeight::BOLD
                                         } else {
@@ -289,14 +324,14 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
 
                                     if is_active {
                                         if reduced {
-                                            row.bg(accent.opacity(0.22)).into_any_element()
+                                            row.bg(accent.opacity(0.18)).into_any_element()
                                         } else {
                                             row.with_animation(
                                                 ("lyric-active", lyric_gen),
                                                 Animation::new(motion::DURATION_LYRICS)
                                                     .with_easing(motion::ease_out_strong),
                                                 move |el, t| {
-                                                    el.bg(accent.opacity(0.22 * t))
+                                                    el.bg(accent.opacity(0.18 * t))
                                                         .opacity(0.62 + 0.38 * t)
                                                 },
                                             )
@@ -307,7 +342,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                             ("lyric-prev", lyric_gen),
                                             Animation::new(motion::DURATION_LYRICS)
                                                 .with_easing(motion::ease_out_strong),
-                                            move |el, t| el.bg(accent.opacity(0.22 * (1.0 - t))),
+                                            move |el, t| el.bg(accent.opacity(0.18 * (1.0 - t))),
                                         )
                                         .into_any_element()
                                     } else {

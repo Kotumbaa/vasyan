@@ -2,9 +2,10 @@ use crate::app::VasyanApp;
 use crate::icons;
 use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
+use crate::win32_window;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, Hsla, MouseButton, RenderImage,
-    SharedString, Window, WindowControlArea, div, img, prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, Context, Hsla, MouseButton, ObjectFit, RenderImage,
+    SharedString, Window, div, img, prelude::*, px,
 };
 use std::sync::Arc;
 use vasyan_core::models::Track;
@@ -19,35 +20,47 @@ pub enum TrackClickAction {
     PlayMix(usize, usize),
 }
 
-pub fn titlebar_controls(_window: &Window) -> AnyElement {
+pub fn titlebar_controls(
+    app: &VasyanApp,
+    window: &Window,
+    cx: &Context<VasyanApp>,
+) -> AnyElement {
+    let is_max = window.is_maximized();
     div()
         .flex()
         .items_center()
         .gap_1()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(window_btn(
+            app,
             "win-min",
             icons::WIN_MIN,
             false,
-            WindowControlArea::Min,
+            cx,
             |_, window, _| {
                 window.minimize_window();
             },
         ))
         .child(window_btn(
+            app,
             "win-max",
-            icons::WIN_MAX,
+            if is_max {
+                icons::WIN_RESTORE
+            } else {
+                icons::WIN_MAX
+            },
             false,
-            WindowControlArea::Max,
-            |_, window, _| {
-                window.zoom_window();
+            cx,
+            |_, _, _| {
+                win32_window::toggle_maximize();
             },
         ))
         .child(window_btn(
+            app,
             "win-close",
             icons::WIN_CLOSE,
             true,
-            WindowControlArea::Close,
+            cx,
             |_, window, _| {
                 window.remove_window();
             },
@@ -56,30 +69,41 @@ pub fn titlebar_controls(_window: &Window) -> AnyElement {
 }
 
 fn window_btn(
+    app: &VasyanApp,
     id: &'static str,
     icon_path: &'static str,
     is_close: bool,
-    area: WindowControlArea,
+    cx: &Context<VasyanApp>,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
-    let hover_bg = if is_close {
-        theme::hex_alpha(0xD94848, 0.85)
+    let hk = motion::hover_key(id);
+    let h = app.hover_val(hk);
+    let bg = if is_close {
+        theme::hex_alpha(0xD94848, 0.85 * h)
     } else {
-        theme::hex_alpha(0xFFFFFF, 0.12)
+        theme::hex_alpha(0xFFFFFF, 0.12 * h)
+    };
+    let icon_color = if h > 0.35 {
+        theme::text_primary()
+    } else {
+        theme::text_secondary()
     };
     div()
         .id(id)
-        .window_control_area(area)
-        .w(px(34.0))
+        .w(px(36.0))
         .h(px(28.0))
         .rounded_lg()
+        .bg(bg)
+        .active(|s| s.opacity(0.72))
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .hover(move |s| s.bg(hover_bg))
+        .on_hover(cx.listener(move |this, hovered, window, cx| {
+            this.set_hover(hk, *hovered, window, cx);
+        }))
         .on_click(on_click)
-        .child(icons::icon(icon_path, 14.0, theme::text_secondary()))
+        .child(icons::icon(icon_path, 14.0, icon_color))
 }
 
 pub fn render_cover(
@@ -101,6 +125,7 @@ pub fn render_cover_animated(
             let base = img(render_img)
                 .w(px(size_px))
                 .h(px(size_px))
+                .object_fit(ObjectFit::Cover)
                 .rounded(px(rounding_px))
                 .flex_none();
             if let Some(key) = fade_key {
@@ -153,15 +178,16 @@ pub fn render_track_row(
         && app.last_liked_track_id.as_deref() == Some(track.id.as_str());
     let like_gen = app.like_anim_gen;
 
+    let row_hk = motion::hover_key(&row_id);
+    let row_h = app.hover_val(row_hk);
+    let like_id = format!("{row_id}-like");
+    let like_hk = motion::hover_key(&like_id);
+    let like_h = app.hover_val(like_hk);
+
     let row_bg = if is_active {
-        accent.opacity(0.18)
+        accent.opacity(0.18 + 0.08 * row_h)
     } else {
-        theme::hex_alpha(0xFFFFFF, 0.0)
-    };
-    let hover_bg = if is_active {
-        accent.opacity(0.24)
-    } else {
-        theme::hex_alpha(0xFFFFFF, 0.07)
+        theme::hex_alpha(0xFFFFFF, 0.075 * row_h)
     };
 
     let title_color = if is_active {
@@ -183,17 +209,19 @@ pub fn render_track_row(
         .py_2()
         .rounded_xl()
         .bg(row_bg)
-        .hover(move |s| s.bg(hover_bg))
         .active(|s| s.opacity(0.84))
         .cursor_pointer()
         .flex()
         .items_center()
         .gap_3()
         .font_family(FONT_FAMILY)
+        .on_hover(cx.listener(move |this, hovered, window, cx| {
+            this.set_hover(row_hk, *hovered, window, cx);
+        }))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.handle_track_click(action, cx);
         }))
-        .child(render_cover_animated(cover, 44.0, 10.0, cover_fade_key))
+        .child(render_cover_animated(cover, 46.0, 10.0, cover_fade_key))
         .child(
             div()
                 .flex_1()
@@ -206,7 +234,7 @@ pub fn render_track_row(
                         .text_sm()
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(title_color)
-                        .line_clamp(2)
+                        .line_clamp(1)
                         .child(track.title.clone()),
                 )
                 .child(
@@ -221,20 +249,23 @@ pub fn render_track_row(
             div()
                 .flex()
                 .items_center()
-                .gap_3()
+                .gap_2p5()
                 .flex_none()
                 .child(
                     div()
-                        .id(SharedString::from(format!("{row_id}-like")))
+                        .id(SharedString::from(like_id))
                         .w(px(30.0))
                         .h(px(30.0))
                         .rounded_full()
+                        .bg(theme::hex_alpha(0xFFFFFF, 0.11 * like_h))
                         .flex()
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .hover(|s| s.bg(theme::hex_alpha(0xFFFFFF, 0.10)))
                         .active(|s| s.opacity(0.70))
+                        .on_hover(cx.listener(move |this, hovered, window, cx| {
+                            this.set_hover(like_hk, *hovered, window, cx);
+                        }))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
@@ -250,6 +281,8 @@ pub fn render_track_row(
                                 15.0,
                                 if is_liked {
                                     accent
+                                } else if like_h > 0.3 {
+                                    theme::text_primary()
                                 } else {
                                     theme::text_muted()
                                 },
@@ -272,7 +305,7 @@ pub fn render_track_row(
                 .when(!dur_text.is_empty(), |el| {
                     el.child(
                         div()
-                            .w(px(42.0))
+                            .w(px(40.0))
                             .text_right()
                             .text_xs()
                             .text_color(theme::text_muted())

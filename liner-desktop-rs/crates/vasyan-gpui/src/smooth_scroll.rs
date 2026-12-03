@@ -133,7 +133,7 @@ impl SmoothScroll {
             self.animating = false;
         } else {
             let factor = 1.0 - (-dt_secs * 14.0).exp();
-            self.current_y += diff * factor.clamp(0.05, 0.65);
+            self.current_y += diff * factor.clamp(0.01, 0.65);
         }
 
         let x = self.handle.offset().x;

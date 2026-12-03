@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::time::Duration;
 
@@ -122,6 +123,102 @@ impl Spring1D {
             return false;
         }
         true
+    }
+}
+
+/// Fast deterministic FNV-1a hash for hover keys without heap allocations.
+pub fn hover_key(tag: &str) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in tag.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+pub fn hover_key_indexed(prefix: &str, idx: usize) -> u64 {
+    let mut h = hover_key(prefix);
+    for b in idx.to_le_bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+#[derive(Clone, Copy, Debug)]
+struct HoverEntry {
+    value: f32,
+    target: f32,
+}
+
+/// Smooth VSync-driven hover transition map (auto-prunes settled entries at 0.0).
+#[derive(Default)]
+pub struct HoverMap {
+    entries: HashMap<u64, HoverEntry>,
+}
+
+impl HoverMap {
+    pub fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+        }
+    }
+
+    pub fn set(&mut self, key: u64, hovered: bool, reduced_motion: bool) -> bool {
+        let target = if hovered { 1.0 } else { 0.0 };
+        if reduced_motion {
+            if hovered {
+                self.entries.insert(key, HoverEntry { value: 1.0, target: 1.0 });
+            } else {
+                self.entries.remove(&key);
+            }
+            return true;
+        }
+        let entry = self.entries.entry(key).or_insert(HoverEntry {
+            value: 0.0,
+            target: 0.0,
+        });
+        if (entry.target - target).abs() > 0.001 {
+            entry.target = target;
+            return true;
+        }
+        false
+    }
+
+    pub fn get(&self, key: u64) -> f32 {
+        self.entries.get(&key).map(|e| e.value).unwrap_or(0.0)
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.entries
+            .values()
+            .any(|e| (e.target - e.value).abs() > 0.002)
+    }
+
+    pub fn step(&mut self, dt: f32, reduced_motion: bool) -> bool {
+        if self.entries.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        self.entries.retain(|_, e| {
+            let diff = e.target - e.value;
+            if diff.abs() > 0.002 {
+                if reduced_motion {
+                    e.value = e.target;
+                } else {
+                    // Snappy ease-out on hover-in (~110ms), slightly softer settle on hover-out (~150ms)
+                    let speed = if e.target > e.value { 20.0 } else { 15.0 };
+                    let factor = (1.0 - (-dt * speed).exp()).clamp(0.01, 0.65);
+                    e.value += diff * factor;
+                    if (e.target - e.value).abs() <= 0.002 {
+                        e.value = e.target;
+                    }
+                }
+                changed = true;
+            }
+            !(e.target == 0.0 && e.value <= 0.002)
+        });
+        changed
     }
 }
 
