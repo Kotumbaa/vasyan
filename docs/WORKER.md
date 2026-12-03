@@ -1,0 +1,42 @@
+# `liner-worker` — Бэкенд (Cloudflare Workers + D1 + Workers AI)
+
+Production URL: `https://liner-worker.vasyan.workers.dev` (лимит Cloudflare Workers: `100k req/day`).
+D1 Database: `liner-db` (`database_id = "da54d369-1579-47ef-9fce-d0110fbde605"`). Секреты: `JWT_SECRET`, `LASTFM_API_KEY`.
+
+## Структура `liner-worker/`
+
+```text
+liner-worker\
+├── wrangler.toml                 # Конфиг воркера, D1 (liner-db), AI binding
+├── schema.sql                    # Таблицы D1: users, refresh_tokens, liked_tracks, playlists, playlist_items, playback_history, track_loudness
+└── src\
+    ├── index.ts                  # HTTP/SSE маршрутизатор и CORS
+    ├── auth.ts                   # Challenge, register/login (PBKDF2 100k), refresh, /v1/me, /v1/users/me
+    ├── catalog.ts                # YouTube Music WEB_REMIX поиск, треки/артисты/альбомы/плейлисты, /v1/explore/popular
+    ├── spotifyCatalog.ts         # Поиск и метаданные Spotify (Pathfinder + TOTP, sp:artist:*, sp:album:*, sp:playlist:*)
+    ├── spotifyImport.ts          # Импорт плейлистов/библиотеки Spotify (до 2000 треков)
+    ├── library.ts                # Лайки, пользовательские плейлисты, playback events & history
+    ├── recommendations.ts        # Daily Mixes (Workers AI + k-means + llama-3.1-8b) + Моя волна + Last.fm
+    ├── lyrics.ts                 # Поиск и SSE-стриминг текстов (LRCLIB)
+    ├── streamProxy.ts            # Аудио-релей через SoundCloud progressive/HLS (/v1/stream/{resolve,play,play.m3u8,seg,loudness})
+    ├── http.ts                   # JSON/SSE ответы, валидация, обработка ошибок
+    └── types.ts                  # Env и общие доменные типы
+```
+
+## Auth, валидация и D1
+- Пароли хэшируются **PBKDF2 (100k итераций)** на воркере.
+- **Критический инвариант `/v1/auth/refresh`:** Никогда не делать деструктивный отзыв `refresh_tokens` при обновлении access-токена — параллельные запросы или сетевой сбой разлогинят клиента.
+- `AuthSession.expiresAt` всегда отдаётся в **миллисекундах** (`accessExpSec * 1000`) как в `issueSession`, так и в `/v1/auth/refresh`.
+- Валидация JSON и URL-параметров идёт через `readJsonObject`, `readOptionalString`, `readOptionalNullableString` и `safeDecodeURIComponent` (`src/http.ts`) — невалидный JSON или битый `%`-encoding возвращают `400 BAD_REQUEST` вместо `500`.
+- `GET /v1/me/playlists` агрегирует счётчики и до 4 обложек за 2 батч-запроса D1 (`LEFT JOIN` + `ROW_NUMBER() OVER (PARTITION BY ...)`), без N+1. Массовое добавление треков в `POST /v1/me/playlists/:id/tracks` выполняется чанками по 100 через `env.DB.batch()`.
+
+## SoundCloud Stream Relay (`streamProxy.ts`) и громкость
+- Прямые запросы YouTube с IP Cloudflare дают `LOGIN_REQUIRED`, поэтому воспроизведение резолвится через `/v1/stream/{resolve,play,play.m3u8,seg}` (SoundCloud progressive/HLS).
+- Треки `sp:*` и `sc:*` всегда идут через relay.
+- Ключи кэша `STREAM_CACHE` формируются через `buildStreamCacheKey` (сохраняя префикс `sc:`), все `fetch()` к SoundCloud защищены `AbortSignal.timeout()` (`10s` API/m3u8, `15s` сегменты/аудио).
+- Поиск SoundCloud (`resolveSoundCloudOnEdge`) ранжирует до 15 кандидатов с учётом `durationMs`, токенов названия/артиста и штрафует нежелательные варианты (`slowed`, `reverb`, `nightcore`, `sped up`, `remix`, `cover`, `karaoke`, `8d`, `mashup`, `live`, `bass boosted`, `bootleg`, `pitched`).
+- `POST /v1/stream/loudness` сохраняет `loudnessDb` в D1 (`track_loudness`), а `GET /v1/stream/resolve` возвращает сохранённое значение клиентам.
+
+## Рекомендации (`recommendations.ts`)
+- **Daily Mixes:** Workers AI (`@cf/baai/bge-small-en-v1.5` + k-means + `@cf/meta/llama-3.1-8b-instruct-fast`) + Last.fm теги и похожие треки + YouTube Music Radio.
+- **Моя волна (`POST/GET /v1/me/recommendations/wave`):** принимает `{ vibe?: "all" | "favorite" | "discover" | "energy" | "calm", excludeIds?: string[], limit?: number }` и формирует бесконечный персональный поток на основе `liked_tracks` и `playback_history` (буст завершённых/зацикленных, исключение пропущенных), разнося треки по артистам.

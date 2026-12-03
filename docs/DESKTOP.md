@@ -1,0 +1,87 @@
+# Desktop-клиенты (`liner-desktop` и `liner-desktop-rs`)
+
+## 1. `liner-desktop` (Electron + React + Vite, бренд `vasyan`)
+
+### Структура
+```text
+liner-desktop\
+├── docs\                         # DESIGN.md, FAQ.md, I18N.md, PRIVACY.md, STORAGE.md
+├── electron\                     # Main/Preload процесс Electron и нативные модули
+│   ├── main.ts, preload.ts       # Точка входа Electron и IPC bridge
+│   ├── lan-connect.ts            # UDP beacon (45788) + WebSocket сервер (45789)
+│   ├── bundle-manager.ts         # Загрузка локального dist/index.html (remote bundle отключён)
+│   ├── signer.ts, crypto.ts      # Подпись edge-запросов и криптография
+│   ├── auth-session-*.ts         # Хранение и IPC auth-сессии
+│   ├── local-tracks\             # Импорт, метаданные, протокол и библиотека локальных треков
+│   ├── saved-tracks\             # Офлайн-кэш сохранённых треков
+│   ├── youtube\                  # BotGuard / YT-утилиты
+│   ├── compositor\               # Поддержка Hyprland/Sway и overlay
+│   └── netprobe\, netsim\        # Сетевая диагностика
+└── src\                          # Feature-Sliced React-фронтенд
+    ├── app\                      # Инициализация и провайдеры
+    ├── assets\                   # animations, fonts (SF Pro / Roboto Flex)
+    ├── entities\                 # artist, playlist, track, user
+    ├── features\                 # artist, auth, collection, connectivity, covers, discord, home,
+    │                             # human-check, library, lyrics, navigation, overlay, player,
+    │                             # search, settings, shortcuts, touchbar, updater, youtube-auth
+    ├── languages\locales\        # Локализации
+    ├── shared\                   # api, cache, config, contracts, effects, hooks, lib, media,
+    │                             # presence, storage, telemetry, types, ui, utils, youtube
+    └── widgets\                  # app-frame, fullscreen-player, header, mini-player,
+                                  # player-bar, right-drawer, settings-modal, sidebar
+```
+
+### Ключевые механизмы `liner-desktop`
+- **Громкость и сэмплирование:** `innertubeAudioFormats` / `webRemixAudio` / `tvPlayerResponse` извлекают `loudnessDb` (`playerConfig.audioConfig`) и прокидывают через `PlaybackStream`. `PlayerRuntime` кэширует `trackLoudnessDb` (до 200 треков), при отсутствии `loudnessDb` запускает сэмплирование `sampleTrackLoudnessDb` (`loudnessSampler.ts` через HTTP Range / Web Audio `decodeAudioData`) и синхронизирует с воркером (`POST /v1/stream/loudness`). Целевая громкость масштабируется в `effectiveVolume()` (`10 ** (-loudnessDb / 20)` в `[0.25, 1.0]`, либо `0.9` при отсутствии `loudnessDb`). `pitchShifter.ts` (`GRAPH_VERSION = 3`) пропускает выход через `DynamicsCompressorNode` limiter (`threshold -2 dB, ratio 4:1`).
+- **Рекомендации:** `playerEngine.startMyWave` + `wave:<vibe>` в `radioMode.ts` интегрированы в автодозаправку `radioMode`.
+- **Упаковка Windows:** `electron-builder --win` падает с `EBUSY`, если запущен `liner-desktop/release/win-unpacked/liner.exe` — закрывать `liner.exe` (включая трей) перед сборкой.
+
+---
+
+## 2. `liner-desktop-rs` (Rust + `iced` + `rodio` + `symphonia`, ветка `desktop-rust`)
+
+Нативный лёгкий десктоп-клиент без Electron/Chromium:
+```text
+liner-desktop-rs\
+├── Cargo.toml                    # Cargo workspace: vasyan (iced 0.13 UI), crates/vasyan-core, crates/vasyan-gpui
+├── assets\                       # Встроенные шрифты sf_pro_*.ttf и logo.png
+├── crates\vasyan-core\           # UI-независимое ядро (общее для iced и GPUI фронтендов)
+│   └── src\
+│       ├── lib.rs                # Экспорт модулей ядра (без зависимости от iced/wgpu/gpui)
+│       ├── api.rs                # HTTP-клиент к liner-worker (+ репорт loudnessDb, лирика)
+│       ├── innertube.rs          # Прямой YouTube Innertube (VISIONOS → ANDROID_VR → IOS), sw.js_data visitorData, 1MB probe
+│       ├── audio.rs              # 4-поточная чанковая загрузка googlevideo, потоковый декодер SymphoniaSource + WASAPI/cpal, BS.1770 loudness
+│       ├── cover.rs              # Платформо-независимая обработка обложек (160×160 скругление, 48×48 box-blur, RGB-акцент/фон)
+│       ├── models.rs             # Доменные модели треков/плейлистов/сессии/лирики
+│       ├── storage.rs            # Сессия/громкость/платформа (%APPDATA%\vasyan-rs) и кэш аудио (%LOCALAPPDATA%\vasyan-rs\cache)
+│       └── logger.rs             # Логирование в %APPDATA%\vasyan-rs\debug.log и секцию «Дебаг-лог» в Настройках
+├── crates\vasyan-gpui\           # Новый фронтенд на GPUI 0.2.2 поверх vasyan-core
+│   └── src\
+│       ├── main.rs               # Точка входа, регистрация шрифтов SF Pro, окно с прозрачным titlebar
+│       ├── runtime.rs            # Мост к Tokio-рантайму для async-вызовов vasyan-core
+│       ├── playback.rs           # Резолв и воспроизведение треков (кэш, YouTube, SoundCloud relay)
+│       ├── theme.rs              # Палитра «Atmospheric Monochrome Glass» и конвертация RGBA → RenderImage
+│       ├── icons.rs              # Встроенные векторные SVG-иконки (AssetSource)
+│       ├── motion.rs             # Единые motion-токены (LinerMotion), Spring1D, HoverMap (180Hz+ VSync), cubic-bezier(0.23,1,0.32,1), reduced_motion
+│       ├── win32_window.rs       # Win32 FFI: перетаскивание окна (WM_NCLBUTTONDOWN/HTCAPTION) и toggle maximize/restore (IsZoomed/SW_RESTORE)
+│       ├── smooth_scroll.rs      # Инерционный скролл колеса (VSync 180Hz+) + 1:1 тачпад + 3.5s cooldown автоскролла лирики
+│       ├── input.rs              # Лёгкий SimpleInput (кириллица, маска пароля, Ctrl+V)
+│       ├── app.rs                # VasyanApp: состояние, тикер позиции/цветов, очередь, шорткаты
+│       └── views\                # Модульные экраны (login, sidebar, home, search, library, now_playing, queue_drawer, settings, player_bar)
+└── src\
+    ├── main.rs                   # Состояние приложения, горячие клавиши, безрамочное окно
+    ├── player.rs                 # Управление очередью, воспроизведением, перемоткой и кэшем обложек
+    ├── ui\                       # Дизайн-система «Atmospheric Monochrome Glass»
+    │   ├── anim.rs               # UiAnimations: централизованный контроллер плавных hover/ambient/gradient/tab анимаций
+    │   ├── theme.rs              # Токены LinerColors/LinerShapes, шрифты SF Pro, анимированные стили кнопок и стекла
+    │   ├── icons.rs              # Встроенные SVG-иконки и логотип (vasyan-core::cover)
+    │   ├── ambient.rs            # Тонкая обёртка iced над vasyan-core::cover
+    │   └── components.rs         # atmospheric_backdrop, кастомный titlebar, cover_art, track_row
+    └── views\                    # Модульные экраны (login, sidebar, home, search, library, queue, settings, player_bar, now_playing, queue_drawer, mini_player)
+```
+
+### Особенности `liner-desktop-rs`
+- **Сеть и YouTube:** `reqwest` использует `system-proxy`, `http2` и `socks` (подхватывает системный прокси Windows, например `127.0.0.1:10809` для `xray`); `innertube.rs` приоритезирует `VISIONOS`, проверяет доступность потока за 1 MB, а `audio.rs` скачивает `googlevideo.com` параллельными `&range=` чанками (при ошибке потока срабатывает fallback на SoundCloud relay).
+- **Аудиовывод (WASAPI) и потоковое декодирование:** `audio.rs` декодирует треки потоково по пакетам через `SymphoniaSource` (и потоково считает BS.1770 `loudnessDb` через `LoudnessAccumulator`, не держа весь несжатый PCM в RAM); поток вывода открывается через `rodio::cpal` напрямую с shared-mode буфером ~150 ms (`BufferSize::Fixed`, с fallback на `Default`) и повышением приоритета рендер-потока внутри callback (`SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL)` + MMCSS `"Pro Audio"`/`"Audio"` через `avrt.dll`), обходя баги `cpal 0.15.3`.
+- **UI, анимации и кэш:** Дизайн «Atmospheric Monochrome Glass» (база `#0D0F14`, без рамок, плавно перетекающие акцент, фон и градиенты от обложки, SF Pro, кэшированные SVG-иконки, логотип `assets/logo.png`, бесшовное безрамочное окно с прозрачным `titlebar`, парящий узкий сайдбар `176px` и правая панель очереди поверх интерфейса, выровненная 4-колоночная сетка миксов с hover Play, экран «Сейчас играет» с плавным раскрытием, переключением треков, LRC-лирикой `/v1/me/lyrics/search`, плавным переходом и автоскроллом строк, сворачиваемый поверх всех окон мини-плеер `390×156`, GPU-рендер `wgpu` с fallback на `tiny-skia`; на Windows по умолчанию выставляются `WGPU_BACKEND=gl` и `WGPU_POWER_PREF=low`, чтобы не грузить дискретную GPU и избежать ~500 МБ аллокаций Intel DX12). Все hover-, градиент-, скролл- и цветовые переходы централизованы в `UiAnimations` (`src/ui/anim.rs`, vsync `iced::window::frames()` только пока есть активные анимации), а `PlaySource` избавляет `view()` от клонирования `Vec<Track>` на каждый кадр. Поддерживается локальный кэш аудио (лимит 512 MB), очередь с перемешиванием/повтором и измерение громкости.
+- Бинарник release-сборки: `liner-desktop-rs/target/release/vasyan.exe` (для быстрых итераций по UI настроен `[profile.dev]` с `debug = "line-tables-only"` и `opt-level = 2` для зависимостей: `cargo run` собирается за ~5 сек).
