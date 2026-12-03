@@ -1,10 +1,12 @@
 # AGENTS.md — `c:\liner_mod` (`vasyan`)
 
-Экосистема **vasyan** (форк Liner): self-hosted Cloudflare Worker бэкенд и два синхронизированных клиента (Windows/Electron и Android). Этот файл — единый источник истины по структуре, архитектуре, дизайн-системе и инвариантам проекта.
+Экосистема **vasyan** (форк Liner): self-hosted Cloudflare Worker бэкенд и два синхронизированных клиента (Electron и Android). Этот файл — единый источник истины по структуре, архитектуре, дизайн-системе и инвариантам проекта.
 
 ---
 
 ## 1. Подробная структура проекта
+
+[README](README.md) содержит таблицу опубликованных сборок. [Руководство разработчика](docs/DEVELOPMENT.md) описывает установку зависимостей, сборку и проверки. [Схема компонентов](docs/ARCHITECTURE.md) разделяет запросы к Worker и управление по LAN.
 
 ```text
 c:\liner_mod\
@@ -181,6 +183,7 @@ c:\liner_mod\
 ---
 
 ## 7. Common Commands
+- **macOS / Apple Silicon** — [локальная сборка](docs/DEVELOPMENT.md#mac-с-apple-silicon) использует `public/icon.png`, временную папку и проверку подписи ad hoc. Внутренние идентификаторы Liner сохраняются. Тег беты `macos-v0.2.12-beta.1` относится к Electron на коммите `feb3080`. Тег `v0.3.0` относится к Android. При выпуске обновляй таблицу в README и указывай ограничения в описании релиза.
 - **Worker (`c:\liner_mod\liner-worker`):** `npx tsc --noEmit` | `npx wrangler deploy`
 - **Desktop (`c:\liner_mod\liner-desktop`):** `npx --yes pnpm exec tsc -b; npx --yes pnpm exec vite build` | `npx --yes pnpm electron:build:win`
 - **Android (`c:\liner_mod\liner-android`):** `.\gradlew.bat testDebugUnitTest assembleDebug` | `adb -s 192.168.1.231:<port> install -r app\build\outputs\apk\debug\app-debug.apk`
