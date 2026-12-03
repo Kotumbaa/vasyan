@@ -81,7 +81,7 @@ liner-desktop/
 
 ### Prerequisites
 
-- **Node.js** `v22+` and **pnpm** `v10+`
+- **Node.js** 22.22.2+ (22.x) or 24.15.0+ (24.x) and **pnpm** 10
 - Windows 10/11, macOS or Linux
 
 ---
@@ -89,9 +89,10 @@ liner-desktop/
 ### Setup
 
 ```bash
-git clone https://github.com/tryliner/desktop.git
-cd desktop
-pnpm install
+git clone https://github.com/Kotumbaa/vasyan.git
+cd vasyan/liner-desktop
+pnpm install --frozen-lockfile --ignore-scripts
+node node_modules/electron/install.js
 ```
 
 ---
@@ -111,13 +112,17 @@ pnpm dev
 # Tests only
 pnpm test
 
-# Everything CI runs on a pull request: lint, format check, types, build, tests
+# Run lint, formatting checks, type checks, build and tests locally
 pnpm check
 ```
 
 ---
 
 ## Building
+
+[Download the Apple Silicon beta](https://github.com/Kotumbaa/vasyan/releases/tag/macos-v0.2.12-beta.1) or follow the [tested local build steps](../docs/DEVELOPMENT.md#mac-с-apple-silicon). The beta requires macOS 13 or newer. It is signed ad hoc and has no Apple notarization.
+
+The standard packaging targets below reference icons under `build/` that are missing from a fresh checkout. Check them with `node scripts/verify-build-assets.mjs`. The Apple Silicon instructions generate an ICNS from `public/icon.png`. Windows uses `build/icon.ico` and Linux uses `build/icons/`.
 
 ```bash
 # Linux (AppImage & .deb)
@@ -130,7 +135,7 @@ pnpm electron:build:win
 pnpm electron:build:mac
 ```
 
-The macOS build produces `x64` (Intel) and `arm64` (Apple Silicon) packages. To build only one, add `--arm64` or `--x64`. Packages are placed in the `release/` directory.
+The macOS configuration targets `x64` (Intel) and `arm64` (Apple Silicon) packages. Packages are placed in the `release/` directory.
 
 ---
 
@@ -138,7 +143,7 @@ The macOS build produces `x64` (Intel) and `arm64` (Apple Silicon) packages. To 
 
 - [Design guidelines](./docs/DESIGN.md): tokens, glass surfaces, motion and building blocks
 - [Storage](./docs/STORAGE.md): where data lives on your device and what "Clear cache" removes
-- [Privacy](./docs/PRIVACY.md): everything the app sends off your device
+- [Upstream privacy notes](./docs/PRIVACY.md) — see [Vasyan data flow](../docs/ARCHITECTURE.md) for the Worker and LAN Connect
 - [Translations](./docs/I18N.md): adding strings, plurals and languages
 - [FAQ](./docs/FAQ.md): answers to the most common problems
 
@@ -146,7 +151,7 @@ The macOS build produces `x64` (Intel) and `arm64` (Apple Silicon) packages. To 
 
 ## Contributing
 
-Bug fixes, small features, translations and docs fixes are welcome. Read [CONTRIBUTING.md](./CONTRIBUTING.md) and [AGENTS.md](./AGENTS.md) before making changes, and see [SECURITY.md](./SECURITY.md) for security issues.
+Bug fixes, small features, translations and docs fixes are welcome. Read [CONTRIBUTING.md](./CONTRIBUTING.md) and [AGENTS.md](../AGENTS.md) before making changes, and see [SECURITY.md](./SECURITY.md) for security issues.
 
 ---
 

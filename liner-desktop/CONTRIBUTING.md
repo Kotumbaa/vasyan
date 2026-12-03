@@ -1,6 +1,6 @@
 # Contributing to vasyan (`liner-desktop`)
 
-This file is for contributors working on the **vasyan** desktop client (`liner-desktop`). Setup for running the app is in [README.md](./README.md), and project-wide invariants are in [AGENTS.md](./AGENTS.md).
+This file is for contributors working on the **vasyan** desktop client (`liner-desktop`). Setup for running the app is in [README.md](./README.md), and project-wide invariants are in [AGENTS.md](../AGENTS.md).
 
 Note: Internal package/app identifiers (`@liner/client`, `com.hkamori.liner`, `executableName: "liner"`, `liner://`, `window.linerElectron`) are intentionally preserved for compatibility.
 
@@ -30,15 +30,7 @@ A screen recording or a log line helps. A report that cannot be repeated is hard
 
 ## Set up
 
-You need Node.js 20 or newer, and pnpm or Bun. The lockfile is pnpm's.
-
-```bash
-git clone https://github.com/YOUR_NAME/desktop.git
-cd desktop
-git remote add upstream https://github.com/tryliner/desktop.git
-pnpm install
-pnpm dev
-```
+Follow the [desktop setup instructions](README.md#setup). For a fork, replace `Kotumbaa` in the clone URL with your GitHub username. Run desktop commands from `liner-desktop/`.
 
 `pnpm dev` starts the Electron app with Vite. `pnpm test` runs Vitest. `pnpm exec tsc -b` typechecks without packaging.
 
@@ -115,7 +107,7 @@ docs: add a contributing guide
 
 The subject is the scope and the result, not a diary of the edit. Small commits on the branch are fine. Maintainers may squash when they merge.
 
-Push the branch to your fork and open the pull request against `tryliner/desktop` `main`. A draft is the right state when you still want a look before it is ready for review.
+For changes to Vasyan, target `main` in `Kotumbaa/vasyan`. Check the [upstream license](LICENSE) before submitting changes to Liner code. A draft is the right state when you still want a look before it is ready for review.
 
 Use this shape. It is the shape of pull requests that have been merged here.
 
