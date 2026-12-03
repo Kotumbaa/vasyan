@@ -1,0 +1,267 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		2539D5878948576E121BCDC3 /* Player.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9971AA8CEDEB53072ACC646 /* Player.swift */; };
+		6D77733217F7910777B78AC2 /* Catalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79BAEEEE9380DC554BA3747B /* Catalog.swift */; };
+		6586B39117A3ABA30CF162E4 /* Connect.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A9FA2E9DC2E4380B98C0FE0 /* Connect.swift */; };
+		1F5465DC50C626F9D633B9A5 /* Explore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C98DD356C1CDCA20D95FA92 /* Explore.swift */; };
+		E9A40BC9277494693440EB6F /* LibraryAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A19251CC020BFDF9EE3410A5 /* LibraryAPI.swift */; };
+		97040538C7BD9EF7E612688A /* Offline.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2AB6A3F9159990FDDD46607 /* Offline.swift */; };
+		D37191E23791067FDABBF350 /* PlaybackQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD3258C2BCFE7E2E99162F58 /* PlaybackQueue.swift */; };
+		5FFB5DBA89E37C8D71DCA0AA /* Shelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD54FF93DD0174881F4FBA13 /* Shelf.swift */; };
+		7B786D9F2D2D940FFA7D646A /* Controls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 350307CB4E1A370363E274F4 /* Controls.swift */; };
+		35E0A002EC973CD7D9630EE3 /* Account.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D4259BE1A71C5F40F019B90 /* Account.swift */; };
+		696A37498FB3B8D8F4D56E93 /* Worker.swift in Sources */ = {isa = PBXBuildFile; fileRef = F83436D08A63E67E1549BCEF /* Worker.swift */; };
+		87F5B7FB03DE270CC1EF49F0 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 28AAD1477D5182D66D4B03B3 /* Assets.xcassets */; };
+		AA9905ED34B72C83A89391A8 /* Vasyan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F79223F911F2587341BFF3D /* Vasyan.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		0F79223F911F2587341BFF3D /* Vasyan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Vasyan.swift; sourceTree = "<group>"; };
+		28AAD1477D5182D66D4B03B3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		79BAEEEE9380DC554BA3747B /* Catalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Catalog.swift; sourceTree = "<group>"; };
+		0A9FA2E9DC2E4380B98C0FE0 /* Connect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Connect.swift; sourceTree = "<group>"; };
+		9C98DD356C1CDCA20D95FA92 /* Explore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Explore.swift; sourceTree = "<group>"; };
+		A19251CC020BFDF9EE3410A5 /* LibraryAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryAPI.swift; sourceTree = "<group>"; };
+		E2AB6A3F9159990FDDD46607 /* Offline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Offline.swift; sourceTree = "<group>"; };
+		AD3258C2BCFE7E2E99162F58 /* PlaybackQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackQueue.swift; sourceTree = "<group>"; };
+		FD54FF93DD0174881F4FBA13 /* Shelf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shelf.swift; sourceTree = "<group>"; };
+		350307CB4E1A370363E274F4 /* Controls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls.swift; sourceTree = "<group>"; };
+		6D4259BE1A71C5F40F019B90 /* Account.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Account.swift; sourceTree = "<group>"; };
+		7B594B6DB375E1BF3F23CDD6 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		7D1043473D55BFA90E8530D3 /* Vasyan.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Vasyan.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		D9971AA8CEDEB53072ACC646 /* Player.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Player.swift; sourceTree = "<group>"; };
+		F83436D08A63E67E1549BCEF /* Worker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Worker.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		6DDAA9C0EA5B0E693F0D1C16 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		DC76E9F0C0006E8F919E0C51 = {
+			isa = PBXGroup;
+			children = (
+				F27FEDE2220BCD326AEE3E86 /* Sources */,
+				28AAD1477D5182D66D4B03B3 /* Assets.xcassets */,
+				7B594B6DB375E1BF3F23CDD6 /* Info.plist */,
+				FBDC4F23F93125BBEEAE800C /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		F27FEDE2220BCD326AEE3E86 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				79BAEEEE9380DC554BA3747B /* Catalog.swift */,
+				0A9FA2E9DC2E4380B98C0FE0 /* Connect.swift */,
+				9C98DD356C1CDCA20D95FA92 /* Explore.swift */,
+				A19251CC020BFDF9EE3410A5 /* LibraryAPI.swift */,
+				E2AB6A3F9159990FDDD46607 /* Offline.swift */,
+				AD3258C2BCFE7E2E99162F58 /* PlaybackQueue.swift */,
+				FD54FF93DD0174881F4FBA13 /* Shelf.swift */,
+				350307CB4E1A370363E274F4 /* Controls.swift */,
+				6D4259BE1A71C5F40F019B90 /* Account.swift */,
+				D9971AA8CEDEB53072ACC646 /* Player.swift */,
+				0F79223F911F2587341BFF3D /* Vasyan.swift */,
+				F83436D08A63E67E1549BCEF /* Worker.swift */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		FBDC4F23F93125BBEEAE800C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				7D1043473D55BFA90E8530D3 /* Vasyan.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		0E8A3AD980EC179856012B7E /* Vasyan */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F5B252E79B5260B7FAA19738 /* Build configuration list for PBXNativeTarget "Vasyan" */;
+			buildPhases = (
+				618F1122C97F2A4F1196BFB7 /* Sources */,
+				6DDAA9C0EA5B0E693F0D1C16 /* Frameworks */,
+				7228B63E0150643C7AB55AED /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Vasyan;
+			productName = Vasyan;
+			productReference = 7D1043473D55BFA90E8530D3 /* Vasyan.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		633579642D79D259F3001E4F /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+			};
+			buildConfigurationList = 65F43380A7FDA05CA228D639 /* Build configuration list for PBXProject "Vasyan" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = ru;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				ru,
+				Base,
+			);
+			mainGroup = DC76E9F0C0006E8F919E0C51;
+			productRefGroup = FBDC4F23F93125BBEEAE800C /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				0E8A3AD980EC179856012B7E /* Vasyan */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		7228B63E0150643C7AB55AED /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				87F5B7FB03DE270CC1EF49F0 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		618F1122C97F2A4F1196BFB7 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6D77733217F7910777B78AC2 /* Catalog.swift in Sources */,
+				6586B39117A3ABA30CF162E4 /* Connect.swift in Sources */,
+				1F5465DC50C626F9D633B9A5 /* Explore.swift in Sources */,
+				E9A40BC9277494693440EB6F /* LibraryAPI.swift in Sources */,
+				97040538C7BD9EF7E612688A /* Offline.swift in Sources */,
+				D37191E23791067FDABBF350 /* PlaybackQueue.swift in Sources */,
+				5FFB5DBA89E37C8D71DCA0AA /* Shelf.swift in Sources */,
+				7B786D9F2D2D940FFA7D646A /* Controls.swift in Sources */,
+				35E0A002EC973CD7D9630EE3 /* Account.swift in Sources */,
+				2539D5878948576E121BCDC3 /* Player.swift in Sources */,
+				AA9905ED34B72C83A89391A8 /* Vasyan.swift in Sources */,
+				696A37498FB3B8D8F4D56E93 /* Worker.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		639A7CA24D39909E713B47F7 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.vasyan.ios.localplayer;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		7082CC0B6FC1282FCEABD07A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.vasyan.ios.localplayer;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		89E1FD6268CC0F221A2BE178 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		E6DE6C99132752C914FEF632 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		65F43380A7FDA05CA228D639 /* Build configuration list for PBXProject "Vasyan" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				89E1FD6268CC0F221A2BE178 /* Debug */,
+				E6DE6C99132752C914FEF632 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F5B252E79B5260B7FAA19738 /* Build configuration list for PBXNativeTarget "Vasyan" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7082CC0B6FC1282FCEABD07A /* Debug */,
+				639A7CA24D39909E713B47F7 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 633579642D79D259F3001E4F /* Project object */;
+}

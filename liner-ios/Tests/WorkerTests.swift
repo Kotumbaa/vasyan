@@ -1,0 +1,121 @@
+import Foundation
+
+// Offline contract checks. No real accounts or server calls.
+private final class Stub: URLProtocol {
+    static var reply: (URLRequest) -> (Int, String) = { _ in fatalError("Unexpected request") }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let (status, body) = Self.reply(request)
+        let response = HTTPURLResponse(url: request.url!, statusCode: status,
+                                       httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+@main struct WorkerTests {
+    static func main() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [Stub.self]
+        let api = Worker(http: URLSession(configuration: config))
+        let json = #"{"id":"yt:a/b","title":"Трек","artists":[{"name":"Artist"}],"cover":{"url":"https://example.org/c.jpg"}}"#
+        Stub.reply = { req in
+            precondition(req.url!.host == Worker.host && req.url!.path == "/v1/catalog/search")
+            precondition(req.url!.absoluteString.contains("%2B"))
+            precondition(req.value(forHTTPHeaderField: "Authorization") == nil)
+            return (200, "{\"items\":[\(json)]}")
+        }
+        let song = try await api.search("Музыка + & ?")[0]
+        precondition(song.artist == "Artist" && song.artwork != nil)
+
+        Stub.reply = { _ in (200, "{\"items\":[{\"track\":\(json)}]}") }
+        let popular = try await api.popular()
+        precondition(popular == [song])
+
+        Stub.reply = { req in
+            precondition(req.value(forHTTPHeaderField: "Authorization") == "Bearer test")
+            let last = req.url!.absoluteString.contains("cursor=next")
+            let ids = last ? 199..<201 : 0..<200
+            let items = ids.map { "{\"track\":\(json.replacingOccurrences(of: "yt:a/b", with: String($0)))}" }
+            return (200, "{\"items\":[\(items.joined(separator: ","))],\"nextCursor\":\(last ? "null" : "\"next\"")}")
+        }
+        let likes = try await api.liked("test")
+        precondition(likes.count == 201 && likes.last?.id == "200")
+
+        for add in [true, false] {
+            Stub.reply = { req in
+                precondition(req.httpMethod == (add ? "PUT" : "DELETE"))
+                precondition(req.url!.absoluteString.contains("yt%3Aa%2Fb"))
+                return (204, "")
+            }
+            try await api.setLiked(song, value: add, token: "test")
+        }
+
+        for path in ["play", "play.m3u8"] {
+            Stub.reply = { _ in (200, "{\"url\":\"https://\(Worker.host)/v1/stream/\(path)?title=test\"}") }
+            let url = try await api.stream(song)
+            precondition(url.lastPathComponent == path)
+        }
+        Stub.reply = { _ in (200, #"{"url":"https://example.org/v1/stream/play"}"#) }
+        do { _ = try await api.stream(song); fatalError("Foreign host accepted") }
+        catch let e as URLError { precondition(e.code == .badServerResponse) }
+
+        Stub.reply = { _ in (401, "{}") }
+        do { _ = try await api.liked("test"); fatalError("Missing auth error") }
+        catch let e as ServiceError { precondition(e.status == 401) }
+        print("PASS: search, popular, likes pagination, PUT, DELETE, progressive, HLS, foreign URL, 401")
+
+        let a = likes[0], b = likes[1], c = likes[2]
+        var queue = PlaybackQueue()
+        queue.start([a,b,c], at: 1)
+        queue.move(0, to: 2)
+        precondition(queue.current == b && queue.index == 0)
+        queue.remove(0)
+        precondition(queue.tracks.count == 3)
+        queue.shuffle()
+        queue.add(song, next: true)
+        precondition(queue.current == b && queue.tracks[queue.next!] == song)
+        queue.remove(1)
+        queue = try JSONDecoder().decode(PlaybackQueue.self, from: JSONEncoder().encode(queue))
+        queue.shuffle()
+        precondition(queue.tracks == [b,c,a] && queue.current == b)
+        queue.move(0, to: 2)
+        precondition(queue.current == b && queue.next == nil)
+        queue.repeatMode = .all
+        precondition(queue.next == 0)
+
+        let lines = Lyric.parse("[ar:Test]\n[offset:200]\n[01:05.20][00:01.2]<00:01.2>abc\n[00:60]no", synced: true)
+        precondition(lines.map(\.time) == [1, 65] && lines.map(\.text) == ["abc","abc"])
+        precondition(Lyric.parse("one\ntwo", synced: false).last?.time == nil)
+        for ip in ["10.0.0.2", "172.31.0.9", "192.168.1.35"] { precondition(PrivateAddress.socket(ip)?.port == 45789) }
+        for ip in ["127.0.0.1", "example.org", "172.32.0.1", "10.0.00.1", "192.168.1.2/path", "10.1.2.300"] {
+            precondition(PrivateAddress.socket(ip) == nil)
+        }
+        let id = String(repeating: "a", count: 22)
+        precondition(SpotifyList.id("https://open.spotify.com/playlist/\(id)?si=x") == "sp:playlist:" + id)
+        precondition(SpotifyList.id("https://example.org/playlist/\(id)") == nil)
+
+        Stub.reply = { req in
+            precondition(req.httpMethod == "POST" && req.url!.path.hasSuffix("/wave"))
+            return (200, "{\"items\":[\(json),\(json)]}")
+        }
+        let fresh = try await api.batch(.calm, excluding: [], token: "test")
+        let skipped = try await api.batch(.calm, excluding: [song.id], token: "test")
+        precondition(fresh == [song] && skipped.isEmpty)
+        Stub.reply = { _ in (200, "{\"items\":[{\"id\":\"entry\",\"track\":\(json)}],\"nextCursor\":\"abc\"}") }
+        let entries = try await api.entries("list", token: "test")
+        let history = try await api.history("test", cursor: nil)
+        precondition(entries.first?.id == "entry" && history.nextCursor == "abc")
+        Stub.reply = { req in
+            precondition(req.httpMethod == "POST" && req.url!.path.hasSuffix("/tracks"))
+            return (200, #"{"added":1}"#)
+        }
+        try await api.add([song], to: "list", token: "test")
+        do { try await api.add([song, song], to: "list", token: "test"); fatalError("Partial add accepted") }
+        catch is ServiceError {}
+        print("PASS: queue edits, shuffle, restoration, repeat, lyrics, LAN, Spotify links, wave, playlists, history")
+    }
+}

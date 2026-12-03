@@ -1,0 +1,205 @@
+import Foundation
+
+struct CollectionItem: Decodable, Identifiable {
+    let id: String
+    let title: String?
+    let name: String?
+    let cover: Track.Cover?
+    let coverUrls: [String]?
+    let trackCount: Int?
+    let description: String?
+    let bio: String?
+    let tracks: [Track]?
+    let albums: [CollectionItem]?
+    let singles: [CollectionItem]?
+    var label: String { name ?? title ?? "Подборка" }
+    var image: URL? {
+        guard let raw = cover?.url ?? coverUrls?.first, let url = URL(string: raw),
+              url.scheme == "https" else { return tracks?.first?.artwork }
+        return url
+    }
+}
+struct Items<T: Decodable>: Decodable {
+    let items: [T]
+    let nextCursor: String?
+}
+struct Entry: Decodable, Identifiable {
+    let id: String
+    let track: Track
+}
+enum Kind: String, CaseIterable {
+    case track, artist, album, playlist
+    var label: String {
+        switch self {
+        case .track: "Треки"
+        case .artist: "Артисты"
+        case .album: "Альбомы"
+        case .playlist: "Плейлисты"
+        }
+    }
+}
+enum Mood: String, CaseIterable {
+    case all, favorite, discover, energy, calm
+    var label: String {
+        switch self {
+        case .all: "Для меня"
+        case .favorite: "Любимое"
+        case .discover: "Незнакомое"
+        case .energy: "Бодрое"
+        case .calm: "Спокойное"
+        }
+    }
+}
+
+struct Listen: Encodable {
+    struct Context: Encodable { let type: String }
+    let playbackSessionId = UUID().uuidString
+    let listeningSessionId: String
+    let trackId: String
+    let trackSnapshot: Track
+    let playedDurationMs: Int
+    let trackDurationMs: Int
+    let completionRate: Double
+    let completed: Bool
+    let skipped: Bool
+    let hasSeekBackward: Bool
+    let context: Context
+}
+
+extension Worker {
+    func segment(_ value: String) throws -> String {
+        guard !value.isEmpty, value != ".", value != "..",
+              let path = value.addingPercentEncoding(withAllowedCharacters: .alphanumerics)
+        else { throw URLError(.badURL) }
+        return path
+    }
+
+    func catalog<T: Decodable>(_ query: String, kind: Kind, spotify: Bool) async throws -> [T] {
+        let data = try await call("catalog/search", query: [
+            "q": query, "type": kind.rawValue, "source": spotify ? "spotify" : "youtube"
+        ])
+        return try JSONDecoder().decode(Items<T>.self, from: data).items
+    }
+
+    func details(_ id: String, kind: Kind) async throws -> CollectionItem {
+        let data = try await call("catalog/\(kind.rawValue)s/\(segment(id))")
+        return try JSONDecoder().decode(CollectionItem.self, from: data)
+    }
+
+    func mixes(_ token: String) async throws -> [CollectionItem] {
+        let data = try await call("me/recommendations/daily-mixes", token: token)
+        return try JSONDecoder().decode(Items<CollectionItem>.self, from: data).items
+    }
+
+    func batch(_ mood: Mood, excluding: [String], token: String) async throws -> [Track] {
+        struct Request: Encodable { let vibe: String; let excludeIds: [String]; let limit = 20 }
+        let ids = Array(excluding.suffix(150))
+        let data = try await call("me/recommendations/wave", method: "POST",
+            body: JSONEncoder().encode(Request(vibe: mood.rawValue, excludeIds: ids)), token: token)
+        var seen = Set(ids)
+        return try JSONDecoder().decode(Items<Track>.self, from: data).items.filter { seen.insert($0.id).inserted }
+    }
+
+    func record(_ event: Listen, token: String) async throws {
+        _ = try await call("me/playback/events", method: "POST", body: JSONEncoder().encode(event), token: token)
+    }
+
+    func history(_ token: String, cursor: String?) async throws -> Items<Entry> {
+        var query = ["limit": "60"]; query["cursor"] = cursor
+        let data = try await call("me/history", query: query, token: token)
+        return try JSONDecoder().decode(Items<Entry>.self, from: data)
+    }
+
+    func playlists(_ token: String) async throws -> [CollectionItem] {
+        let data = try await call("me/playlists", token: token)
+        return try JSONDecoder().decode(Items<CollectionItem>.self, from: data).items
+    }
+
+    func entries(_ id: String, token: String) async throws -> [Entry] {
+        let data = try await call("me/playlists/\(segment(id))", token: token)
+        return try JSONDecoder().decode(Items<Entry>.self, from: data).items
+    }
+
+    func saveList(_ id: String?, name: String, token: String) async throws -> CollectionItem {
+        let path = try id.map { try "me/playlists/\(segment($0))" } ?? "me/playlists"
+        let data = try await call(path, method: id == nil ? "POST" : "PATCH",
+                                  body: JSONEncoder().encode(["title": name]), token: token)
+        return try JSONDecoder().decode(CollectionItem.self, from: data)
+    }
+
+    func add(_ tracks: [Track], to id: String, token: String) async throws {
+        struct Result: Decodable { let added: Int }
+        let data = try await call("me/playlists/\(segment(id))/tracks", method: "POST",
+                                  body: JSONEncoder().encode(["tracks": tracks]), token: token)
+        let count = try JSONDecoder().decode(Result.self, from: data).added
+        if count != tracks.count { throw ServiceError(message: "Добавлено \(count) из \(tracks.count) треков.") }
+    }
+
+    func remove(_ list: String, item: String? = nil, token: String) async throws {
+        var path = try "me/playlists/\(segment(list))"
+        if let item { path += try "/items/\(segment(item))" }
+        _ = try await call(path, method: "DELETE", token: token)
+    }
+
+    func register(email: String, name: String, password: String) async throws -> Session {
+        let body = ["email": email, "username": name, "password": password]
+        let data = try await call("auth/register", method: "POST", body: JSONEncoder().encode(body))
+        return try JSONDecoder().decode(Session.self, from: data)
+    }
+
+    func lyrics(_ track: Track) async throws -> [Lyric] {
+        struct Reply: Decodable {
+            struct Match: Decodable {
+                struct Content: Decodable { let format: String; let content: String }
+                let lyrics: Content
+            }
+            let candidate: Match
+        }
+        let data = try await call("me/lyrics/search", query: ["title": track.title,
+            "artist": track.artists.first?.name ?? "", "durationMs": String(track.durationMs ?? 0)])
+        let lyrics = try JSONDecoder().decode(Reply.self, from: data).candidate.lyrics
+        return Lyric.parse(lyrics.content, synced: lyrics.format == "lrc")
+    }
+}
+
+struct Lyric {
+    let time: Double?
+    let text: String
+
+    static func parse(_ raw: String, synced: Bool) -> [Lyric] {
+        let lines = raw.components(separatedBy: .newlines).filter { !$0.isEmpty }
+        if !synced { return lines.map { Lyric(time: nil, text: $0) } }
+        var result: [Lyric] = []
+        let offset = lines.compactMap { line -> Double? in
+            guard line.lowercased().hasPrefix("[offset:"), line.hasSuffix("]"),
+                  let ms = Double(line.dropFirst(8).dropLast()), ms.isFinite else { return nil }
+            return ms / 1000
+        }.last ?? 0
+        for line in lines {
+            var tail = line[...]
+            var times: [Double] = []
+            while tail.first == "[", let end = tail.firstIndex(of: "]") {
+                let parts = tail.dropFirst().prefix(upTo: end).split(separator: ":")
+                guard parts.count == 2, let min = Int(parts[0]), min >= 0,
+                      let sec = Double(parts[1]), (0..<60).contains(sec) else { break }
+                times.append(max(0, Double(min) * 60 + sec - offset))
+                tail = tail.suffix(from: tail.index(after: end))
+            }
+            let words = tail.replacingOccurrences(of: #"<\d+:\d+(\.\d+)?>"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+            for time in times { result.append(Lyric(time: time, text: words.isEmpty ? "♪" : words)) }
+        }
+        return result.sorted { ($0.time ?? 0) < ($1.time ?? 0) }
+    }
+}
+
+enum SpotifyList {
+    static func id(_ text: String) -> String? {
+        guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              url.scheme == "https", url.host == "open.spotify.com",
+              url.pathComponents.dropLast().last == "playlist",
+              url.lastPathComponent.range(of: "^[A-Za-z0-9]{22}$", options: .regularExpression) != nil
+        else { return nil }
+        return "sp:playlist:" + url.lastPathComponent
+    }
+}

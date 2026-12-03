@@ -1,9 +1,10 @@
 # AGENTS.md — `c:\liner_mod` (`vasyan`)
 
-Экосистема **vasyan** (форк Liner): self-hosted Cloudflare Worker бэкенд, два десктоп-клиента (Electron и Rust: `vasyan` / `vasyan-gpui`) и Android-клиент. Этот файл — компактная карта и единый свод инвариантов. Детали по каждой подсистеме вынесены в тематические документы в `docs\`:
+Экосистема **vasyan** (форк Liner): self-hosted Cloudflare Worker бэкенд, два десктоп-клиента (Electron и Rust: `vasyan` / `vasyan-gpui`) и клиенты Android и iOS. Этот файл — компактная карта и единый свод инвариантов. Детали по каждой подсистеме вынесены в тематические документы в `docs\`:
 
 - **Бэкенд (`liner-worker/`):** `docs\WORKER.md`
 - **Десктоп (`liner-desktop/` + `liner-desktop-rs/`):** `docs\DESKTOP.md`
+- [iPhone на SwiftUI](liner-ios/README.md) — iOS 17+, AVPlayer, Keychain и ручной LAN Connect. Не публиковать DEVELOPMENT_TEAM, профили и подписанные сборки.
 - **Android (`liner-android/`):** `docs\ANDROID.md`
 - **Дизайн-система «Atmospheric Monochrome Glass»:** `docs\DESIGN_SYSTEM.md` (и `liner-desktop\docs\DESIGN.md`)
 - **Протокол LAN Connect:** `docs\LAN_CONNECT.md`

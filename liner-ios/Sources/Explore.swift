@@ -1,0 +1,233 @@
+import SwiftUI
+
+struct Library: View {
+    @EnvironmentObject var player: Player
+    @EnvironmentObject var account: Account
+    @EnvironmentObject var lan: Connect
+    @EnvironmentObject var offline: Offline
+    @Environment(\.scenePhase) var phase
+    @ViewState private var profile = false
+    @ViewState private var expanded = false
+    private var problem: String? { account.problem ?? offline.message ?? player.waveProblem }
+
+    private func page<V: View>(_ view: V) -> some View {
+        NavigationStack {
+            view.toolbar {
+                NavigationLink { Devices() } label: {
+                    Image(systemName: "laptopcomputer.and.iphone").accessibilityLabel("Устройства")
+                }
+                Button { profile = true } label: {
+                    Image(systemName: account.uid == nil ? "person.circle" : "person.circle.fill")
+                        .accessibilityLabel("Аккаунт")
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { MiniPlayer { expanded = true } }
+    }
+
+    var body: some View {
+        TabView {
+            page(Home()).tabItem { Label("Главная", systemImage: "waveform") }
+            page(Search()).tabItem { Label("Поиск", systemImage: "magnifyingglass") }
+            page(Shelf()).tabItem { Label("Медиатека", systemImage: "square.stack.fill") }
+        }
+        .id(account.uid)
+        .sheet(isPresented: $profile) { AccountPage() }
+        .sheet(isPresented: $expanded) { NowPlaying(clock: player.time) }
+        .task(id: account.uid) {
+            lan.disconnect()
+            player.attach(account)
+            await account.reload()
+        }
+        .onChange(of: phase) { if phase != .active { player.save() } }
+        .alert("Vasyan", isPresented: Binding(get: { problem != nil && !expanded }, set: { shown in
+            if !shown { account.problem = nil; offline.message = nil; player.waveProblem = nil }
+        })) { Button("Понятно") {} } message: { Text(problem ?? "") }
+    }
+}
+
+struct SignInPrompt: View {
+    @ViewState private var show = false
+    var body: some View {
+        Button("Войти в Vasyan", systemImage: "person.circle") { show = true }
+            .sheet(isPresented: $show) { AccountPage() }
+    }
+}
+
+struct WaveArt: View {
+    var phase = 0.0
+    var body: some View {
+        Canvas { ctx, size in
+            for line in 0..<39 {
+                let t = Double(line) / 38
+                var path = Path()
+                for step in 0...120 {
+                    let x = Double(step)/120
+                    let y = 0.66 + t*0.26 - x*0.22 + sin(7*x + t*2.8 + phase) * (0.10 + x*0.16)
+                    let point = CGPoint(x: x*size.width, y: y*size.height)
+                    if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                }
+                ctx.stroke(path, with: .color(mint.opacity(0.18 + 0.52*t)), lineWidth: 1)
+            }
+        }
+        .background(LinearGradient(colors: [Color(red:0.11,green:0.17,blue:0.29), .indigo,
+                                             Color(red:0.13,green:0.55,blue:0.56)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing))
+        .accessibilityHidden(true)
+    }
+}
+
+struct Home: View {
+    @EnvironmentObject var account: Account
+    @EnvironmentObject var player: Player
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var mood = Mood.all
+    @ViewState private var mixes: [CollectionItem] = []
+    @ViewState private var songs: [Track] = []
+    @ViewState private var issue: String?
+    @ViewState private var waiting = false
+    @ViewState private var login = false
+
+    private func reload() async {
+        issue = nil
+        async let popular = Worker.live.popular()
+        if account.uid != nil {
+            do { mixes = try await account.authorized(Worker.live.mixes) }
+            catch { if !Task.isCancelled { issue = error.localizedDescription } }
+        }
+        do { songs = try await popular }
+        catch { if !Task.isCancelled { issue = error.localizedDescription } }
+    }
+
+    private func start() {
+        guard account.uid != nil else { login = true; return }
+        if player.mood == mood { player.toggle(); return }
+        waiting = true
+        Task {
+            defer { waiting = false }
+            do {
+                let tracks = try await account.authorized { try await Worker.live.batch(mood, excluding: [], token: $0) }
+                guard !tracks.isEmpty else { account.problem = "Нет рекомендаций. Попробуй другое настроение."; return }
+                player.start(tracks, wave: mood)
+            } catch { account.problem = error.localizedDescription }
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Моя волна").font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    Text(account.uid == nil ? "Войди, чтобы слушать свою подборку" : "Музыка под твоё настроение")
+                        .font(.subheadline)
+                    Spacer(minLength: 36)
+                    HStack {
+                        Menu {
+                            Picker("Настроение", selection: $mood) {
+                                ForEach(Mood.allCases, id: \.self) { Text($0.label).tag($0) }
+                            }
+                        } label: {
+                            Label(mood.label, systemImage: "slider.horizontal.3").font(.subheadline.bold())
+                                .padding(13).background(ink.opacity(0.76), in: Capsule())
+                        }
+                        Spacer()
+                        Button(action: start) {
+                            Group {
+                                if waiting { ProgressView().tint(ink) }
+                                else {
+                                    Image(systemName: player.mood == mood && (player.playing || player.loading) ? "pause.fill" : "play.fill")
+                                        .font(.title2).foregroundStyle(ink)
+                                }
+                            }.frame(width: 56, height: 56).background(mint, in: Circle())
+                        }.accessibilityLabel(player.mood == mood && player.playing ? "Пауза" : "Запустить волну")
+                    }.disabled(waiting)
+                }.padding(22).background {
+                    if player.mood == mood && player.playing && !reduceMotion {
+                        TimelineView(.animation(minimumInterval: 1.0 / 20)) { context in
+                            WaveArt(phase: context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 9) * 2 * .pi / 9)
+                        }
+                    } else { WaveArt() }
+                }.clipShape(RoundedRectangle(cornerRadius: 28))
+                if let issue { Text(issue).foregroundStyle(.secondary) }
+                if !mixes.isEmpty {
+                    Text("Миксы дня").font(.title2.bold())
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 14) {
+                            ForEach(mixes) { mix in
+                                NavigationLink { SongPage(title: mix.label, songs: mix.tracks ?? []) } label: {
+                                    VStack(alignment: .leading) {
+                                        Poster(item: mix, size: 144)
+                                        Text(mix.label).font(.headline).lineLimit(2)
+                                    }.frame(width: 144)
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                Text("Популярное").font(.title2.bold()).padding(.top, 6)
+                if songs.isEmpty && issue == nil { ProgressView() }
+                SongRows(songs: songs)
+            }.padding(18)
+        }.background(ink).navigationTitle("Vasyan")
+            .sheet(isPresented: $login) { AccountPage() }
+            .task { if songs.isEmpty { await reload() } }.refreshable { await reload() }
+    }
+}
+
+struct Search: View {
+    @ViewState private var input = ""
+    @ViewState private var kind = Kind.track
+    @AppStorage("catalog.spotify") private var spotify = false
+    @ViewState private var songs: [Track] = []
+    @ViewState private var groups: [CollectionItem] = []
+    @ViewState private var status = ""
+    @ViewState private var retry = 0
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                Picker("Источник", selection: $spotify) {
+                    Text("YouTube").tag(false)
+                    Text("Spotify").tag(true)
+                }.pickerStyle(.segmented)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack {
+                        ForEach(Kind.allCases, id: \.self) { k in
+                            Button(k.label) { kind = k }.font(.subheadline.bold()).padding(10)
+                                .foregroundStyle(kind == k ? ink : .white)
+                                .background(kind == k ? mint : .white.opacity(0.09), in: Capsule())
+                        }
+                    }
+                }
+                if let id = SpotifyList.id(input) {
+                    NavigationLink("Открыть плейлист Spotify") { Detail(id: id, kind: .playlist) }
+                } else {
+                    if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+                    SongRows(songs: songs)
+                    GroupRows(items: groups, kind: kind)
+                }
+            }.padding(16)
+        }.scrollDismissesKeyboard(.immediately).background(ink).navigationTitle("Поиск")
+            .searchable(text: $input, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: "Название, артист или ссылка Spotify")
+            .autocorrectionDisabled().onSubmit(of: .search) { retry += 1 }
+            .task(id: "\(kind.rawValue)/\(spotify)/\(retry)/\(input)") {
+                songs = []; groups = []
+                let q = input.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !q.isEmpty, SpotifyList.id(q) == nil else { status = ""; return }
+                status = "Ищем…"
+                do {
+                    try await Task.sleep(for: .milliseconds(380))
+                    if kind == .track {
+                        let found: [Track] = try await Worker.live.catalog(q, kind: kind, spotify: spotify)
+                        try Task.checkCancellation()
+                        songs = found
+                    } else {
+                        let found: [CollectionItem] = try await Worker.live.catalog(q, kind: kind, spotify: spotify)
+                        try Task.checkCancellation()
+                        groups = found
+                    }
+                    status = groups.isEmpty && songs.isEmpty ? "Ничего не найдено" : ""
+                } catch { if !Task.isCancelled { status = error.localizedDescription } }
+            }
+    }
+}
