@@ -1,15 +1,12 @@
 use crate::app::VasyanApp;
-use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
+use crate::views::button::GlassButton;
 use gpui::{AnyElement, Context, div, prelude::*, px};
 use vasyan_core::storage;
 
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
-    let accent = theme::rgb_f32(app.accent_rgb, 1.0);
     let (cache_count, cache_bytes) = storage::audio_cache_stats();
     let cache_mb = cache_bytes as f64 / (1024.0 * 1024.0);
-    let clear_hk = motion::hover_key("clear-cache-btn");
-    let clear_h = app.hover_val(clear_hk);
 
     div()
         .id("settings-scroll")
@@ -58,28 +55,34 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             div()
                                 .flex()
                                 .gap_2()
-                                .child(platform_chip(
-                                    app,
-                                    "pref-yt",
-                                    "YouTube (по умолчанию)",
-                                    app.preferred_platform == "youtube",
-                                    accent,
-                                    cx,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.set_preferred_platform("youtube".to_string(), cx);
-                                    }),
-                                ))
-                                .child(platform_chip(
-                                    app,
-                                    "pref-sc",
-                                    "SoundCloud",
-                                    app.preferred_platform == "soundcloud",
-                                    accent,
-                                    cx,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.set_preferred_platform("soundcloud".to_string(), cx);
-                                    }),
-                                )),
+                                .child(
+                                    GlassButton::new("pref-yt", "YouTube (по умолчанию)")
+                                        .selected(app.preferred_platform == "youtube")
+                                        .render(
+                                            app,
+                                            cx,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.set_preferred_platform(
+                                                    "youtube".to_string(),
+                                                    cx,
+                                                );
+                                            }),
+                                        ),
+                                )
+                                .child(
+                                    GlassButton::new("pref-sc", "SoundCloud")
+                                        .selected(app.preferred_platform == "soundcloud")
+                                        .render(
+                                            app,
+                                            cx,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.set_preferred_platform(
+                                                    "soundcloud".to_string(),
+                                                    cx,
+                                                );
+                                            }),
+                                        ),
+                                ),
                         ),
                 )
                 .child(
@@ -113,32 +116,14 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 ),
                         )
                         .child(
-                            div()
-                                .id("clear-cache-btn")
-                                .px_4()
-                                .h(px(36.0))
-                                .rounded_xl()
-                                .bg(if clear_h > 0.01 {
-                                    theme::hex_alpha(0xE05252, 0.28 * clear_h)
-                                } else {
-                                    theme::surface_elevated(0.80)
-                                })
-                                .active(|s| s.opacity(0.75))
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_xs()
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(theme::text_primary())
-                                .on_hover(cx.listener(move |this, hovered, window, cx| {
-                                    this.set_hover(clear_hk, *hovered, window, cx);
-                                }))
-                                .on_click(cx.listener(|_, _, _, cx| {
+                            GlassButton::new("clear-cache-btn", "Очистить кэш").render(
+                                app,
+                                cx,
+                                cx.listener(|_, _, _, cx| {
                                     storage::clear_audio_cache();
                                     cx.notify();
-                                }))
-                                .child("Очистить кэш"),
+                                }),
+                            ),
                         ),
                 )
                 .child(
@@ -166,28 +151,28 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             div()
                                 .flex()
                                 .gap_2()
-                                .child(platform_chip(
-                                    app,
-                                    "rm-off",
-                                    "Плавные анимации",
-                                    !app.reduced_motion,
-                                    accent,
-                                    cx,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.set_reduced_motion(false, cx);
-                                    }),
-                                ))
-                                .child(platform_chip(
-                                    app,
-                                    "rm-on",
-                                    "Уменьшение движения",
-                                    app.reduced_motion,
-                                    accent,
-                                    cx,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.set_reduced_motion(true, cx);
-                                    }),
-                                )),
+                                .child(
+                                    GlassButton::new("rm-off", "Плавные анимации")
+                                        .selected(!app.reduced_motion)
+                                        .render(
+                                            app,
+                                            cx,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.set_reduced_motion(false, cx);
+                                            }),
+                                        ),
+                                )
+                                .child(
+                                    GlassButton::new("rm-on", "Уменьшение движения")
+                                        .selected(app.reduced_motion)
+                                        .render(
+                                            app,
+                                            cx,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.set_reduced_motion(true, cx);
+                                            }),
+                                        ),
+                                ),
                         ),
                 )
                 .child(
@@ -262,48 +247,5 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         })),
                 ),
         )
-        .into_any_element()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn platform_chip(
-    app: &VasyanApp,
-    id: &'static str,
-    label: &'static str,
-    active: bool,
-    accent: gpui::Hsla,
-    cx: &Context<VasyanApp>,
-    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
-) -> AnyElement {
-    let hk = motion::hover_key(id);
-    let h = app.hover_val(hk);
-    let bg = if active {
-        accent.opacity(0.28 + 0.10 * h)
-    } else {
-        theme::hex_alpha(0xFFFFFF, 0.06 + 0.08 * h)
-    };
-    div()
-        .id(id)
-        .px_4()
-        .h(px(36.0))
-        .rounded_xl()
-        .bg(bg)
-        .active(|s| s.opacity(0.78))
-        .cursor_pointer()
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_xs()
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(if active || h > 0.4 {
-            theme::text_primary()
-        } else {
-            theme::text_secondary()
-        })
-        .on_hover(cx.listener(move |this, hovered, window, cx| {
-            this.set_hover(hk, *hovered, window, cx);
-        }))
-        .on_click(on_click)
-        .child(label)
         .into_any_element()
 }

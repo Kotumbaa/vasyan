@@ -2,7 +2,8 @@ use crate::app::{LibraryTab, VasyanApp};
 use crate::icons;
 use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
-use crate::views::components::{self, GlassPill, TrackClickAction};
+use crate::views::button::GlassButton;
+use crate::views::components::{self, TrackClickAction};
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
@@ -12,26 +13,28 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
         .flex()
         .items_center()
         .gap_2()
-        .child(tab_chip(
-            app,
-            "lib-tab-liked",
-            "Понравившиеся",
-            app.library_tab == LibraryTab::Liked,
-            cx,
-            cx.listener(|this, _, _, cx| {
-                this.set_library_tab(LibraryTab::Liked, cx);
-            }),
-        ))
-        .child(tab_chip(
-            app,
-            "lib-tab-playlists",
-            "Плейлисты",
-            app.library_tab == LibraryTab::Playlists,
-            cx,
-            cx.listener(|this, _, _, cx| {
-                this.set_library_tab(LibraryTab::Playlists, cx);
-            }),
-        ));
+        .child(
+            GlassButton::new("lib-tab-liked", "Понравившиеся")
+                .selected(app.library_tab == LibraryTab::Liked)
+                .render(
+                    app,
+                    cx,
+                    cx.listener(|this, _, _, cx| {
+                        this.set_library_tab(LibraryTab::Liked, cx);
+                    }),
+                ),
+        )
+        .child(
+            GlassButton::new("lib-tab-playlists", "Плейлисты")
+                .selected(app.library_tab == LibraryTab::Playlists)
+                .render(
+                    app,
+                    cx,
+                    cx.listener(|this, _, _, cx| {
+                        this.set_library_tab(LibraryTab::Playlists, cx);
+                    }),
+                ),
+        );
 
     let body: AnyElement = match app.library_tab {
         LibraryTab::Liked => div()
@@ -81,7 +84,6 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
             .into_any_element(),
         LibraryTab::Playlists => {
             if let Some(pl) = &app.selected_playlist {
-                let back_hk = motion::hover_key("pl-back-btn");
                 div()
                     .flex_1()
                     .w_full()
@@ -93,23 +95,17 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             .flex()
                             .items_center()
                             .gap_3()
-                            .child(components::render_glass_pill(
-                                GlassPill {
-                                    id: "pl-back-btn".into(),
-                                    label: "Назад".into(),
-                                    icon: Some(icons::CHEVRON_LEFT),
-                                    active: false,
-                                    hover_key: back_hk,
-                                    height: 32.0,
-                                    px_pad: 12.0,
-                                    text_sm: false,
-                                    app,
-                                },
-                                cx,
-                                cx.listener(|this, _, _, cx| {
-                                    this.close_playlist(cx);
-                                }),
-                            ))
+                            .child(
+                                GlassButton::new("pl-back-btn", "Назад")
+                                    .icon(icons::CHEVRON_LEFT)
+                                    .render(
+                                        app,
+                                        cx,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.close_playlist(cx);
+                                        }),
+                                    ),
+                            )
                             .child(
                                 div()
                                     .text_base()
@@ -237,28 +233,3 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
         .into_any_element()
 }
 
-fn tab_chip(
-    app: &VasyanApp,
-    id: &'static str,
-    label: &'static str,
-    active: bool,
-    cx: &Context<VasyanApp>,
-    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
-) -> AnyElement {
-    let hk = motion::hover_key(id);
-    components::render_glass_pill(
-        GlassPill {
-            id: id.into(),
-            label: label.into(),
-            icon: None,
-            active,
-            hover_key: hk,
-            height: 34.0,
-            px_pad: 16.0,
-            text_sm: true,
-            app,
-        },
-        cx,
-        on_click,
-    )
-}

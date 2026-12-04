@@ -2,6 +2,7 @@ use crate::app::VasyanApp;
 use crate::icons;
 use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
+use crate::views::button::{ButtonVariant, GlassButton};
 use crate::views::components::{self, TrackClickAction};
 use gpui::{
     AnyElement, BoxShadow, Context, SharedString, div, linear_color_stop, linear_gradient, point,
@@ -10,9 +11,6 @@ use gpui::{
 
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let accent = theme::rgb_f32(app.accent_rgb, 1.0);
-    let btn_hk = motion::hover_key("search-submit-btn");
-    let btn_h = app.hover_val(btn_hk);
-
     let search_tint_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.54);
     let search_top_rgb = theme::blend_rgb(search_tint_rgb, app.accent_rgb, 0.12);
     let search_bottom_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.38);
@@ -84,27 +82,15 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .child(icons::icon(icons::SEARCH, 16.0, theme::text_muted()))
                         .child(div().flex_1().child(app.search_input.clone()))
                         .child(
-                            div()
-                                .id("search-submit-btn")
-                                .px_5()
-                                .h(px(36.0))
-                                .rounded_full()
-                                .bg(accent.opacity(0.24 + 0.16 * btn_h))
-                                .active(|s| s.opacity(0.78))
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_xs()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(theme::text_primary())
-                                .on_hover(cx.listener(move |this, hovered, window, cx| {
-                                    this.set_hover(btn_hk, *hovered, window, cx);
-                                }))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.submit_search(cx);
-                                }))
-                                .child("Найти"),
+                            GlassButton::new("search-submit-btn", "Найти")
+                                .variant(ButtonVariant::Selected)
+                                .render(
+                                    app,
+                                    cx,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.submit_search(cx);
+                                    }),
+                                ),
                         ),
                 ),
         )

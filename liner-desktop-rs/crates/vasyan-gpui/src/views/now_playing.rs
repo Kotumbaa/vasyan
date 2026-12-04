@@ -52,7 +52,6 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
     let cover_size = if is_wide { 360.0 } else { 270.0 };
     let left_col_w = if is_wide { 390.0 } else { 290.0 };
 
-    let back_hk = motion::hover_key("np-back-btn");
     let like_hk = motion::hover_key("np-like-btn");
     let like_h = app.hover_val(like_hk);
     let title_hk = motion::hover_key("np-title-btn");
@@ -80,23 +79,17 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(crate::views::components::render_glass_pill(
-                    crate::views::components::GlassPill {
-                        id: "np-back-btn".into(),
-                        label: "Назад".into(),
-                        icon: Some(icons::CHEVRON_LEFT),
-                        active: false,
-                        hover_key: back_hk,
-                        height: 34.0,
-                        px_pad: 14.0,
-                        text_sm: false,
-                        app,
-                    },
-                    cx,
-                    cx.listener(|this, _, _, cx| {
-                        this.close_now_playing(cx);
-                    }),
-                ))
+                .child(
+                    crate::views::button::GlassButton::new("np-back-btn", "Назад")
+                        .icon(icons::CHEVRON_LEFT)
+                        .render(
+                            app,
+                            cx,
+                            cx.listener(|this, _, _, cx| {
+                                this.close_now_playing(cx);
+                            }),
+                        ),
+                )
                 .child(
                     div()
                         .text_base()

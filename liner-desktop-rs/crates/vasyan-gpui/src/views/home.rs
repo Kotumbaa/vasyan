@@ -2,7 +2,8 @@ use crate::app::VasyanApp;
 use crate::icons;
 use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
-use crate::views::components::{self, GlassPill, TrackClickAction};
+use crate::views::button::{ButtonSize, ButtonVariant, GlassButton};
+use crate::views::components::{self, TrackClickAction};
 use gpui::{
     AnyElement, Context, ObjectFit, SharedString, div, img, linear_color_stop, linear_gradient,
     prelude::*, px,
@@ -20,9 +21,6 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
     let accent = theme::rgb_f32(app.accent_rgb, 1.0);
     let backdrop = theme::rgb_f32(app.backdrop_rgb, 0.55);
     let two_col_tracks = viewport_w >= 1040.0;
-
-    let wave_btn_hk = motion::hover_key("start-wave-btn");
-    let wave_btn_h = app.hover_val(wave_btn_hk);
 
     let wave_banner = div()
         .w_full()
@@ -79,37 +77,26 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                         ),
                 )
                 .child(
-                    div()
-                        .id("start-wave-btn")
-                        .px_5()
-                        .h(px(40.0))
-                        .rounded_full()
-                        .bg(theme::text_primary().opacity(1.0 - 0.10 * wave_btn_h))
-                        .text_color(theme::base_bg())
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .gap_2()
-                        .text_sm()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .cursor_pointer()
-                        .active(|s| s.opacity(0.78))
-                        .on_hover(cx.listener(move |this, hovered, window, cx| {
-                            this.set_hover(wave_btn_hk, *hovered, window, cx);
-                        }))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.start_wave(cx);
-                        }))
-                        .when(!app.wave_loading, |el| {
-                            el.child(icons::icon(icons::PLAY, 14.0, theme::base_bg()))
-                        })
-                        .child(if app.wave_loading {
+                    GlassButton::new(
+                        "start-wave-btn",
+                        if app.wave_loading {
                             "Загрузка..."
                         } else if app.is_wave_active && app.is_playing {
                             "Волна играет"
                         } else {
                             "Слушать"
+                        },
+                    )
+                    .variant(ButtonVariant::Primary)
+                    .size(ButtonSize::Lg)
+                    .when_icon(!app.wave_loading, icons::PLAY)
+                    .render(
+                        app,
+                        cx,
+                        cx.listener(|this, _, _, cx| {
+                            this.start_wave(cx);
                         }),
+                    ),
                 ),
         )
         .child(
@@ -121,24 +108,15 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                     let active = app.wave_vibe == *id;
                     let vibe_id = (*id).to_string();
                     let chip_id = format!("vibe-{id}");
-                    let hk = motion::hover_key(&chip_id);
-                    components::render_glass_pill(
-                        GlassPill {
-                            id: SharedString::from(chip_id),
-                            label: SharedString::from(*label),
-                            icon: None,
-                            active,
-                            hover_key: hk,
-                            height: 32.0,
-                            px_pad: 14.0,
-                            text_sm: false,
+                    GlassButton::new(chip_id, *label)
+                        .selected(active)
+                        .render(
                             app,
-                        },
-                        cx,
-                        cx.listener(move |this, _, _, cx| {
-                            this.set_wave_vibe(vibe_id.clone(), cx);
-                        }),
-                    )
+                            cx,
+                            cx.listener(move |this, _, _, cx| {
+                                this.set_wave_vibe(vibe_id.clone(), cx);
+                            }),
+                        )
                 })),
         );
 
