@@ -202,12 +202,12 @@ struct Lyric: Codable {
             return ms / 1000
         }.last ?? 0
         for line in lines {
-            var tail = line[...]
+            var tail = line.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\u{FEFF}")))[...]
             var times: [Double] = []
             while tail.first == "[", let end = tail.firstIndex(of: "]") {
                 let parts = tail.dropFirst().prefix(upTo: end).split(separator: ":")
                 guard parts.count == 2, let min = Int(parts[0]), min >= 0,
-                      let sec = Double(parts[1]), (0..<60).contains(sec) else { break }
+                      let sec = Double(parts[1].replacingOccurrences(of: ",", with: ".")), (0..<60).contains(sec) else { break }
                 times.append(max(0, Double(min) * 60 + sec - offset))
                 tail = tail.suffix(from: tail.index(after: end))
             }
@@ -272,5 +272,57 @@ struct SearchHit: Decodable {
         kind = Kind(rawValue: try fields.decodeIfPresent(String.self, forKey: .type) ?? "")
         song = kind == .track ? try? Track(from: decoder) : nil
         item = [.artist, .album, .playlist].contains(kind) ? try? CollectionItem(from: decoder) : nil
+    }
+}
+
+extension Lyric {
+    static func active(_ lines: [Lyric], at seconds: Double, offset: Double) -> Int? {
+        lines.lastIndex { ($0.time ?? .infinity) <= seconds - offset }
+    }
+    static func timed(_ lines: [Lyric]) -> Bool {
+        guard let first = lines.first?.time else { return false }
+        return lines.contains { ($0.time ?? first) > first }
+    }
+}
+
+extension Worker {
+    func syncedText(_ track: Track, duration: Double) async throws -> [Lyric] {
+        var original: [Lyric] = []
+        var failure: Error?
+        do { original = try await lyrics(track) }
+        catch { try Task.checkCancellation(); failure = error }
+        if Lyric.timed(original) { return original }
+        let artist = track.artists.first?.name ?? ""
+        if !artist.isEmpty {
+            var c = URLComponents(string: "https://lrclib.net/api/search")!
+            c.queryItems = [.init(name: "track_name", value: track.title), .init(name: "artist_name", value: artist)]
+            c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+            do {
+                var request = URLRequest(url: c.url!, timeoutInterval: 10)
+                request.setValue("Vasyan iOS/0.5.1", forHTTPHeaderField: "User-Agent")
+                let (data, response) = try await http.data(for: request)
+                struct Hit: Decodable {
+                    let trackName, artistName, syncedLyrics: String?
+                    let duration: Double?
+                }
+                func key(_ text: String?) -> String {
+                    (text ?? "").lowercased().filter { $0.isLetter || $0.isNumber }
+                }
+                if (response as? HTTPURLResponse)?.statusCode == 200 {
+                    let hits = try JSONDecoder().decode([Hit].self, from: data)
+                    let length = duration > 0 ? duration : (track.durationMs ?? 0)/1000
+                    func delta(_ hit: Hit) -> Double { abs((hit.duration ?? 0) - length) }
+                    for hit in hits.sorted(by: { delta($0) < delta($1) }) {
+                        guard key(hit.trackName) == key(track.title),
+                              key(hit.artistName) == key(artist) || key(hit.artistName) == key(track.artist),
+                              length <= 0 || delta(hit) <= 5, let raw = hit.syncedLyrics else { continue }
+                        let lines = Lyric.parse(raw, synced: true)
+                        if Lyric.timed(lines) { return lines }
+                    }
+                }
+            } catch { try Task.checkCancellation() }
+        }
+        if let failure { throw failure }
+        return original
     }
 }

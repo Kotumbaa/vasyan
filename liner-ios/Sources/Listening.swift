@@ -184,14 +184,8 @@ struct NowPlaying: View {
         let compact = size.height < 690 || fontSize.isAccessibilitySize
         let padding: CGFloat = size.width < 370 ? 20 : 28
         let showPreview = preview && !lyrics && !song.local && !compact
-        let block = min(size.width-2*padding, max(154, size.height - (compact ? 345 : showPreview ? 480 : 410)))
+        let block = min(size.width-2*padding, max(154, size.height - (compact ? 314 : showPreview ? 449 : 379)))
         return VStack(spacing: compact ? 6 : 11) {
-            Button { dismiss() } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "chevron.down").font(.caption.weight(.bold))
-                    Text(player.mood.map { "Моя волна · " + $0.label } ?? (song.local ? "На iPhone" : player.radio ? "Радио по треку" : "Vasyan"))
-                }.font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.8)).frame(minHeight: 30)
-            }.accessibilityLabel("Свернуть плеер")
             Spacer(minLength: 0)
             if lyrics {
                 InlineLyrics(clock: clock).frame(height: block)

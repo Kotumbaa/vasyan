@@ -71,6 +71,20 @@ private final class Stub: URLProtocol {
         }
         let timed = try await api.lyrics(song)
         precondition(timed.first?.time == 1 && timed.first?.text == "Test")
+        Stub.reply = { req in
+            if req.url?.host == "lrclib.net" {
+                return (200, #"[{"trackName":"Трек","artistName":"Artist","duration":90,"syncedLyrics":" [00:01,50]One\n[00:03.5]Two"}]"#)
+            }
+            return (200, #"data: {"candidate":{"lyrics":{"format":"plain","content":"One\nTwo"}}}"#)
+        }
+        let synced = try await api.syncedText(song, duration: 90)
+        precondition(Lyric.timed(synced))
+        for (time, index) in [(1.0,nil as Int?), (2,0), (4,1), (4,1), (2.5,0)] {
+            precondition(Lyric.active(synced, at: time, offset: 0.5) == index)
+        }
+        let different = try await api.syncedText(song, duration: 150)
+        precondition(!Lyric.timed(different))
+        print("PASS: timed fallback, playback position, pause, reverse seek, offset and duration mismatch")
         var top = song
         top.playCount = 7
         precondition(TrackOrder.popular.before(top, song))

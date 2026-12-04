@@ -156,7 +156,7 @@ import Network
                 graph.seek(self.position)
                 if restart { self.resume() }
             }.store(in: &observers)
-        clock = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
+        clock = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.15, preferredTimescale: 600),
                                                 queue: .main) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -390,7 +390,7 @@ import Network
             #endif
             if let graph {
                 try graph.play()
-                graphClock = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
+                graphClock = Timer.publish(every: 0.15, on: .main, in: .common).autoconnect()
                     .sink { [weak self] _ in self?.tick() }
                 updateRate()
                 return

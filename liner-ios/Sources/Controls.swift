@@ -85,6 +85,13 @@ struct Routes: UIViewRepresentable {
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
+private extension View {
+    @ViewBuilder func playerGlass() -> some View {
+        if #available(iOS 26, *) { self.glassEffect(.regular.interactive(), in: Circle()) }
+        else { self.background(.thinMaterial, in: Circle()) }
+    }
+}
+
 struct PlayerTools: View {
     @EnvironmentObject var player: Player
     @EnvironmentObject var account: Account
@@ -94,19 +101,19 @@ struct PlayerTools: View {
     @Binding var lyrics: Bool
     var body: some View {
         HStack(spacing: 0) {
-            Routes().frame(width: 40, height: 44)
+            Routes().frame(width: 44, height: 44).playerGlass()
             Spacer(minLength: 0)
             if player.track != nil {
                 Button { withAnimation(.easeInOut(duration: 0.22)) { lyrics.toggle() } } label: {
                     Image(systemName: lyrics ? "quote.bubble.fill" : "quote.bubble")
-                        .frame(width: 44, height: 44)
+                        .frame(width: 44, height: 44).playerGlass()
                 }.accessibilityLabel(lyrics ? "Обложка" : "Текст")
                 Spacer(minLength: 0)
             }
             Button { sound = true } label: {
                 Image(systemName: "slider.vertical.3")
                     .foregroundStyle(player.sound.enabled ? mint : Color.white)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 44, height: 44).playerGlass()
             }.accessibilityLabel("Эквалайзер")
             Spacer(minLength: 0)
             Menu {
@@ -121,12 +128,12 @@ struct PlayerTools: View {
                 }
             } label: {
                 Image(systemName: player.sleepEnd == nil ? "timer" : "moon.fill")
-                    .frame(width: 44, height: 44).foregroundStyle(player.sleepEnd == nil ? .white : mint)
+                    .frame(width: 44, height: 44).playerGlass().foregroundStyle(player.sleepEnd == nil ? .white : mint)
             }.accessibilityLabel("Скорость и таймер сна")
             Spacer(minLength: 0)
-            Button { queue = true } label: { Image(systemName: "list.bullet").frame(width: 44, height: 44) }.accessibilityLabel("Очередь")
+            Button { queue = true } label: { Image(systemName: "list.bullet").frame(width: 44, height: 44).playerGlass() }.accessibilityLabel("Очередь")
         }.font(.system(size: 19, weight: .medium)).padding(.horizontal, 8).padding(.vertical, 3)
-            .background(.ultraThinMaterial, in: Capsule())
+            .buttonStyle(.plain)
             .sheet(isPresented: $sound) { NavigationStack { SoundPanel().toolbar { Button("Готово") { sound = false } } } }
             .sheet(isPresented: $queue) { UpNext() }
         if let date = player.sleepEnd {
@@ -183,24 +190,52 @@ struct InlineLyrics: View {
     @ViewState private var localConsent: String?
     @ViewState private var reloadID: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var draft = ""
+    @ViewState private var editing: Track?
+    private func delay(_ value: Double) {
+        offset = value
+        if let id = player.track?.id { UserDefaults.standard.set(value, forKey: "lyricDelay." + id) }
+    }
     private var active: Int? {
-        lines.lastIndex { ($0.time ?? .infinity) <= clock.seconds - offset }
+        Lyric.active(lines, at: clock.seconds, offset: offset)
     }
     var body: some View {
         VStack {
             HStack {
-                Menu("Текст · LRCLIB") {
+                Menu(lines.isEmpty ? "Текст" : Lyric.timed(lines) ? "Синхронный текст" : "Без отметок времени") {
+                    Button("Вставить текст с временем (LRC)") { draft = ""; editing = player.track }
                     Button("Найти заново") {
                         reloadID = player.track?.id; refresh = UUID()
                     }
-                    Button("Раньше на 0,5 с") { offset -= 0.5 }
-                    Button("Позже на 0,5 с") { offset += 0.5 }
-                    Button("Сбросить сдвиг") { offset = 0 }
+                    Button("Раньше на 0,5 с") { delay(offset - 0.5) }
+                    Button("Позже на 0,5 с") { delay(offset + 0.5) }
+                    Button("Сбросить сдвиг") { delay(0) }
                 }
                 if offset != 0 { Text("\(offset, specifier: "%+.1f") с") }
             }.font(.footnote)
+                .sheet(item: $editing) { song in
+                    NavigationStack {
+                        VStack(alignment: .leading) {
+                            Text("Добавь минимум две строки вида [00:12.50] Текст").font(.footnote)
+                            TextEditor(text: $draft)
+                        }.padding().navigationTitle("Текст песни").navigationBarTitleDisplayMode(.inline)
+                            .toolbar {
+                                Button("Сохранить") {
+                                    let parsed = Lyric.parse(draft, synced: true)
+                                    let url = URL.cachesDirectory.appendingPathComponent("lyrics-" + AudioCache.key(song.id))
+                                    do {
+                                        try JSONEncoder().encode(parsed).write(to: url, options: .atomic)
+                                        if song.id == player.track?.id {
+                                            delay(0); reloadID = nil; refresh = UUID()
+                                        }
+                                    } catch { status = error.localizedDescription }
+                                    editing = nil
+                                }.disabled(!Lyric.timed(Lyric.parse(draft, synced: true)))
+                            }
+                    }
+                }
             if let song = player.track, song.local, localConsent != song.id, lines.isEmpty {
-                Button("Передать название и артиста в Vasyan для поиска текста") {
+                Button("Передать название и артиста в Vasyan и LRCLIB для поиска текста") {
                     localConsent = song.id; refresh = UUID()
                 }.font(.footnote)
             }
@@ -212,11 +247,24 @@ struct InlineLyrics: View {
                         ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
                             Text(line.text).font(.system(.title2, design: .rounded, weight: .bold))
                                 .foregroundStyle(line.time == nil ? .white : current == i ? .white : Color.white.opacity(0.5))
+                                .contextMenu {
+                                    if let t = line.time {
+                                        Button("Эта строка звучит сейчас") {
+                                            manualUntil = .distantPast
+                                            delay(clock.seconds - t)
+                                        }
+                                    }
+                                }
                                 .onTapGesture { if let t = line.time { manualUntil = .distantPast; player.seek(t + offset) } }.id(i)
                         }
                     }.padding(.vertical, 70).frame(maxWidth: .infinity, alignment: .leading)
                 }.simultaneousGesture(DragGesture().onChanged { _ in manualUntil = Date().addingTimeInterval(3.5) })
-                .onChange(of: active) { _, index in
+                .task(id: manualUntil) {
+                    guard manualUntil != .distantPast else { return }
+                    try? await Task.sleep(for: .seconds(3.5))
+                    if !Task.isCancelled, let active { proxy.scrollTo(active, anchor: .center) }
+                }
+                .onChange(of: active, initial: true) { _, index in
                     if let index, Date() > manualUntil {
                         withAnimation(reduceMotion ? nil : .easeInOut) { proxy.scrollTo(index, anchor: .center) }
                     }
@@ -227,19 +275,20 @@ struct InlineLyrics: View {
                 .task(id: (player.track?.id ?? "") + refresh.uuidString) {
                     lines = []; offset = 0; status = ""; manualUntil = .distantPast
                     guard let track = player.track else { return }
+                    offset = UserDefaults.standard.double(forKey: "lyricDelay." + track.id)
                     let cache = URL.cachesDirectory.appendingPathComponent("lyrics-" + AudioCache.key(track.id))
                     if reloadID != track.id, let data = try? Data(contentsOf: cache),
                        let saved = try? JSONDecoder().decode([Lyric].self, from: data) {
-                        lines = saved; return
+                        lines = saved; if Lyric.timed(saved) || track.local { return }
                     }
                     reloadID = nil
                     guard !track.local || localConsent == track.id else { return }
                     status = "Ищем текст…"
                     do {
-                        let found = try await Worker.live.lyrics(track)
+                        let found = try await Worker.live.syncedText(track, duration: player.duration)
                         try Task.checkCancellation()
                         if !found.isEmpty { try? JSONEncoder().encode(found).write(to: cache, options: .atomic) }
-                        lines = found; status = found.isEmpty ? "Текст не найден" : ""
+                        if !found.isEmpty { lines = found }; status = lines.isEmpty ? "Текст не найден" : ""
                     } catch { if !Task.isCancelled { status = "Текст недоступен. " + error.localizedDescription } }
                 }
         }
@@ -247,12 +296,13 @@ struct InlineLyrics: View {
 }
 
 struct LyricPreview: View {
+    @EnvironmentObject var player: Player
     let song: Track
     @ObservedObject var clock: PlaybackTime
     let open: () -> Void
     @ViewState private var lines: [Lyric] = []
     var body: some View {
-        let current = lines.lastIndex { ($0.time ?? .infinity) <= clock.seconds } ?? 0
+        let current = Lyric.active(lines, at: clock.seconds, offset: UserDefaults.standard.double(forKey: "lyricDelay." + song.id)) ?? -1
         Button(action: open) {
             VStack(spacing: 3) {
                 if lines.indices.contains(current) {
@@ -267,10 +317,11 @@ struct LyricPreview: View {
             let url = URL.cachesDirectory.appendingPathComponent("lyrics-" + AudioCache.key(song.id))
             if let data = try? Data(contentsOf: url), let saved = try? JSONDecoder().decode([Lyric].self, from: data) {
                 lines = saved
-            } else if !song.local {
+            }
+            if !song.local && !Lyric.timed(lines) {
                 do {
                     try await Task.sleep(for: .milliseconds(500))
-                    let found = try await Worker.live.lyrics(song)
+                    let found = try await Worker.live.syncedText(song, duration: player.duration)
                     try Task.checkCancellation()
                     lines = found
                     if !found.isEmpty { try? JSONEncoder().encode(found).write(to: url, options: .atomic) }
