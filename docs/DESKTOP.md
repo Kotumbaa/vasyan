@@ -66,8 +66,8 @@ liner-desktop-rs\
 │       ├── win32_window.rs       # Win32 FFI: перетаскивание окна (WM_NCLBUTTONDOWN/HTCAPTION) и toggle maximize/restore (IsZoomed/SW_RESTORE)
 │       ├── smooth_scroll.rs      # Инерционный скролл колеса (VSync 180Hz+) + 1:1 тачпад + 3.5s cooldown автоскролла лирики
 │       ├── input.rs              # Лёгкий SimpleInput (кириллица, маска пароля, Ctrl+V)
-│       ├── app.rs                # VasyanApp: состояние, тикер позиции/цветов, очередь, шорткаты
-│       └── views\                # Модульные экраны (login, sidebar, home, search, library, now_playing, queue_drawer, settings, player_bar)
+│       ├── app.rs                # VasyanApp: состояние, VSync 180Hz+ анимации, полноразмерный ambient-холст с размытой обложкой
+│       └── views\                # Модульные экраны (login, Liquid Glass иконочная таблетка sidebar с тултипами, home, search, library, now_playing, queue_drawer, settings, player_bar)
 └── src\
     ├── main.rs                   # Состояние приложения, горячие клавиши, безрамочное окно
     ├── player.rs                 # Управление очередью, воспроизведением, перемоткой и кэшем обложек

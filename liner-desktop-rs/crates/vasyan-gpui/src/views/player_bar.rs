@@ -4,8 +4,8 @@ use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::components;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, MouseButton, canvas, div, prelude::*,
-    pulsating_between, px,
+    Animation, AnimationExt as _, AnyElement, BoxShadow, Context, MouseButton, ObjectFit, canvas,
+    div, img, linear_color_stop, linear_gradient, point, prelude::*, pulsating_between, px,
 };
 
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
@@ -44,18 +44,66 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
             .clamp(0.0, (f32::from(b.size.width) - 11.0).max(0.0))
     });
 
+    let blurred = app.current_blurred_cover();
+
     div()
         .w_full()
         .h(px(84.0))
         .flex_none()
-        .rounded_2xl()
-        .bg(theme::surface_glass(0.84))
-        .px_4()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_4()
-        .font_family(FONT_FAMILY)
+        .rounded(px(22.0))
+        .relative()
+        .overflow_hidden()
+        .border_1()
+        .border_color(theme::hex_alpha(0xFFFFFF, 0.13))
+        .shadow(vec![BoxShadow {
+            color: theme::hex_alpha(0x000000, 0.42),
+            offset: point(px(0.0), px(10.0)),
+            blur_radius: px(28.0),
+            spread_radius: px(0.0),
+        }])
+        .when_some(blurred, |el, blur_img| {
+            el.child(
+                img(blur_img)
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
+                    .opacity(0.32),
+            )
+        })
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(theme::hex_alpha(0x232836, 0.78), 0.0),
+                    linear_color_stop(theme::hex_alpha(0x11141C, 0.88), 1.0),
+                )),
+        )
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(20.0))
+                .bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.10), 0.0),
+                    linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 1.0),
+                )),
+        )
+        .child(
+            div()
+                .relative()
+                .size_full()
+                .px_4()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_4()
+                .font_family(FONT_FAMILY)
         // Left: current track info + like
         .child(
             div()
@@ -554,6 +602,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         })
                         .child(format!("{volume_pct}%")),
                 ),
+        ),
         )
         .into_any_element()
 }

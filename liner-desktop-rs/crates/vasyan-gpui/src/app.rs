@@ -9,8 +9,8 @@ use crate::views::{home, library, login, now_playing, player_bar, queue_drawer, 
 use crate::win32_window;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Bounds, Context, Entity, FocusHandle, Focusable,
-    KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, RenderImage, Window,
-    WindowControlArea, div, linear_color_stop, linear_gradient, prelude::*, px,
+    KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, RenderImage,
+    Window, WindowControlArea, div, img, linear_color_stop, linear_gradient, prelude::*, px,
 };
 use std::cell::Cell;
 use std::collections::hash_map::DefaultHasher;
@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use vasyan_core::api::LinerApi;
 use vasyan_core::audio::{effective_audio_volume, play_from_source, ActiveStreamSource, AudioEngine};
-use vasyan_core::cover::{build_rounded_rgba, process_cover_bytes, COVER_SIZE};
+use vasyan_core::cover::{build_rounded_rgba, process_cover_bytes, COVER_SIZE, SAMPLE_SIZE};
 use vasyan_core::logger;
 use vasyan_core::models::{DailyMixItem, LyricLine, Track, UserPlaylist};
 use vasyan_core::storage::{self, AppSettings};
@@ -138,6 +138,7 @@ pub struct VasyanApp {
 
     pub logo_image: Option<Arc<RenderImage>>,
     pub cover_cache: HashMap<String, Arc<RenderImage>>,
+    pub cover_blurred: HashMap<String, Arc<RenderImage>>,
     pub cover_loaded_at: HashMap<String, Instant>,
     pub cover_loading: HashSet<String>,
     pub cover_ambient: HashMap<String, ([f32; 3], [f32; 3])>,
@@ -265,6 +266,7 @@ impl VasyanApp {
             dragging_vol: false,
             logo_image,
             cover_cache: HashMap::new(),
+            cover_blurred: HashMap::new(),
             cover_loaded_at: HashMap::new(),
             cover_loading: HashSet::new(),
             cover_ambient: HashMap::new(),
@@ -476,6 +478,17 @@ impl VasyanApp {
             .and_then(|u| self.cover_cache.get(u).cloned())
     }
 
+    pub fn cover_for_url(&self, url: &str) -> Option<Arc<RenderImage>> {
+        self.cover_cache.get(url).cloned()
+    }
+
+    pub fn current_blurred_cover(&self) -> Option<Arc<RenderImage>> {
+        self.current_track()
+            .and_then(|t| t.cover.as_ref())
+            .and_then(|c| c.url.as_deref())
+            .and_then(|u| self.cover_blurred.get(u).cloned())
+    }
+
     pub fn cover_fade_key(&self, track: &Track, slot: &str) -> Option<u64> {
         if self.reduced_motion {
             return None;
@@ -647,6 +660,18 @@ impl VasyanApp {
             }
         }
 
+        for pl in self.playlists.iter().take(6) {
+            if let Some(url) = pl.cover_urls.first() {
+                if !url.is_empty()
+                    && !self.cover_cache.contains_key(url)
+                    && !self.cover_loading.contains(url)
+                    && urls.len() < 32
+                {
+                    urls.push(url.clone());
+                }
+            }
+        }
+
         for url in urls {
             self.cover_loading.insert(url.clone());
             let api = self.api.clone();
@@ -669,6 +694,11 @@ impl VasyanApp {
                         {
                             app.cover_cache.insert(u.clone(), img);
                             app.cover_loaded_at.insert(u.clone(), Instant::now());
+                        }
+                        if let Some(blurred) =
+                            theme::rgba_to_render_image(p.blurred_rgba, SAMPLE_SIZE, SAMPLE_SIZE)
+                        {
+                            app.cover_blurred.insert(u.clone(), blurred);
                         }
                         app.cover_ambient
                             .insert(u, (p.accent_rgb, p.backdrop_rgb));
@@ -698,6 +728,28 @@ impl VasyanApp {
         self.library_tab = tab;
         self.library_scroll.reset();
         cx.notify();
+    }
+
+    pub fn open_liked_from_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.page = Page::Library;
+        self.library_tab = LibraryTab::Liked;
+        self.selected_playlist = None;
+        self.now_playing_open = false;
+        self.now_playing_spring.set_target(0.0, self.reduced_motion);
+        self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
+        self.library_scroll.reset();
+        self.wake_ticker();
+        cx.notify();
+    }
+
+    pub fn open_playlist_from_sidebar(&mut self, playlist: UserPlaylist, cx: &mut Context<Self>) {
+        self.page = Page::Library;
+        self.library_tab = LibraryTab::Playlists;
+        self.now_playing_open = false;
+        self.now_playing_spring.set_target(0.0, self.reduced_motion);
+        self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
+        self.library_scroll.reset();
+        self.open_playlist(playlist, cx);
     }
 
     pub fn toggle_now_playing(&mut self, cx: &mut Context<Self>) {
@@ -1322,12 +1374,13 @@ impl Render for VasyanApp {
         }
 
         let viewport_w = f32::from(window.viewport_size().width);
+        let blurred_bg = self.current_blurred_cover();
         let backdrop = theme::rgb_f32(
-            theme::blend_rgb(theme::BASE_BG_RGB, self.backdrop_rgb, 0.48),
+            theme::blend_rgb(theme::BASE_BG_RGB, self.backdrop_rgb, 0.50),
             1.0,
         );
         let np_bg_top = theme::rgb_f32(
-            theme::blend_rgb(theme::BASE_BG_RGB, self.backdrop_rgb, 0.58),
+            theme::blend_rgb(theme::BASE_BG_RGB, self.backdrop_rgb, 0.62),
             1.0,
         );
 
@@ -1339,11 +1392,19 @@ impl Render for VasyanApp {
             Page::Settings => settings::render(self, cx),
         };
         let base_page: AnyElement = if self.reduced_motion {
-            div().size_full().p_5().child(page_el).into_any_element()
+            div()
+                .size_full()
+                .pl(px(84.0))
+                .pr_5()
+                .py_3()
+                .child(page_el)
+                .into_any_element()
         } else {
             div()
                 .size_full()
-                .p_5()
+                .pl(px(84.0))
+                .pr_5()
+                .py_3()
                 .child(page_el)
                 .with_animation(
                     ("page-enter", page_gen),
@@ -1377,61 +1438,68 @@ impl Render for VasyanApp {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::handle_mouse_up))
             .size_full()
+            .relative()
             .bg(linear_gradient(
                 145.0,
                 linear_color_stop(backdrop, 0.0),
                 linear_color_stop(theme::base_bg(), 0.72),
             ))
-            .px_3()
-            .pb_3()
-            .flex()
-            .flex_col()
-            .gap_2p5()
             .font_family(FONT_FAMILY)
-            // Top window drag & controls bar flush with y=0 for reliable drag & double-click maximize
+            // Soft blurred ambient cover layer behind entire workspace
+            .when_some(blurred_bg.clone(), |el, blur_img| {
+                el.child(
+                    img(blur_img)
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Cover)
+                        .opacity(0.18),
+                )
+            })
+            // Foreground app chrome
             .child(
                 div()
-                    .w_full()
-                    .h(px(36.0))
-                    .flex_none()
+                    .relative()
+                    .size_full()
+                    .px_3()
+                    .pb_3()
                     .flex()
-                    .items_center()
+                    .flex_col()
+                    .gap_2p5()
+                    // Top window drag & controls bar flush with y=0 for reliable drag & double-click maximize
                     .child(
                         div()
-                            .id("titlebar-drag")
-                            .flex_1()
-                            .h_full()
-                            .window_control_area(WindowControlArea::Drag)
-                            .on_mouse_down(MouseButton::Left, |ev, _, cx| {
-                                cx.stop_propagation();
-                                if ev.click_count >= 2 {
-                                    win32_window::toggle_maximize();
-                                } else {
-                                    win32_window::start_drag();
-                                }
-                            }),
+                            .w_full()
+                            .h(px(36.0))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .child(
+                                div()
+                                    .id("titlebar-drag")
+                                    .flex_1()
+                                    .h_full()
+                                    .window_control_area(WindowControlArea::Drag)
+                                    .on_mouse_down(MouseButton::Left, |ev, _, cx| {
+                                        cx.stop_propagation();
+                                        if ev.click_count >= 2 {
+                                            win32_window::toggle_maximize();
+                                        } else {
+                                            win32_window::start_drag();
+                                        }
+                                    }),
+                            )
+                            .child(components::titlebar_controls(self, window, cx)),
                     )
-                    .child(components::titlebar_controls(self, window, cx)),
-            )
-            // Center workspace: sidebar + main content container (overlays live inside .relative().overflow_hidden())
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .flex()
-                    .gap_3()
-                    .child(sidebar::render(self, cx))
+                    // Full-bleed center workspace: content sits directly on the ambient canvas,
+                    // while the Liquid Glass navigation pill floats cleanly on top at left
                     .child(
                         div()
                             .flex_1()
-                            .h_full()
-                            .min_w_0()
                             .min_h_0()
+                            .w_full()
                             .relative()
                             .overflow_hidden()
-                            .rounded_2xl()
-                            .bg(theme::surface_glass(0.45))
                             .child(base_page)
                             .when(show_now_playing, |el| {
                                 el.child(
@@ -1443,20 +1511,46 @@ impl Render for VasyanApp {
                                         .top(px(np_top))
                                         .h_full()
                                         .rounded_2xl()
+                                        .overflow_hidden()
                                         .bg(linear_gradient(
                                             145.0,
                                             linear_color_stop(np_bg_top, 0.0),
                                             linear_color_stop(theme::base_bg(), 0.78),
                                         ))
-                                        .p_6()
+                                        .when_some(blurred_bg.clone(), |ov, blur_img| {
+                                            ov.child(
+                                                img(blur_img)
+                                                    .absolute()
+                                                    .inset_0()
+                                                    .size_full()
+                                                    .object_fit(ObjectFit::Cover)
+                                                    .opacity(0.22),
+                                            )
+                                        })
+                                        .pl(px(88.0))
+                                        .pr_6()
+                                        .py_6()
                                         .opacity(np_p)
                                         .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                             cx.stop_propagation()
                                         })
                                         .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-                                        .child(now_playing::render(self, viewport_w, cx)),
+                                        .child(
+                                            div()
+                                                .relative()
+                                                .size_full()
+                                                .child(now_playing::render(self, viewport_w, cx)),
+                                        ),
                                 )
                             })
+                            // Floating Liquid Glass navigation pill on top of canvas & overlays
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(8.0))
+                                    .left(px(8.0))
+                                    .child(sidebar::render(self, cx)),
+                            )
                             .when(show_queue, |el| {
                                 el.child(
                                     div()
@@ -1474,10 +1568,10 @@ impl Render for VasyanApp {
                                         .child(queue_drawer::render(self, cx)),
                                 )
                             }),
-                    ),
+                    )
+                    // Bottom floating Liquid Glass player bar
+                    .child(player_bar::render(self, cx)),
             )
-            // Bottom player bar
-            .child(player_bar::render(self, cx))
             .into_any_element()
     }
 }
