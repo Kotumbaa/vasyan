@@ -187,8 +187,8 @@ struct NowPlaying: View {
         let block = min(size.width-2*padding, max(154, size.height - (compact ? 345 : showPreview ? 480 : 410)))
         return VStack(spacing: compact ? 6 : 11) {
             Button { dismiss() } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.down")
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.down").font(.caption.weight(.bold))
                     Text(player.mood.map { "Моя волна · " + $0.label } ?? (song.local ? "На iPhone" : player.radio ? "Радио по треку" : "Vasyan"))
                 }.font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.8)).frame(minHeight: 30)
             }.accessibilityLabel("Свернуть плеер")
@@ -196,7 +196,7 @@ struct NowPlaying: View {
             if lyrics {
                 InlineLyrics(clock: clock).frame(height: block)
             } else {
-                Artwork(track: song, radius: 18, large: true).frame(width: block, height: block)
+                Artwork(track: song, radius: 22, large: true).frame(width: block, height: block)
                     .shadow(color: .black.opacity(0.36), radius: 22, y: 14)
                     .scaleEffect(reduceMotion || player.playing || player.loading ? 1 : 0.9)
                     .animation(.spring(duration: 0.48), value: player.playing || player.loading)
@@ -256,7 +256,7 @@ struct RemoteListening: View {
                         Button { dismiss() } label: {
                             Label(lan.peer ?? "Компьютер", systemImage: "laptopcomputer").font(.headline)
                         }
-                        Artwork(track: song, radius: 18, large: true)
+                        Artwork(track: song, radius: 22, large: true)
                             .frame(width: min(geo.size.width - 56, max(150, geo.size.height - 400)))
                             .shadow(color: .black.opacity(0.32), radius: 22, y: 14)
                         VStack(alignment: .leading, spacing: 4) {

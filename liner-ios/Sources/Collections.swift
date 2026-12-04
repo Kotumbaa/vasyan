@@ -5,7 +5,9 @@ struct LibraryTile: View {
     let colors: [Color]
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Image(systemName: icon).font(.title2.bold()).padding(.bottom, 18)
+            Image(systemName: icon).font(.title3.weight(.semibold))
+                .frame(width: 40, height: 40).background(.white.opacity(0.16), in: Circle())
+                .padding(.bottom, 12)
             Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.72)
             Text(caption).font(.caption.weight(.medium)).opacity(0.84)
         }.foregroundStyle(.white)

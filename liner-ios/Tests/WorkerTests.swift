@@ -31,10 +31,22 @@ private final class Stub: URLProtocol {
         let song = try await api.search("Музыка + & ?")[0]
         precondition(song.artist == "Artist" && song.artwork != nil)
 
-        let beacon = Data(#"{"type":"liner-connect-beacon","deviceName":"Mac","userId":"me","wsPort":45789}"#.utf8)
-        precondition(PeerBeacon.name(beacon, ip: "192.168.1.2", uid: "me") == "Mac")
-        precondition(PeerBeacon.name(beacon, ip: "8.8.8.8", uid: "me") == nil)
-        precondition(PeerBeacon.name(beacon, ip: "192.168.1.2", uid: "other") == nil)
+        Stub.reply = { req in
+            precondition(req.url!.absoluteString.contains("type=all"))
+            return (200, #"{"items":[{"id":"1","type":"track","title":"Song","artists":[]},{"id":"2","type":"artist","name":"A"},{"id":"3","type":"album"},{"id":"4","type":"playlist"},{"type":"unknown"}]}"#)
+        }
+        let hits: [SearchHit] = try await api.catalog("A", kind: .all, spotify: false)
+        precondition(hits.compactMap(\.song).count == 1 && hits.compactMap(\.item).count == 3)
+        let beacon = Data(#"{"type":"liner-connect-beacon","deviceName":"Mac","deviceId":"mac1","userId":"me","wsPort":45789}"#.utf8)
+        precondition(PeerBeacon.parse(beacon, ip: "192.168.1.2", uid: "me")?.name == "Mac")
+        precondition(PeerBeacon.parse(beacon, ip: "8.8.8.8", uid: "me") == nil)
+        precondition(PeerBeacon.parse(beacon, ip: "192.168.1.2", uid: "other") == nil)
+        for id in ["other", ""] {
+            precondition(DesktopPeer.accept(ip: "10.0.0.1", name: "Mac", id: id, expected: "mac1",
+                                            platform: "desktop", user: "me", account: "me") == nil)
+        }
+        precondition(DesktopPeer.accept(ip: "10.0.0.1", name: "Mac", id: "mac1", expected: "mac1",
+                                        platform: "desktop", user: "me", account: "me")?.id == "mac1")
         var claim = PlaybackClaim()
         let now = Date()
         claim.set(true, now: now)

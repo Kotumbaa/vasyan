@@ -65,7 +65,17 @@ struct Packet: Codable {
         player?.publish()
     }
 
-    func connect(_ host: String, player: Player, uid: String) {
+    func last(_ uid: String) -> DesktopPeer? {
+        guard let data = UserDefaults.standard.data(forKey: "desktop." + uid) else { return nil }
+        return try? JSONDecoder().decode(DesktopPeer.self, from: data)
+    }
+
+    func forget(_ uid: String) {
+        UserDefaults.standard.removeObject(forKey: "desktop." + uid)
+    }
+
+    func connect(_ host: String, player: Player, uid: String, expected: String? = nil) {
+        guard uid == player.account?.uid else { return }
         disconnect(); error = nil
         guard let url = PrivateAddress.socket(host) else {
             error = "Укажи локальный IPv4 компьютера, например 192.168.1.12."
@@ -92,7 +102,12 @@ struct Packet: Codable {
                         guard p.userId == uid && p.platform == "desktop" else {
                             throw ServiceError(message: "Войди в тот же аккаунт на компьютере.")
                         }
-                        pending = false; peer = p.deviceName ?? host
+                        guard pending, let desktop = DesktopPeer.accept(ip: host, name: p.deviceName, id: p.deviceId,
+                            expected: expected, platform: p.platform, user: p.userId, account: uid) else {
+                            throw ServiceError(message: "Устройство изменилось. Проверь компьютер и повтори поиск.")
+                        }
+                        UserDefaults.standard.set(try JSONEncoder().encode(desktop), forKey: "desktop." + uid)
+                        pending = false; peer = desktop.name
                     } else if peer != nil {
                         if p.type == "state" {
                             remote = p
@@ -197,7 +212,31 @@ struct Devices: View {
     @EnvironmentObject var lan: Connect
     @Environment(\.scenePhase) var phase
     @StateObject private var nearby = Nearby()
-    @AppStorage("lanHost") private var host = ""
+    @ViewState private var host = ""
+    @ViewState private var previous: DesktopPeer?
+    @ViewState private var manual = false
+
+    private func discover() {
+        guard phase == .active, let uid = account.uid, lan.peer == nil, !lan.pending else { return }
+        previous = lan.last(uid)
+        nearby.start(uid: uid, last: previous?.ip ?? "")
+    }
+
+    private func device(_ peer: DesktopPeer, uid: String, live: Bool) -> some View {
+        Button { lan.connect(peer.ip, player: player, uid: uid, expected: peer.id) } label: {
+            HStack(spacing: 13) {
+                Image(systemName: "laptopcomputer").font(.title3).foregroundStyle(accent)
+                    .frame(width: 42, height: 42).background(accent.opacity(0.12), in: Circle())
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(peer.name).font(.headline).foregroundStyle(.primary)
+                    Text(live ? "В этой сети · \(peer.ip)" : "Прошлое подключение · доступность неизвестна")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+            }.contentShape(Rectangle())
+        }.disabled(lan.pending)
+    }
     @ViewState private var drag: Double?
     @ViewState private var level: Double?
     var body: some View {
@@ -236,29 +275,60 @@ struct Devices: View {
                 }
             } else if let uid = account.uid {
                 Section {
-                    ForEach(nearby.hosts.keys.sorted(), id: \.self) { ip in
-                        Button("\(nearby.hosts[ip] ?? "Компьютер") · \(ip)") {
-                            host = ip
-                            lan.connect(ip, player: player, uid: uid)
-                        }.disabled(lan.pending)
-                    }
-                    Button(nearby.searching ? "Поиск…" : "Найти компьютеры") {
-                        nearby.start(uid: uid, last: host)
-                    }.disabled(nearby.searching)
-                    if nearby.empty { Text("Компьютер не найден. Введи адрес вручную.").font(.footnote) }
-                    TextField("IPv4 компьютера", text: $host).keyboardType(.numbersAndPunctuation)
-                    Button(lan.pending ? "Подключаемся…" : "Подключиться") {
-                        lan.connect(host, player: player, uid: uid)
-                    }.disabled(lan.pending)
-                } footer: {
-                    Text("Открой Vasyan Electron под тем же аккаунтом. На Mac адрес указан в настройках Wi-Fi → Подробнее → TCP/IP. Используй только доверенную сеть. Устройства обмениваются ID аккаунта, треками и командами без шифрования.")
+                    VStack(spacing: 10) {
+                        Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 38, weight: .medium))
+                            .foregroundStyle(accent).padding(.bottom, 4)
+                        Text("Слушать на компьютере").font(.title3.bold())
+                        Text("Открой Vasyan на компьютере в той же сети Wi-Fi и войди в тот же аккаунт.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 12)
                 }
-            } else { SignInPrompt() }
+                Section {
+                    ForEach(nearby.hosts.keys.sorted(), id: \.self) { ip in
+                        if let peer = nearby.hosts[ip] { device(peer, uid: uid, live: true) }
+                    }
+                    if let previous, nearby.hosts[previous.ip] == nil,
+                       !nearby.hosts.values.contains(where: { $0.id == previous.id }) {
+                        device(previous, uid: uid, live: false)
+                    }
+                    if lan.pending || nearby.searching {
+                        HStack(spacing: 12) {
+                            ProgressView()
+                            Text(lan.pending ? "Подключаемся…" : "Ищем в локальной сети…").foregroundStyle(.secondary)
+                        }
+                    } else {
+                        if nearby.empty {
+                            Text("Компьютер не найден. Разреши Vasyan доступ к локальной сети в настройках iPhone или введи адрес вручную.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                        Button("Повторить поиск", systemImage: "arrow.clockwise", action: discover)
+                    }
+                } header: { Text("Компьютеры") } footer: {
+                    Text("Подключайся только в доверенной сети. ID аккаунта, сведения о треках и команды передаются без шифрования. Совпадение ID не подтверждает личность устройства.")
+                }
+                Section {
+                    DisclosureGroup("Подключить по IP", isExpanded: $manual) {
+                        TextField("192.168.1.12", text: $host).keyboardType(.numbersAndPunctuation)
+                        Text("На Mac открой настройки Wi-Fi → Подробнее → TCP/IP.").font(.footnote).foregroundStyle(.secondary)
+                        Button("Подключиться") { lan.connect(host, player: player, uid: uid) }
+                            .disabled(lan.pending || PrivateAddress.socket(host) == nil)
+                    }
+                    if previous != nil {
+                        Button("Забыть прошлое подключение") { lan.forget(uid); previous = nil; host = "" }
+                    }
+                }
+            } else {
+                Section {
+                    SignInPrompt()
+                } footer: { Text("Для поиска компьютера войди в один аккаунт Vasyan на обоих устройствах.") }
+            }
             if lan.peer != nil || lan.pending { Button("Отключиться", role: .cancel) { lan.disconnect() } }
             if let error = lan.error { Text(error).foregroundStyle(.orange) }
-        }.navigationTitle("LAN Connect")
+        }.navigationTitle("Устройства").navigationBarTitleDisplayMode(.inline)
+            .task(id: account.uid) { discover() }
+            .onChange(of: lan.peer) { if lan.peer == nil { discover() } }
             .onDisappear { nearby.stop() }
-            .onChange(of: phase) { if phase != .active { nearby.stop() } }
+            .onChange(of: phase) { if phase != .active { nearby.stop() } else { discover() } }
             .onChange(of: lan.pending) { if lan.pending { nearby.stop() } }
     }
 }
@@ -269,7 +339,7 @@ struct Devices: View {
     private var services: [NetService] = []
     private var user: String?
     private var probed = Set<String>()
-    @Published private(set) var hosts: [String:String] = [:]
+    @Published private(set) var hosts: [String:DesktopPeer] = [:]
     @Published private(set) var searching = false
     @Published private(set) var empty = false
     private var listener: NWListener?
@@ -338,7 +408,7 @@ struct Devices: View {
         socket.receiveMessage { [weak self] data, _, _, _ in
             Task { @MainActor in
                 guard let self, self.sockets.contains(where: { $0 === socket }) else { return }
-                if let data, let name = PeerBeacon.name(data, ip: ip, uid: uid) { self.hosts[ip] = name }
+                if let data, let desktop = PeerBeacon.parse(data, ip: ip, uid: uid) { self.hosts[ip] = desktop }
                 socket.cancel()
             }
         }

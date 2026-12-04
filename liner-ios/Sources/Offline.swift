@@ -65,6 +65,7 @@ extension Track {
     }
 
     func delete(_ track: Track) {
+        guard !pending.contains(track.id) else { message = "Дождись окончания загрузки."; return }
         do {
             if let path = url(track) { try fm.removeItem(at: path) }
             try write(items.filter { $0.track.id != track.id })
@@ -75,10 +76,14 @@ extension Track {
     private func store(_ song: Track, at file: URL) throws {
         let prefix = home.path + "/"
         guard file.path.hasPrefix(prefix) else { throw URLError(.badURL) }
+        let previous = url(song)
         let entry = Saved(track: song, path: String(file.path.dropFirst(prefix.count)),
                           db: levels.removeValue(forKey: song.id))
         do { try write([entry] + items.filter { $0.track.id != song.id }) }
         catch { try? fm.removeItem(at: file); throw error }
+        if !song.local, let previous, previous.standardizedFileURL != file.standardizedFileURL {
+            try? fm.removeItem(at: previous)
+        }
         if !song.local { Task { await Pictures.shared.save(song) } }
     }
 
@@ -105,9 +110,9 @@ extension Track {
         } catch { try? fm.removeItem(at: dest); message = error.localizedDescription }
     }
 
-    func downloadAll(_ tracks: [Track]) {
+    func downloadAll(_ tracks: [Track], replacing: Bool = false) {
         guard batch == nil else { return }
-        var seen = Set(items.map { $0.track.id }).union(pending)
+        var seen = replacing ? pending : Set(items.map { $0.track.id }).union(pending)
         let missing = tracks.filter { !$0.local && seen.insert($0.id).inserted }
         guard !missing.isEmpty else { message = "Все треки уже сохранены или скачиваются."; return }
         remaining = missing.count
@@ -116,23 +121,25 @@ extension Track {
             for track in missing {
                 while !pending.isEmpty && !Task.isCancelled { try? await Task.sleep(for: .seconds(1)) }
                 guard !Task.isCancelled else { return }
-                await download(track)
+                let old = url(track)
+                if replacing && old == nil { remaining -= 1; continue }
+                await download(track, replacing: replacing)
                 remaining -= 1
                 while pending.contains(track.id) && !Task.isCancelled { try? await Task.sleep(for: .seconds(1)) }
-                if url(track) == nil { return }
+                if url(track) == nil || (replacing && url(track) == old) { return }
             }
         }
     }
 
     func stopBatch() { batch?.cancel() }
 
-    func download(_ song: Track) async {
-        guard !song.local, url(song) == nil, pending.insert(song.id).inserted else { return }
+    func download(_ song: Track, replacing: Bool = false) async {
+        guard !song.local, replacing || url(song) == nil, pending.insert(song.id).inserted else { return }
         do {
             let epoch = account?.epoch
             let source = AudioSource.preference
             let file: URL
-            if let hit = AudioCache.shared.lookup(song, owner: account?.uid, source: source) {
+            if !replacing, let hit = AudioCache.shared.lookup(song, owner: account?.uid, source: source) {
                 file = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(hit.url.pathExtension)
                 try fm.copyItem(at: hit.url, to: file)
                 levels[song.id] = hit.loudnessDb
@@ -171,6 +178,7 @@ extension Track {
                     levels[song.id] = await Task.detached(priority: .utility) { try? Loudness.measure(file) }.value
                     if account?.epoch == epoch, let db = levels[song.id] { account?.reportVolume(song, db: db) }
                 }
+                try Task.checkCancellation()
                 try store(song, at: dest)
             } catch { try? fm.removeItem(at: dest); throw error }
         } catch { message = error.localizedDescription }

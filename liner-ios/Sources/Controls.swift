@@ -93,34 +93,40 @@ struct PlayerTools: View {
     @ViewState private var sound = false
     @Binding var lyrics: Bool
     var body: some View {
-        HStack {
+        HStack(spacing: 0) {
             Routes().frame(width: 40, height: 44)
-            Spacer()
+            Spacer(minLength: 0)
             if player.track != nil {
                 Button { withAnimation(.easeInOut(duration: 0.22)) { lyrics.toggle() } } label: {
                     Image(systemName: lyrics ? "quote.bubble.fill" : "quote.bubble")
                         .frame(width: 44, height: 44)
                 }.accessibilityLabel(lyrics ? "Обложка" : "Текст")
-                Spacer()
+                Spacer(minLength: 0)
             }
+            Button { sound = true } label: {
+                Image(systemName: "slider.vertical.3")
+                    .foregroundStyle(player.sound.enabled ? mint : Color.white)
+                    .frame(width: 44, height: 44)
+            }.accessibilityLabel("Эквалайзер")
+            Spacer(minLength: 0)
             Menu {
-                Button("Эквалайзер, скорость и тон") { sound = true }
                 Menu("Скорость · \(player.rate.formatted())×") {
                     ForEach([Float(0.5), 0.75, 0.8, 0.9, 1, 1.15, 1.25, 1.35, 1.5, 2], id: \.self) { speed in
                         Button("\(speed.formatted())×") { player.speed(speed) }
                     }
                 }
-                Toggle("Сохранять тональность", isOn: $player.preservePitch)
-                Toggle("Ровная громкость", isOn: $player.normalized)
-                Toggle("Готовить следующий трек", isOn: $player.prefetch)
                 Menu("Таймер сна") {
                     ForEach([15, 30, 45, 60], id: \.self) { m in Button("\(m) мин") { player.sleep(minutes: m) } }
                     Button("Выключить") { player.sleep(minutes: 0) }
                 }
-            } label: { Image(systemName: player.sleepEnd == nil ? "slider.horizontal.3" : "moon.fill") }
-            Spacer()
-            Button { queue = true } label: { Image(systemName: "list.bullet") }.accessibilityLabel("Очередь")
-        }.font(.title3).padding(.horizontal, 8)
+            } label: {
+                Image(systemName: player.sleepEnd == nil ? "timer" : "moon.fill")
+                    .frame(width: 44, height: 44).foregroundStyle(player.sleepEnd == nil ? .white : mint)
+            }.accessibilityLabel("Скорость и таймер сна")
+            Spacer(minLength: 0)
+            Button { queue = true } label: { Image(systemName: "list.bullet").frame(width: 44, height: 44) }.accessibilityLabel("Очередь")
+        }.font(.system(size: 19, weight: .medium)).padding(.horizontal, 8).padding(.vertical, 3)
+            .background(.ultraThinMaterial, in: Capsule())
             .sheet(isPresented: $sound) { NavigationStack { SoundPanel().toolbar { Button("Готово") { sound = false } } } }
             .sheet(isPresented: $queue) { UpNext() }
         if let date = player.sleepEnd {

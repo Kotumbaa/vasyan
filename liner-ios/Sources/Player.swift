@@ -72,9 +72,14 @@ import Network
     @Published var prefetch = UserDefaults.standard.object(forKey: "prefetch") as? Bool ?? true {
         didSet { UserDefaults.standard.set(prefetch, forKey: "prefetch"); prepareNext() }
     }
+    private var saveSound: Task<Void,Never>?
     @Published var sound = Sound.restore() {
         didSet {
-            UserDefaults.standard.set(try? JSONEncoder().encode(sound), forKey: "sound")
+            saveSound?.cancel()
+            saveSound = Task {
+                try? await Task.sleep(for: .milliseconds(180))
+                if !Task.isCancelled { storeSound() }
+            }
             configureSound()
         }
     }
@@ -111,7 +116,7 @@ import Network
     }
     private var currentSource = AudioSource.worker
     private var wantsPlayback = false
-    private var retry = false
+    private var attempt = 0
     private var reconnect = false
     private let network = NWPathMonitor()
     weak var lan: Connect?
@@ -222,7 +227,11 @@ import Network
         }
     }
 
+    private func storeSound() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(sound), forKey: "sound")
+    }
     func save() {
+        storeSound()
         guard playlist.current != nil else { return }
         let state = Snapshot(queue: playlist, time: position, uid: queueOwner)
         try? JSONEncoder().encode(state).write(to: snapshot, options: .atomic)
@@ -408,7 +417,7 @@ import Network
 
     private func load(_ i: Int, seconds: Double = 0, fallback: Bool = false) {
         if !fallback { record(false) }
-        retry = !fallback
+        attempt = fallback ? attempt + 1 : 0
         owner = account?.epoch
         pause()
         resetAudio()
@@ -435,6 +444,7 @@ import Network
         }
         request = Task {
             do {
+                if fallback { try await Task.sleep(for: .milliseconds(attempt * 1500)) }
                 let stream: Worker.Stream
                 if !fallback, let file = Offline.shared.url(song) {
                     stream = .init(url: file, loudnessDb: Offline.shared.loudness(song))
@@ -557,8 +567,8 @@ extension Player {
 
     private func streamFailure(_ message: String) {
         guard error == nil else { return }
-        if retry && track?.local == false && wantsPlayback && network.currentPath.status != .unsatisfied {
-            note("Ошибка потока · повтор через Vasyan")
+        if attempt < 3 && track?.local == false && wantsPlayback && network.currentPath.status != .unsatisfied {
+            note("Повтор через Vasyan · \(attempt + 1) из 3")
             load(index, seconds: position, fallback: true)
         } else {
             let recover = wantsPlayback && track?.local == false && network.currentPath.status == .unsatisfied

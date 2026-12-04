@@ -114,3 +114,26 @@ struct Sound: Codable, Equatable {
     func pause() { node.pause(); engine.pause() }
     func stop() { generation = UUID(); node.stop(); engine.stop() }
 }
+
+// Equal spacing for the ten octave bands. The centre line is unity gain.
+enum BandScale {
+    static let labels = ["32","64","125","250","500","1k","2k","4k","8k","16k"]
+    static func index(_ x: CGFloat, width: CGFloat) -> Int {
+        Int(min(9, max(0, x * 10 / max(width, 1))))
+    }
+    static func y(_ gain: Float, height: CGFloat) -> CGFloat {
+        height * (12 - CGFloat(gain)) / 24
+    }
+    static func gain(_ y: CGFloat, height: CGFloat) -> Float {
+        let value = Float(12 - 24 * y / max(1, height))
+        return min(12, max(-12, (value * 2).rounded() / 2))
+    }
+    static func title(_ i: Int) -> String {
+        let hz = Int(Sound.frequencies[i])
+        return hz >= 1000 ? "\(hz / 1000) кГц" : "\(hz) Гц"
+    }
+    static func db(_ gain: Float) -> String {
+        let magnitude = abs(gain).formatted(.number.precision(.fractionLength(0...1)))
+        return (gain > 0 ? "+" : gain < 0 ? "−" : "") + magnitude + " дБ"
+    }
+}

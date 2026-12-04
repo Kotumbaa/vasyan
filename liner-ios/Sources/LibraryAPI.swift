@@ -30,9 +30,10 @@ struct Entry: Decodable, Identifiable {
     let addedAt: String?
 }
 enum Kind: String, CaseIterable {
-    case track, artist, album, playlist
+    case all, track, artist, album, playlist
     var label: String {
         switch self {
+        case .all: "Всё"
         case .track: "Треки"
         case .artist: "Артисты"
         case .album: "Альбомы"
@@ -259,4 +260,17 @@ enum TrackOrder: String, CaseIterable {
 struct PlaylistEdit: Encodable {
     let title, description: String
     let isPublic: Bool
+}
+
+struct SearchHit: Decodable {
+    let kind: Kind?
+    let song: Track?
+    let item: CollectionItem?
+    enum Field: CodingKey { case type }
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Field.self)
+        kind = Kind(rawValue: try fields.decodeIfPresent(String.self, forKey: .type) ?? "")
+        song = kind == .track ? try? Track(from: decoder) : nil
+        item = [.artist, .album, .playlist].contains(kind) ? try? CollectionItem(from: decoder) : nil
+    }
 }

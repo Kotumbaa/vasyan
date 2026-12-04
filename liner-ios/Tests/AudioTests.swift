@@ -1,7 +1,27 @@
 import AVFoundation
 
 @main struct AudioTests {
-    @MainActor static func main() throws {
+    @MainActor static func main() async throws {
+        for width: CGFloat in [242,315,352] {
+            for i in 0..<10 {
+                precondition(BandScale.index(width * (CGFloat(i) + 0.5) / 10, width: width) == i)
+            }
+        }
+        for n in -24...24 {
+            let db = Float(n) * 0.5
+            precondition(BandScale.gain(BandScale.y(db, height: 192), height: 192) == db)
+        }
+        precondition(BandScale.gain(-10, height: 192) == 12 && BandScale.gain(200, height: 192) == -12)
+        let a = Worker.Stream(url: URL(string: "https://example.org/a")!, loudnessDb: nil)
+        let b = Worker.Stream(url: URL(string: "https://example.org/b")!, loudnessDb: nil)
+        let fast = try await AudioSource.firstStream(direct: { a }, relay: { b })
+        let slow = try await AudioSource.firstStream(delay: .zero, direct: {
+            try await Task.sleep(for: .seconds(2)); return a
+        }, relay: { b })
+        let failed = try await AudioSource.firstStream(delay: .milliseconds(5),
+            direct: { throw URLError(.badServerResponse) }, relay: { b })
+        precondition(fast.url == a.url && slow.url == b.url && failed.url == b.url)
+        print("PASS: band selection, ±12 dB, half-step round-trip and automatic source")
         precondition(Sound.presets.count == 24 && Sound.presets.allSatisfy {
             $0.1.count == 10 && $0.1.allSatisfy { abs($0) <= 12 }
         })

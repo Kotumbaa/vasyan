@@ -38,6 +38,8 @@ struct AccountPage: View {
     @ViewState private var error: String?
     @AppStorage("preview") private var preview = false
     @AppStorage("emptyStart") private var emptyStart = false
+    @ViewState private var renew = false
+    @EnvironmentObject private var offline: Offline
     @ViewState private var clearing = false
     @ViewState private var submitting = false
     @ViewState private var registering = false
@@ -47,13 +49,15 @@ struct AccountPage: View {
         NavigationStack {
             Form {
                 if let user = account.session?.user {
-                    Text(user.displayName ?? user.username ?? "Аккаунт Vasyan")
-                    NavigationLink("Изменить профиль") { ProfileEditor() }
-                    PrivacySettings(uid: user.id)
-                    Button("Выйти на этом устройстве", role: .destructive) {
-                        do { try account.logout(); dismiss() }
-                        catch { self.error = error.localizedDescription }
-                    }.disabled(account.busy)
+                    NavigationLink { ProfileEditor() } label: {
+                        HStack(spacing: 15) {
+                            ProfileBadge(user: user).scaleEffect(1.5).frame(width: 48, height: 48)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(user.displayName ?? user.username ?? "Vasyan").font(.headline)
+                                Text("Изменить профиль").font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }.padding(.vertical, 6)
+                    }
                 } else {
                     Section {
                         Picker("Действие", selection: $registering) {
@@ -89,21 +93,25 @@ struct AccountPage: View {
                     }.disabled(submitting || name.isEmpty || password.isEmpty || (registering && username.isEmpty))
                 }
                 if let error { Text(error).foregroundStyle(.orange) }
-                Section("Приложение") {
+                Section("Интерфейс") {
                     Picker("Оформление", selection: $appearance) {
                         Text("Как на iPhone").tag(0)
                         Text("Светлое").tag(1)
                         Text("Тёмное").tag(2)
                     }
-                    Toggle("Ровная громкость", isOn: $player.normalized)
                     Toggle("Строки песни под обложкой", isOn: $preview)
+                }
+                Section("Воспроизведение") {
+                    NavigationLink { SoundPanel() } label: {
+                        Label("Эквалайзер и эффекты", systemImage: "slider.vertical.3")
+                    }
+                    Toggle("Ровная громкость", isOn: $player.normalized)
+                    Toggle("Сохранять тональность", isOn: $player.preservePitch)
                     Toggle("Похожие треки в конце очереди", isOn: $player.similar)
                     Toggle("Начинать с пустой очереди", isOn: $emptyStart)
                     Toggle("Готовить следующий трек", isOn: $player.prefetch)
-                    Toggle("Сохранять тональность", isOn: $player.preservePitch)
                 }
                 Section {
-                    NavigationLink("Эквалайзер, скорость и тон") { SoundPanel() }
                     Picker("Источник аудио", selection: $player.source) {
                         ForEach(AudioSource.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
@@ -111,12 +119,29 @@ struct AccountPage: View {
                         Text("Выключен").tag(0)
                         ForEach([128,512,1024,2048], id: \.self) { Text("\($0) МБ").tag($0) }
                     }
+                    Button("Обновить скачанные треки", systemImage: "arrow.triangle.2.circlepath") { renew = true }
+                        .disabled(offline.remaining > 0 || !offline.pending.isEmpty || !offline.items.contains { !$0.track.local })
+                        .confirmationDialog("Скачать треки заново?", isPresented: $renew, titleVisibility: .visible) {
+                            Button("Обновить") {
+                                offline.downloadAll(offline.items.map(\.track), replacing: true)
+                                dismiss()
+                            }
+                        } message: {
+                            Text("Используется текущий источник. Проверь Wi-Fi. Прежняя версия каждой песни останется до успешной загрузки. Файлы с iPhone останутся без изменений.")
+                        }
                     Button("Очистить аудиокэш", role: .destructive) { clearing = true }
                         .confirmationDialog("Очистить автокэш всех аккаунтов? Скачанные вручную треки останутся.", isPresented: $clearing, titleVisibility: .visible) {
                             Button("Очистить", role: .destructive) { player.trimCache(0) }
                         }
-                } footer: {
-                    Text("Источник меняется со следующего трека. YouTube получает ID видео, при ошибке используется сервер Vasyan. Автокэш расходует дополнительный трафик, в том числе мобильный. Лимит общий для устройства.")
+                } header: { Text("Источник и загрузки") } footer: {
+                    Text("Источник меняется со следующего трека. В режимах YouTube и «Автоматически» YouTube получает ID видео. В автоматическом режиме при задержке ответа приложение параллельно ищет поток через Vasyan. Автокэш расходует дополнительный трафик, в том числе мобильный. Лимит общий для устройства.")
+                }
+                if let uid = account.uid {
+                    PrivacySettings(uid: uid)
+                    Button("Выйти на этом устройстве", role: .destructive) {
+                        do { try account.logout(); dismiss() }
+                        catch { self.error = error.localizedDescription }
+                    }.disabled(account.busy)
                 }
                 NavigationLink("Журнал плеера") {
                     List {

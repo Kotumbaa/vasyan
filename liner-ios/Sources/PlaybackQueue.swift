@@ -65,15 +65,25 @@ enum PrivateAddress {
     }
 }
 
+struct DesktopPeer: Codable, Equatable {
+    let ip, name, id: String
+    static func accept(ip: String, name: String?, id: String?, expected: String?,
+                       platform: String?, user: String?, account: String) -> Self? {
+        guard let host = PrivateAddress.socket(ip)?.host, !account.isEmpty, user == account, platform == "desktop",
+              let id, !id.isEmpty, id.utf8.count <= 128, expected == nil || expected == id else { return nil }
+        let title = String((name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+        return Self(ip: host, name: title.isEmpty ? "Компьютер" : title, id: id)
+    }
+}
+
 struct PeerBeacon: Decodable {
-    let type, deviceName, userId: String
+    let type, deviceName, deviceId, userId: String
     let wsPort: Int
-    static func name(_ data: Data, ip: String, uid: String) -> String? {
-        guard data.count <= 4096, PrivateAddress.socket(ip) != nil,
-              let b = try? JSONDecoder().decode(Self.self, from: data),
-              b.wsPort == 45789, b.userId == uid, b.type == "liner-connect-beacon"
-        else { return nil }
-        return String(b.deviceName.prefix(80))
+    static func parse(_ data: Data, ip: String, uid: String) -> DesktopPeer? {
+        guard data.count <= 4096, let b = try? JSONDecoder().decode(Self.self, from: data),
+              b.wsPort == 45789, b.type == "liner-connect-beacon" else { return nil }
+        return DesktopPeer.accept(ip: ip, name: b.deviceName, id: b.deviceId, expected: nil,
+                                  platform: "desktop", user: b.userId, account: uid)
     }
 }
 

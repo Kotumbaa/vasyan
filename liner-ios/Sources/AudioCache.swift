@@ -13,7 +13,7 @@ extension Track {
 }
 
 enum AudioSource: String, CaseIterable {
-    case worker = "Vasyan", youtube = "YouTube"
+    case worker = "Vasyan", youtube = "YouTube", automatic = "Автоматически"
     static var preference: Self { Self(rawValue: UserDefaults.standard.string(forKey: "source") ?? "") ?? .worker }
     static func video(_ id: String) -> String? {
         let key = id.hasPrefix("yt:") ? String(id.dropFirst(3)) : id
@@ -46,20 +46,46 @@ enum AudioSource: String, CaseIterable {
     }
 
     static func resolve(_ song: Track, source: Self, worker: Worker = .live) async throws -> Worker.Stream {
-        if source == .youtube, let id = video(song.id) {
-            do {
-                var req = URLRequest(url: URL(string: "https://www.youtube.com/youtubei/v1/player")!, timeoutInterval: 6)
-                req.httpMethod = "POST"
-                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                req.httpBody = try JSONSerialization.data(withJSONObject: [
-                    "videoId": id, "context": ["client": ["clientName":"IOS", "clientVersion":"20.10.4"]]
-                ])
-                let (data, response) = try await worker.http.data(for: req)
-                guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-                return try direct(data)
-            } catch { try Task.checkCancellation() }
+        guard source != .worker, let id = video(song.id) else { return try await worker.resolve(song) }
+        if source == .automatic {
+            return try await firstStream(direct: { try await youtubeStream(id, worker) },
+                                         relay: { try await worker.resolve(song) })
         }
-        return try await worker.resolve(song)
+        do { return try await youtubeStream(id, worker) }
+        catch { try Task.checkCancellation(); return try await worker.resolve(song) }
+    }
+
+    // Give direct audio a short head start. An error from one source cannot cancel the other.
+    static func firstStream(delay: Duration = .milliseconds(600),
+                            direct: @escaping @Sendable () async throws -> Worker.Stream,
+                            relay: @escaping @Sendable () async throws -> Worker.Stream) async throws -> Worker.Stream {
+        try await withThrowingTaskGroup(of: Worker.Stream.self) { group in
+            group.addTask { try await direct() }
+            group.addTask { try await Task.sleep(for: delay); return try await relay() }
+            defer { group.cancelAll() }
+            var last: Error = URLError(.resourceUnavailable)
+            while !group.isEmpty {
+                do {
+                    if let value = try await group.next() {
+                        try Task.checkCancellation()
+                        return value
+                    }
+                } catch { try Task.checkCancellation(); last = error }
+            }
+            throw last
+        }
+    }
+
+    private static func youtubeStream(_ id: String, _ worker: Worker) async throws -> Worker.Stream {
+        var req = URLRequest(url: URL(string: "https://www.youtube.com/youtubei/v1/player")!, timeoutInterval: 6)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "videoId": id, "context": ["client": ["clientName":"IOS", "clientVersion":"20.10.4"]]
+        ])
+        let (data, response) = try await worker.http.data(for: req)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try direct(data)
     }
 }
 
