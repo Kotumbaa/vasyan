@@ -96,7 +96,8 @@ struct BackdropBlurResources {
 #[repr(C)]
 struct BackdropBlurPassParams {
     texel_step: [f32; 2],
-    _pad: [f32; 2],
+    mode: f32,
+    _pad: f32,
 }
 
 struct DirectXRenderPipelines {
@@ -454,10 +455,12 @@ impl DirectXRenderer {
         src_srv: &[Option<ID3D11ShaderResourceView>; 1],
         dst_rtv: &[Option<ID3D11RenderTargetView>; 1],
         texel_step: [f32; 2],
+        mode: f32,
     ) -> Result<()> {
         let params = [BackdropBlurPassParams {
             texel_step,
-            _pad: [0.0, 0.0],
+            mode,
+            _pad: 0.0,
         }];
         self.pipelines.backdrop_blur_pass_pipeline.update_buffer(
             &self.devices.device,
@@ -490,11 +493,12 @@ impl DirectXRenderer {
             );
         }
 
+        let full_w = self.resources.width.max(1) as f32;
+        let full_h = self.resources.height.max(1) as f32;
         let blur_w = self.resources.blur.blur_width.max(1) as f32;
         let blur_h = self.resources.blur.blur_height.max(1) as f32;
-        let scale = (quad.background.gradient_angle_or_pattern_height / 24.0).clamp(0.25, 2.5);
-        let dx = scale / blur_w;
-        let dy = scale / blur_h;
+        let dx = 1.0 / blur_w;
+        let dy = 1.0 / blur_h;
 
         let copy_srv = self.resources.blur.backbuffer_copy_srv.clone();
         let blur_srv_a = self.resources.blur.blur_srv_a.clone();
@@ -502,10 +506,19 @@ impl DirectXRenderer {
         let blur_srv_b = self.resources.blur.blur_srv_b.clone();
         let blur_rtv_b = self.resources.blur.blur_rtv_b.clone();
 
-        self.run_blur_pass(&copy_srv, &blur_rtv_a, [dx, 0.0])?;
-        self.run_blur_pass(&blur_srv_a, &blur_rtv_b, [0.0, dy])?;
-        self.run_blur_pass(&blur_srv_b, &blur_rtv_a, [dx * 1.75, 0.0])?;
-        self.run_blur_pass(&blur_srv_a, &blur_rtv_b, [0.0, dy * 1.75])?;
+        // Pass 0: anti-aliased 4-tap box downsample (full -> 1/2)
+        self.run_blur_pass(&copy_srv, &blur_rtv_a, [1.0 / full_w, 1.0 / full_h], 1.0)?;
+
+        // Contiguous 13-tap separable Gaussian H+V iterations on 1/2-res targets (zero skipped texels)
+        let iterations = if quad.background.gradient_angle_or_pattern_height >= 18.0 {
+            3
+        } else {
+            2
+        };
+        for _ in 0..iterations {
+            self.run_blur_pass(&blur_srv_a, &blur_rtv_b, [dx, 0.0], 0.0)?;
+            self.run_blur_pass(&blur_srv_b, &blur_rtv_a, [0.0, dy], 0.0)?;
+        }
 
         unsafe {
             self.devices.device_context.PSSetShaderResources(0, Some(&[None]));
@@ -525,7 +538,7 @@ impl DirectXRenderer {
             .backdrop_blur_composite_pipeline
             .draw_with_texture(
                 &self.devices.device_context,
-                &blur_srv_b,
+                &blur_srv_a,
                 &self.resources.viewport,
                 &self.globals.global_params_buffer,
                 &self.globals.clamp_sampler,
@@ -1321,8 +1334,8 @@ fn create_backdrop_blur_resources(
     let mut copy_srv = None;
     unsafe { device.CreateShaderResourceView(&backbuffer_copy_tex, None, Some(&mut copy_srv))? };
 
-    let blur_width = (width / 4).max(1);
-    let blur_height = (height / 4).max(1);
+    let blur_width = (width / 2).max(1);
+    let blur_height = (height / 2).max(1);
 
     let create_rt_srv = || -> Result<(
         ID3D11Texture2D,

@@ -1183,7 +1183,8 @@ float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Targe
 
 struct BackdropBlurPassParams {
     float2 texel_step;
-    float2 _pad;
+    float mode;
+    float _pad;
 };
 
 struct BackdropBlurPassOutput {
@@ -1202,13 +1203,25 @@ BackdropBlurPassOutput backdrop_blur_pass_vertex(uint vertex_id: SV_VertexID) {
 }
 
 float4 backdrop_blur_pass_fragment(BackdropBlurPassOutput input): SV_Target {
-    float2 step = blur_pass_params[0].texel_step;
+    BackdropBlurPassParams p = blur_pass_params[0];
+    float2 step = p.texel_step;
     float2 uv = input.uv;
-    float4 color = t_sprite.Sample(s_sprite, uv) * 0.204164;
-    color += t_sprite.Sample(s_sprite, uv + step * 1.407333) * 0.304005;
-    color += t_sprite.Sample(s_sprite, uv - step * 1.407333) * 0.304005;
-    color += t_sprite.Sample(s_sprite, uv + step * 3.294215) * 0.093913;
-    color += t_sprite.Sample(s_sprite, uv - step * 3.294215) * 0.093913;
+    if (p.mode > 0.5) {
+        // 4-tap bilinear box pre-filter (full -> 1/2) eliminates scroll shimmer/aliasing
+        float4 sum = t_sprite.Sample(s_sprite, uv + float2(-step.x, -step.y));
+        sum += t_sprite.Sample(s_sprite, uv + float2(step.x, -step.y));
+        sum += t_sprite.Sample(s_sprite, uv + float2(-step.x, step.y));
+        sum += t_sprite.Sample(s_sprite, uv + float2(step.x, step.y));
+        return sum * 0.25;
+    }
+    // Contiguous 13-tap separable Gaussian (7 bilinear fetches, sigma=2.6, sum=1.0)
+    float4 color = t_sprite.Sample(s_sprite, uv) * 0.155285;
+    color += t_sprite.Sample(s_sprite, uv + step * 1.44475) * 0.259729;
+    color += t_sprite.Sample(s_sprite, uv - step * 1.44475) * 0.259729;
+    color += t_sprite.Sample(s_sprite, uv + step * 3.37338) * 0.127356;
+    color += t_sprite.Sample(s_sprite, uv - step * 3.37338) * 0.127356;
+    color += t_sprite.Sample(s_sprite, uv + step * 5.30712) * 0.035272;
+    color += t_sprite.Sample(s_sprite, uv - step * 5.30712) * 0.035272;
     return color;
 }
 
