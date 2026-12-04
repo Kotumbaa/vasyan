@@ -55,7 +55,7 @@ liner-desktop-rs\
 │       ├── models.rs             # Доменные модели треков/плейлистов/сессии/лирики
 │       ├── storage.rs            # Сессия/громкость/платформа (%APPDATA%\vasyan-rs) и кэш аудио (%LOCALAPPDATA%\vasyan-rs\cache)
 │       └── logger.rs             # Логирование в %APPDATA%\vasyan-rs\debug.log и секцию «Дебаг-лог» в Настройках
-├── crates\vasyan-gpui\           # Новый фронтенд на GPUI 0.2.2 поверх vasyan-core
+├── crates\vasyan-gpui\           # Фронтенд на GPUI 0.2.2 поверх vasyan-core (с патчем vendor/gpui для DX11 backdrop_blur)
 │   └── src\
 │       ├── main.rs               # Точка входа, регистрация шрифтов SF Pro, окно с прозрачным titlebar
 │       ├── runtime.rs            # Мост к Tokio-рантайму для async-вызовов vasyan-core
@@ -66,8 +66,9 @@ liner-desktop-rs\
 │       ├── win32_window.rs       # Win32 FFI: перетаскивание окна (WM_NCLBUTTONDOWN/HTCAPTION) и toggle maximize/restore (IsZoomed/SW_RESTORE)
 │       ├── smooth_scroll.rs      # Инерционный скролл колеса (VSync 180Hz+) + 1:1 тачпад + 3.5s cooldown автоскролла лирики
 │       ├── input.rs              # Лёгкий SimpleInput (кириллица, маска пароля, Ctrl+V)
-│       ├── app.rs                # VasyanApp: состояние, VSync 180Hz+ анимации, полноразмерный ambient-холст с размытой обложкой
-│       └── views\                # Модульные экраны (login, Liquid Glass иконочная таблетка sidebar с тултипами, home, search, library, now_playing, queue_drawer, settings, player_bar)
+│       ├── app.rs                # VasyanApp: состояние, VSync 180Hz+ анимации, полноразмерный ambient-холст, парящий player_bar, приоритетная докачка обложек
+│       └── views\                # Модульные экраны (Liquid Glass sidebar и плавающий player_bar с GPU backdrop_blur, login, home, search, library, now_playing, queue_drawer, settings)
+├── vendor\gpui\                  # Патченный gpui 0.2.2 (`[patch.crates-io]`): `gpui::backdrop_blur(tint, radius)` с 4-проходным 1/4-res Gaussian blur в Windows DX11 (`directx_renderer.rs` + `shaders.hlsl`) и безопасным solid-tint fallback на macOS/Linux
 └── src\
     ├── main.rs                   # Состояние приложения, горячие клавиши, безрамочное окно
     ├── player.rs                 # Управление очередью, воспроизведением, перемоткой и кэшем обложек

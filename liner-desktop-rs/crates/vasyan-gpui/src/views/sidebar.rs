@@ -9,7 +9,6 @@ use gpui::{
 
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let accent = theme::rgb_f32(app.accent_rgb, 1.0);
-    let blurred = app.current_blurred_cover();
     let queue_len = app.queue.len();
 
     let logo_hk = motion::hover_key("rail-logo");
@@ -55,12 +54,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let logout_y = 344.0 + (visible_playlists.len() as f32) * 46.0;
     track_tip(logout_y, "Выйти".to_string(), app.hover_val(motion::hover_key("nav-logout")));
 
-    let glass_top_rgb = theme::blend_rgb(
-        theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.75),
-        app.accent_rgb,
-        0.14,
-    );
-    let glass_bottom_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.45);
+    let glass_tint_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.58);
+    let glass_top_rgb = theme::blend_rgb(glass_tint_rgb, app.accent_rgb, 0.14);
+    let glass_bottom_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.42);
 
     // Liquid Glass pill body
     let glass_pill = div()
@@ -84,19 +80,15 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 spread_radius: px(0.0),
             },
         ])
-        // Layer 1: Frosted ambient backdrop refraction (blurred cover art inside glass)
-        .when_some(blurred, |el, blur_img| {
-            el.child(
-                img(blur_img)
-                    .absolute()
-                    .inset_0()
-                    .size_full()
-                    .rounded(px(28.0))
-                    .object_fit(ObjectFit::Fill)
-                    .opacity(0.42),
-            )
-        })
-        // Layer 2: Tinted Liquid Glass gradient body adapting to cover art ambient colors
+        // Layer 1: Real-time GPU frosted backdrop blur of everything behind the pill
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(28.0))
+                .bg(gpui::backdrop_blur(theme::rgb_f32(glass_tint_rgb, 0.36), 28.0)),
+        )
+        // Layer 2: Subtle adaptive Liquid Glass sheen tinted by cover ambient colors
         .child(
             div()
                 .absolute()
@@ -104,8 +96,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .rounded(px(28.0))
                 .bg(linear_gradient(
                     160.0,
-                    linear_color_stop(theme::rgb_f32(glass_top_rgb, 0.72), 0.0),
-                    linear_color_stop(theme::rgb_f32(glass_bottom_rgb, 0.82), 1.0),
+                    linear_color_stop(theme::rgb_f32(glass_top_rgb, 0.20), 0.0),
+                    linear_color_stop(theme::rgb_f32(glass_bottom_rgb, 0.34), 1.0),
                 )),
         )
         // Layer 3: Top specular light-catch rim + soft bottom reflection

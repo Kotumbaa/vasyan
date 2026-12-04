@@ -60,6 +60,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .w_full()
                 .overflow_y_scroll()
                 .pr_2()
+                .pb(px(112.0))
                 .flex()
                 .flex_col()
                 .gap_1()

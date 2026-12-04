@@ -444,7 +444,7 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                 .flex()
                 .flex_col()
                 .gap_6()
-                .pb_4()
+                .pb(px(112.0))
                 .child(wave_banner)
                 .when(!app.mixes.is_empty(), |el| el.child(mixes_section))
                 .child(popular_section),

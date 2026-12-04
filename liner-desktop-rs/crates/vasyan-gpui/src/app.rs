@@ -1625,7 +1625,8 @@ impl Render for VasyanApp {
                                         })
                                         .pl(px(88.0))
                                         .pr_6()
-                                        .py_6()
+                                        .pt_6()
+                                        .pb(px(108.0))
                                         .opacity(np_p)
                                         .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                             cx.stop_propagation()
@@ -1653,7 +1654,7 @@ impl Render for VasyanApp {
                                         .id("queue-overlay")
                                         .absolute()
                                         .top_0()
-                                        .bottom_0()
+                                        .bottom(px(104.0))
                                         .right(px(q_right))
                                         .w(px(280.0))
                                         .opacity(q)
@@ -1663,10 +1664,17 @@ impl Render for VasyanApp {
                                         .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                                         .child(queue_drawer::render(self, cx)),
                                 )
-                            }),
-                    )
-                    // Bottom floating Liquid Glass player bar
-                    .child(player_bar::render(self, cx)),
+                            })
+                            // Bottom floating Liquid Glass player bar (floats above content so GPU backdrop_blur blurs scrolling items)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(8.0))
+                                    .left(px(8.0))
+                                    .right(px(8.0))
+                                    .child(player_bar::render(self, cx)),
+                            ),
+                    ),
             )
             .into_any_element()
     }

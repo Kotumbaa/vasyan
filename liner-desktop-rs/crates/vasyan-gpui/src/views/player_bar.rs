@@ -4,8 +4,8 @@ use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::components;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, BoxShadow, Context, MouseButton, ObjectFit, canvas,
-    div, img, linear_color_stop, linear_gradient, point, prelude::*, pulsating_between, px,
+    Animation, AnimationExt as _, AnyElement, BoxShadow, Context, MouseButton, canvas, div,
+    linear_color_stop, linear_gradient, point, prelude::*, pulsating_between, px,
 };
 
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
@@ -44,13 +44,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
             .clamp(0.0, (f32::from(b.size.width) - 11.0).max(0.0))
     });
 
-    let blurred = app.current_blurred_cover();
-    let bar_top_rgb = theme::blend_rgb(
-        theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.72),
-        app.accent_rgb,
-        0.12,
-    );
-    let bar_bottom_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.42);
+    let bar_tint_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.56);
+    let bar_top_rgb = theme::blend_rgb(bar_tint_rgb, app.accent_rgb, 0.12);
+    let bar_bottom_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.40);
 
     div()
         .w_full()
@@ -67,17 +63,13 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
             blur_radius: px(28.0),
             spread_radius: px(0.0),
         }])
-        .when_some(blurred, |el, blur_img| {
-            el.child(
-                img(blur_img)
-                    .absolute()
-                    .inset_0()
-                    .size_full()
-                    .rounded(px(22.0))
-                    .object_fit(ObjectFit::Fill)
-                    .opacity(0.32),
-            )
-        })
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(22.0))
+                .bg(gpui::backdrop_blur(theme::rgb_f32(bar_tint_rgb, 0.34), 28.0)),
+        )
         .child(
             div()
                 .absolute()
@@ -85,8 +77,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .rounded(px(22.0))
                 .bg(linear_gradient(
                     180.0,
-                    linear_color_stop(theme::rgb_f32(bar_top_rgb, 0.78), 0.0),
-                    linear_color_stop(theme::rgb_f32(bar_bottom_rgb, 0.88), 1.0),
+                    linear_color_stop(theme::rgb_f32(bar_top_rgb, 0.18), 0.0),
+                    linear_color_stop(theme::rgb_f32(bar_bottom_rgb, 0.30), 1.0),
                 )),
         )
         .child(

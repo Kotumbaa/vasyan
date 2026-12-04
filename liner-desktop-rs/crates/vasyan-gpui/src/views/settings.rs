@@ -31,6 +31,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap_5()
+                .pb(px(112.0))
                 .child(
                     div()
                         .text_xl()
