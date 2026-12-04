@@ -67,8 +67,8 @@ liner-desktop-rs\
 │       ├── win32_window.rs       # Win32 FFI: перетаскивание окна (WM_NCLBUTTONDOWN/HTCAPTION) и toggle maximize/restore (IsZoomed/SW_RESTORE)
 │       ├── smooth_scroll.rs      # Инерционный скролл колеса (VSync 180Hz+) + 1:1 тачпад + 3.5s cooldown автоскролла лирики
 │       ├── input.rs              # Лёгкий SimpleInput (кириллица, маска пароля, Ctrl+V)
-│       ├── app.rs                # VasyanApp: состояние, VSync 180Hz+ анимации, полноразмерный ambient-холст, парящий player_bar, приоритетная докачка обложек
-│       └── views\                # Модульные экраны (Liquid Glass sidebar и плавающий player_bar с GPU backdrop_blur, login, home, search, library, now_playing, queue_drawer, settings)
+│       ├── app.rs                # VasyanApp: состояние, VSync 180Hz+ анимации, полноразмерный ambient-холст, парящий player_bar, навигация detail_stack (Artist/Album), приоритетная докачка обложек
+│       └── views\                # Модульные экраны (Liquid Glass sidebar и плавающий player_bar с GPU backdrop_blur, login, home, search с артистами/альбомами, artist, album, library, now_playing, queue_drawer, settings)
 ├── vendor\gpui\                  # Патченный gpui 0.2.2 (`[patch.crates-io]`): `gpui::backdrop_blur(tint, radius)` с 4-проходным 1/4-res Gaussian blur в Windows DX11 (`directx_renderer.rs` + `shaders.hlsl`) и безопасным solid-tint fallback на macOS/Linux
 └── src\
     ├── main.rs                   # Состояние приложения, горячие клавиши, безрамочное окно

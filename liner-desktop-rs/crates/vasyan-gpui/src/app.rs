@@ -6,7 +6,10 @@ use crate::runtime;
 use crate::smooth_scroll::SmoothScroll;
 use crate::theme::{self, DEFAULT_ACCENT, DEFAULT_BACKDROP, FONT_FAMILY};
 use crate::views::components::{self, TrackClickAction};
-use crate::views::{home, library, login, now_playing, player_bar, queue_drawer, search, settings, sidebar};
+use crate::views::{
+    album, artist, home, library, login, now_playing, player_bar, queue_drawer, search, settings,
+    sidebar,
+};
 use crate::win32_window;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Bounds, Context, Entity, FocusHandle, Focusable,
@@ -29,7 +32,10 @@ use vasyan_core::lan_connect::{
     LanRemoteState, LanTrackPayload, LOCAL_CLAIM_GRACE_MS,
 };
 use vasyan_core::logger;
-use vasyan_core::models::{DailyMixItem, LyricLine, Track, UserPlaylist};
+use vasyan_core::models::{
+    AlbumDetails, AlbumSearchHit, ArtistDetails, ArtistSearchHit, DailyMixItem, LyricLine, Track,
+    UserPlaylist,
+};
 use vasyan_core::storage::{self, AppSettings};
 
 const LOGO_PNG: &[u8] = include_bytes!("../../../assets/logo.png");
@@ -53,6 +59,26 @@ pub enum RepeatMode {
     Off,
     All,
     One,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DetailKind {
+    Artist,
+    Album,
+}
+
+#[derive(Clone)]
+pub struct DetailPageEntry {
+    pub kind: DetailKind,
+    pub id: String,
+    pub title_hint: String,
+    pub cover_hint: Option<String>,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub artist: Option<ArtistDetails>,
+    pub album: Option<AlbumDetails>,
+    pub show_all_tracks: bool,
+    pub bio_expanded: bool,
 }
 
 pub struct VasyanApp {
@@ -84,6 +110,15 @@ pub struct VasyanApp {
     pub search_loading: bool,
     pub search_error: Option<String>,
     pub search_results: Vec<Track>,
+    pub search_artists: Vec<ArtistSearchHit>,
+    pub search_albums: Vec<AlbumSearchHit>,
+
+    pub detail_stack: Vec<DetailPageEntry>,
+    pub detail_scroll: SmoothScroll,
+    pub detail_return_to_now_playing: bool,
+    pub artist_cache: HashMap<String, ArtistDetails>,
+    pub album_cache: HashMap<String, AlbumDetails>,
+    pub resolved_artist_ids: HashMap<String, String>,
 
     pub library_loading: bool,
     pub liked_tracks: Vec<Track>,
@@ -233,6 +268,14 @@ impl VasyanApp {
             search_loading: false,
             search_error: None,
             search_results: Vec::new(),
+            search_artists: Vec::new(),
+            search_albums: Vec::new(),
+            detail_stack: Vec::new(),
+            detail_scroll: SmoothScroll::new(),
+            detail_return_to_now_playing: false,
+            artist_cache: HashMap::new(),
+            album_cache: HashMap::new(),
+            resolved_artist_ids: HashMap::new(),
             library_loading: false,
             liked_tracks: Vec::new(),
             liked_ids: HashSet::new(),
@@ -623,6 +666,13 @@ impl VasyanApp {
         self.lan_is_local_slave = false;
         self.lan_pending_seek = None;
         self.lan.set_user_id(None);
+        self.detail_stack.clear();
+        self.detail_return_to_now_playing = false;
+        self.artist_cache.clear();
+        self.album_cache.clear();
+        self.resolved_artist_ids.clear();
+        self.search_artists.clear();
+        self.search_albums.clear();
         let api = self.api.clone();
         cx.spawn(async move |_, _| {
             runtime::run_tokio(async move { api.logout().await }).await;
@@ -672,61 +722,136 @@ impl VasyanApp {
         .detach();
     }
 
+    fn push_candidate_url(
+        &self,
+        raw_url: Option<&str>,
+        seen: &mut HashSet<String>,
+        urls: &mut Vec<String>,
+        allow_overflow: bool,
+        cap: usize,
+    ) -> bool {
+        if !allow_overflow && urls.len() >= cap {
+            return false;
+        }
+        if let Some(url) = raw_url {
+            if !url.is_empty()
+                && !self.cover_cache.contains_key(url)
+                && !self.cover_loading.contains(url)
+                && self.cover_failed.get(url).copied().unwrap_or(0) < 2
+                && seen.insert(url.to_string())
+            {
+                urls.push(url.to_string());
+            }
+        }
+        urls.len() < cap
+    }
+
     fn enqueue_missing_covers(&mut self, cx: &mut Context<Self>) {
         const MAX_INFLIGHT_COVERS: usize = 8;
-        const MAX_COVER_RETRIES: u8 = 2;
 
         let mut seen: HashSet<String> = HashSet::new();
         let mut urls: Vec<String> = Vec::new();
         let cap = MAX_INFLIGHT_COVERS.saturating_sub(self.cover_loading.len());
 
-        let can_fetch = |url: &str| -> bool {
-            !url.is_empty()
-                && !self.cover_cache.contains_key(url)
-                && !self.cover_loading.contains(url)
-                && self.cover_failed.get(url).copied().unwrap_or(0) < MAX_COVER_RETRIES
-        };
-
         // 1. Always prioritize the currently playing track immediately, even if cap == 0.
-        if let Some(url) = self
+        let current_url = self
             .current_track()
             .and_then(|t| t.cover.as_ref())
-            .and_then(|c| c.url.as_deref())
-        {
-            if can_fetch(url) && seen.insert(url.to_string()) {
-                urls.push(url.to_string());
+            .and_then(|c| c.url.as_deref());
+        self.push_candidate_url(current_url, &mut seen, &mut urls, true, cap);
+
+        // 2. Visible sidebar playlists.
+        if urls.len() < cap {
+            for pl in self.playlists.iter().take(6) {
+                if !self.push_candidate_url(
+                    pl.cover_urls.first().map(String::as_str),
+                    &mut seen,
+                    &mut urls,
+                    false,
+                    cap,
+                ) {
+                    break;
+                }
             }
         }
 
+        // 3. Active Artist/Album detail view covers.
         if urls.len() < cap {
-            // 2. Visible sidebar playlists.
-            for pl in self.playlists.iter().take(6) {
-                if urls.len() >= cap {
-                    break;
+            if let Some(entry) = self.detail_stack.last() {
+                self.push_candidate_url(
+                    entry.cover_hint.as_deref(),
+                    &mut seen,
+                    &mut urls,
+                    false,
+                    cap,
+                );
+                if let Some(artist) = &entry.artist {
+                    self.push_candidate_url(
+                        artist.cover.as_ref().and_then(|c| c.url.as_deref()),
+                        &mut seen,
+                        &mut urls,
+                        false,
+                        cap,
+                    );
+                    for t in &artist.tracks {
+                        if !self.push_candidate_url(
+                            t.cover.as_ref().and_then(|c| c.url.as_deref()),
+                            &mut seen,
+                            &mut urls,
+                            false,
+                            cap,
+                        ) {
+                            break;
+                        }
+                    }
+                    for al in &artist.albums {
+                        if !self.push_candidate_url(
+                            al.cover.as_ref().and_then(|c| c.url.as_deref()),
+                            &mut seen,
+                            &mut urls,
+                            false,
+                            cap,
+                        ) {
+                            break;
+                        }
+                    }
+                    for s in &artist.singles {
+                        if !self.push_candidate_url(
+                            s.cover.as_ref().and_then(|c| c.url.as_deref()),
+                            &mut seen,
+                            &mut urls,
+                            false,
+                            cap,
+                        ) {
+                            break;
+                        }
+                    }
                 }
-                if let Some(url) = pl.cover_urls.first() {
-                    if can_fetch(url) && seen.insert(url.clone()) {
-                        urls.push(url.clone());
+                if let Some(album) = &entry.album {
+                    self.push_candidate_url(
+                        album.cover.as_ref().and_then(|c| c.url.as_deref()),
+                        &mut seen,
+                        &mut urls,
+                        false,
+                        cap,
+                    );
+                    for t in &album.tracks {
+                        if !self.push_candidate_url(
+                            t.cover.as_ref().and_then(|c| c.url.as_deref()),
+                            &mut seen,
+                            &mut urls,
+                            false,
+                            cap,
+                        ) {
+                            break;
+                        }
                     }
                 }
             }
         }
 
-        let mut has_slots = urls.len() < cap;
-        let mut push_track = |t: &vasyan_core::models::Track| -> bool {
-            if urls.len() >= cap {
-                return false;
-            }
-            if let Some(url) = t.cover.as_ref().and_then(|c| c.url.as_deref()) {
-                if can_fetch(url) && seen.insert(url.to_string()) {
-                    urls.push(url.to_string());
-                }
-            }
-            urls.len() < cap
-        };
-
-        // 3. Active page tracks first.
-        if has_slots {
+        // 4. Active page items first.
+        if urls.len() < cap {
             match self.page {
                 Page::Home => {
                     for t in self
@@ -734,16 +859,48 @@ impl VasyanApp {
                         .iter()
                         .chain(self.mixes.iter().flat_map(|m| m.tracks.iter()))
                     {
-                        has_slots = push_track(t);
-                        if !has_slots {
+                        if !self.push_candidate_url(
+                            t.cover.as_ref().and_then(|c| c.url.as_deref()),
+                            &mut seen,
+                            &mut urls,
+                            false,
+                            cap,
+                        ) {
                             break;
                         }
                     }
                 }
                 Page::Search => {
+                    for a in &self.search_artists {
+                        if !self.push_candidate_url(
+                            a.cover.as_ref().and_then(|c| c.url.as_deref()),
+                            &mut seen,
+                            &mut urls,
+                            false,
+                            cap,
+                        ) {
+                            break;
+                        }
+                    }
+                    for al in &self.search_albums {
+                        if !self.push_candidate_url(
+                            al.cover.as_ref().and_then(|c| c.url.as_deref()),
+                            &mut seen,
+                            &mut urls,
+                            false,
+                            cap,
+                        ) {
+                            break;
+                        }
+                    }
                     for t in &self.search_results {
-                        has_slots = push_track(t);
-                        if !has_slots {
+                        if !self.push_candidate_url(
+                            t.cover.as_ref().and_then(|c| c.url.as_deref()),
+                            &mut seen,
+                            &mut urls,
+                            false,
+                            cap,
+                        ) {
                             break;
                         }
                     }
@@ -755,8 +912,13 @@ impl VasyanApp {
                         &self.liked_tracks
                     };
                     for t in tracks {
-                        has_slots = push_track(t);
-                        if !has_slots {
+                        if !self.push_candidate_url(
+                            t.cover.as_ref().and_then(|c| c.url.as_deref()),
+                            &mut seen,
+                            &mut urls,
+                            false,
+                            cap,
+                        ) {
                             break;
                         }
                     }
@@ -764,8 +926,13 @@ impl VasyanApp {
                 Page::Settings => {
                     let start = self.current_index.unwrap_or(0).min(self.queue.len());
                     for t in self.queue[start..].iter().chain(self.queue[..start].iter()) {
-                        has_slots = push_track(t);
-                        if !has_slots {
+                        if !self.push_candidate_url(
+                            t.cover.as_ref().and_then(|c| c.url.as_deref()),
+                            &mut seen,
+                            &mut urls,
+                            false,
+                            cap,
+                        ) {
                             break;
                         }
                     }
@@ -773,8 +940,8 @@ impl VasyanApp {
             }
         }
 
-        // 4. All remaining track lists until every missing cover is loaded.
-        if has_slots {
+        // 5. All remaining track lists until every missing cover is loaded.
+        if urls.len() < cap {
             let start = self.current_index.unwrap_or(0).min(self.queue.len());
             for t in self.queue[start..]
                 .iter()
@@ -785,7 +952,13 @@ impl VasyanApp {
                 .chain(self.search_results.iter())
                 .chain(self.mixes.iter().flat_map(|m| m.tracks.iter()))
             {
-                if !push_track(t) {
+                if !self.push_candidate_url(
+                    t.cover.as_ref().and_then(|c| c.url.as_deref()),
+                    &mut seen,
+                    &mut urls,
+                    false,
+                    cap,
+                ) {
                     break;
                 }
             }
@@ -838,10 +1011,12 @@ impl VasyanApp {
     }
 
     pub fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
-        if self.page != page {
+        if self.page != page || !self.detail_stack.is_empty() {
             self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
         }
         self.page = page;
+        self.detail_stack.clear();
+        self.detail_return_to_now_playing = false;
         if self.now_playing_open {
             self.now_playing_open = false;
             self.now_playing_spring.set_target(0.0, self.reduced_motion);
@@ -853,6 +1028,8 @@ impl VasyanApp {
 
     pub fn set_library_tab(&mut self, tab: LibraryTab, cx: &mut Context<Self>) {
         self.library_tab = tab;
+        self.detail_stack.clear();
+        self.detail_return_to_now_playing = false;
         self.library_scroll.reset();
         self.enqueue_missing_covers(cx);
         cx.notify();
@@ -862,6 +1039,8 @@ impl VasyanApp {
         self.page = Page::Library;
         self.library_tab = LibraryTab::Liked;
         self.selected_playlist = None;
+        self.detail_stack.clear();
+        self.detail_return_to_now_playing = false;
         self.now_playing_open = false;
         self.now_playing_spring.set_target(0.0, self.reduced_motion);
         self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
@@ -874,6 +1053,8 @@ impl VasyanApp {
     pub fn open_playlist_from_sidebar(&mut self, playlist: UserPlaylist, cx: &mut Context<Self>) {
         self.page = Page::Library;
         self.library_tab = LibraryTab::Playlists;
+        self.detail_stack.clear();
+        self.detail_return_to_now_playing = false;
         self.now_playing_open = false;
         self.now_playing_spring.set_target(0.0, self.reduced_motion);
         self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
@@ -1024,12 +1205,14 @@ impl VasyanApp {
 
         let api = self.api.clone();
         cx.spawn(async move |this, cx| {
-            let res = runtime::run_tokio(async move { api.search_tracks(&query).await }).await;
+            let res = runtime::run_tokio(async move { api.search_catalog(&query).await }).await;
             let _ = this.update(cx, |app, cx| {
                 app.search_loading = false;
                 match res {
-                    Ok(items) => {
-                        app.search_results = items;
+                    Ok(bundle) => {
+                        app.search_results = bundle.tracks;
+                        app.search_artists = bundle.artists;
+                        app.search_albums = bundle.albums;
                         app.enqueue_missing_covers(cx);
                     }
                     Err(e) => app.search_error = Some(e),
@@ -1038,6 +1221,293 @@ impl VasyanApp {
             });
         })
         .detach();
+    }
+
+    fn collapse_now_playing_for_detail(&mut self) {
+        if self.now_playing_open {
+            if self.detail_stack.is_empty() {
+                self.detail_return_to_now_playing = true;
+            }
+            self.now_playing_open = false;
+            self.now_playing_spring.set_target(0.0, self.reduced_motion);
+            self.wake_ticker();
+        }
+    }
+
+    pub fn navigate_detail_back(&mut self, cx: &mut Context<Self>) {
+        self.detail_stack.pop();
+        self.detail_scroll.reset();
+        self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
+        if self.detail_stack.is_empty() && self.detail_return_to_now_playing {
+            self.detail_return_to_now_playing = false;
+            self.now_playing_open = true;
+            self.now_playing_spring.set_target(1.0, self.reduced_motion);
+            self.wake_ticker();
+        }
+        self.enqueue_missing_covers(cx);
+        cx.notify();
+    }
+
+    pub fn open_artist_by_id(
+        &mut self,
+        artist_id: String,
+        title_hint: String,
+        cover_hint: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if artist_id.trim().is_empty() || artist_id == "unknown" {
+            self.open_artist_for_ref(None, title_hint, cx);
+            return;
+        }
+        self.collapse_now_playing_for_detail();
+        self.detail_scroll.reset();
+        self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
+
+        if let Some(cached) = self.artist_cache.get(&artist_id).cloned() {
+            self.detail_stack.push(DetailPageEntry {
+                kind: DetailKind::Artist,
+                id: artist_id,
+                title_hint,
+                cover_hint,
+                loading: false,
+                error: None,
+                artist: Some(cached),
+                album: None,
+                show_all_tracks: false,
+                bio_expanded: false,
+            });
+            self.enqueue_missing_covers(cx);
+            cx.notify();
+            return;
+        }
+
+        let target_id = artist_id.clone();
+        self.detail_stack.push(DetailPageEntry {
+            kind: DetailKind::Artist,
+            id: artist_id,
+            title_hint,
+            cover_hint,
+            loading: true,
+            error: None,
+            artist: None,
+            album: None,
+            show_all_tracks: false,
+            bio_expanded: false,
+        });
+        self.enqueue_missing_covers(cx);
+        cx.notify();
+
+        let api = self.api.clone();
+        cx.spawn(async move |this, cx| {
+            let fetch_id = target_id.clone();
+            let res = runtime::run_tokio(async move { api.get_artist(&fetch_id).await }).await;
+            let _ = this.update(cx, |app, cx| {
+                if let Ok(ref details) = res {
+                    app.artist_cache.insert(target_id.clone(), details.clone());
+                }
+                for entry in &mut app.detail_stack {
+                    if entry.kind == DetailKind::Artist && entry.id == target_id {
+                        entry.loading = false;
+                        match &res {
+                            Ok(details) => {
+                                entry.artist = Some(details.clone());
+                                entry.error = None;
+                            }
+                            Err(e) => {
+                                entry.error = Some(e.clone());
+                            }
+                        }
+                    }
+                }
+                app.enqueue_missing_covers(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn open_album_by_id(
+        &mut self,
+        album_id: String,
+        title_hint: String,
+        cover_hint: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if album_id.trim().is_empty() || album_id == "unknown" {
+            return;
+        }
+        self.collapse_now_playing_for_detail();
+        self.detail_scroll.reset();
+        self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
+
+        if let Some(cached) = self.album_cache.get(&album_id).cloned() {
+            self.detail_stack.push(DetailPageEntry {
+                kind: DetailKind::Album,
+                id: album_id,
+                title_hint,
+                cover_hint,
+                loading: false,
+                error: None,
+                artist: None,
+                album: Some(cached),
+                show_all_tracks: true,
+                bio_expanded: false,
+            });
+            self.enqueue_missing_covers(cx);
+            cx.notify();
+            return;
+        }
+
+        let target_id = album_id.clone();
+        self.detail_stack.push(DetailPageEntry {
+            kind: DetailKind::Album,
+            id: album_id,
+            title_hint,
+            cover_hint,
+            loading: true,
+            error: None,
+            artist: None,
+            album: None,
+            show_all_tracks: true,
+            bio_expanded: false,
+        });
+        self.enqueue_missing_covers(cx);
+        cx.notify();
+
+        let api = self.api.clone();
+        cx.spawn(async move |this, cx| {
+            let fetch_id = target_id.clone();
+            let res = runtime::run_tokio(async move { api.get_album(&fetch_id).await }).await;
+            let _ = this.update(cx, |app, cx| {
+                if let Ok(ref details) = res {
+                    app.album_cache.insert(target_id.clone(), details.clone());
+                }
+                for entry in &mut app.detail_stack {
+                    if entry.kind == DetailKind::Album && entry.id == target_id {
+                        entry.loading = false;
+                        match &res {
+                            Ok(details) => {
+                                entry.album = Some(details.clone());
+                                entry.error = None;
+                            }
+                            Err(e) => {
+                                entry.error = Some(e.clone());
+                            }
+                        }
+                    }
+                }
+                app.enqueue_missing_covers(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn open_artist_for_ref(
+        &mut self,
+        artist_id: Option<String>,
+        artist_name: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(id) = artist_id {
+            if !id.trim().is_empty() && id != "unknown" {
+                self.open_artist_by_id(id, artist_name, None, cx);
+                return;
+            }
+        }
+        let key = artist_name.trim().to_lowercase();
+        if key.is_empty() || artist_name == "Неизвестный артист" {
+            return;
+        }
+        if let Some(cached_id) = self.resolved_artist_ids.get(&key).cloned() {
+            self.open_artist_by_id(cached_id, artist_name, None, cx);
+            return;
+        }
+
+        let api = self.api.clone();
+        let name_for_query = artist_name.clone();
+        cx.spawn(async move |this, cx| {
+            let res =
+                runtime::run_tokio(async move { api.resolve_artist_id(&name_for_query).await })
+                    .await;
+            if let Ok(resolved_id) = res {
+                let _ = this.update(cx, |app, cx| {
+                    app.resolved_artist_ids
+                        .insert(key, resolved_id.clone());
+                    app.open_artist_by_id(resolved_id, artist_name, None, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn open_artist_for_track(&mut self, track: Track, cx: &mut Context<Self>) {
+        if let Some(first) = track.artists.into_iter().next() {
+            self.open_artist_for_ref(first.id, first.name, cx);
+        }
+    }
+
+    pub fn open_album_for_track(&mut self, track: Track, cx: &mut Context<Self>) {
+        let cover_hint = track.cover.as_ref().and_then(|c| c.url.clone());
+        if let Some(alb) = &track.album {
+            if !alb.id.trim().is_empty() && alb.id != "unknown" {
+                self.open_album_by_id(alb.id.clone(), alb.title.clone(), cover_hint, cx);
+                return;
+            }
+        }
+        let title = track.title.clone();
+        let artist = track.artist_names();
+        let api = self.api.clone();
+        cx.spawn(async move |this, cx| {
+            let res =
+                runtime::run_tokio(async move { api.resolve_album_id(&title, &artist).await })
+                    .await;
+            if let Ok(album_id) = res {
+                let _ = this.update(cx, |app, cx| {
+                    app.open_album_by_id(album_id, track.title, cover_hint, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn toggle_detail_show_all_tracks(&mut self, cx: &mut Context<Self>) {
+        if let Some(entry) = self.detail_stack.last_mut() {
+            entry.show_all_tracks = !entry.show_all_tracks;
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_detail_bio(&mut self, cx: &mut Context<Self>) {
+        if let Some(entry) = self.detail_stack.last_mut() {
+            entry.bio_expanded = !entry.bio_expanded;
+            cx.notify();
+        }
+    }
+
+    pub fn play_detail_collection(&mut self, shuffle: bool, cx: &mut Context<Self>) {
+        let Some(entry) = self.detail_stack.last() else {
+            return;
+        };
+        let tracks = match entry.kind {
+            DetailKind::Artist => entry
+                .artist
+                .as_ref()
+                .map(|a| a.tracks.clone())
+                .unwrap_or_default(),
+            DetailKind::Album => entry
+                .album
+                .as_ref()
+                .map(|a| a.tracks.clone())
+                .unwrap_or_default(),
+        };
+        if tracks.is_empty() {
+            return;
+        }
+        self.play_list(tracks, 0, cx);
+        if shuffle && !self.is_shuffled {
+            self.toggle_shuffle(cx);
+        }
     }
 
     pub fn open_playlist(&mut self, playlist: UserPlaylist, cx: &mut Context<Self>) {
@@ -1144,6 +1614,19 @@ impl VasyanApp {
             TrackClickAction::PlayMix(mix_idx, idx) => {
                 if let Some(mix) = self.mixes.get(mix_idx) {
                     self.play_list(mix.tracks.clone(), idx, cx);
+                }
+            }
+            TrackClickAction::PlayDetail(idx) => {
+                let tracks = self
+                    .detail_stack
+                    .last()
+                    .and_then(|entry| match entry.kind {
+                        DetailKind::Artist => entry.artist.as_ref().map(|a| a.tracks.clone()),
+                        DetailKind::Album => entry.album.as_ref().map(|a| a.tracks.clone()),
+                    })
+                    .unwrap_or_default();
+                if !tracks.is_empty() {
+                    self.play_list(tracks, idx, cx);
                 }
             }
         }
@@ -1792,11 +2275,18 @@ impl Render for VasyanApp {
         );
 
         let page_gen = self.page_anim_gen;
-        let page_el = match self.page {
-            Page::Home => home::render(self, viewport_w, cx),
-            Page::Search => search::render(self, cx),
-            Page::Library => library::render(self, cx),
-            Page::Settings => settings::render(self, cx),
+        let page_el = if let Some(entry) = self.detail_stack.last() {
+            match entry.kind {
+                DetailKind::Artist => artist::render(self, entry, cx),
+                DetailKind::Album => album::render(self, entry, cx),
+            }
+        } else {
+            match self.page {
+                Page::Home => home::render(self, viewport_w, cx),
+                Page::Search => search::render(self, cx),
+                Page::Library => library::render(self, cx),
+                Page::Settings => settings::render(self, cx),
+            }
         };
         let base_page: AnyElement = if self.reduced_motion {
             div()

@@ -56,6 +56,17 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
     let back_h = app.hover_val(back_hk);
     let like_hk = motion::hover_key("np-like-btn");
     let like_h = app.hover_val(like_hk);
+    let title_hk = motion::hover_key("np-title-btn");
+    let title_h = app.hover_val(title_hk);
+    let artist_hk = motion::hover_key("np-artist-btn");
+    let artist_h = app.hover_val(artist_hk);
+    let album_label = track
+        .album
+        .as_ref()
+        .map(|a| a.title.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let track_for_album = track.clone();
+    let track_for_artist = track.clone();
 
     div()
         .size_full()
@@ -151,17 +162,66 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                                 .gap_1()
                                 .child(
                                     div()
+                                        .id("np-track-title")
+                                        .cursor_pointer()
                                         .text_2xl()
                                         .font_weight(gpui::FontWeight::BOLD)
-                                        .text_color(theme::text_primary())
+                                        .text_color(if title_h > 0.3 {
+                                            accent
+                                        } else {
+                                            theme::text_primary()
+                                        })
+                                        .on_hover(cx.listener(
+                                            move |this, hovered, window, cx| {
+                                                this.set_hover(title_hk, *hovered, window, cx);
+                                            },
+                                        ))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.open_album_for_track(
+                                                track_for_album.clone(),
+                                                cx,
+                                            );
+                                        }))
                                         .child(track.title.clone()),
                                 )
                                 .child(
                                     div()
+                                        .id("np-track-artist")
+                                        .cursor_pointer()
                                         .text_base()
-                                        .text_color(theme::text_secondary())
+                                        .text_color(if artist_h > 0.3 {
+                                            theme::text_primary()
+                                        } else {
+                                            theme::text_secondary()
+                                        })
+                                        .on_hover(cx.listener(
+                                            move |this, hovered, window, cx| {
+                                                this.set_hover(artist_hk, *hovered, window, cx);
+                                            },
+                                        ))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.open_artist_for_track(
+                                                track_for_artist.clone(),
+                                                cx,
+                                            );
+                                        }))
                                         .child(track.artist_names()),
-                                ),
+                                )
+                                .when_some(album_label, |col, alb| {
+                                    let tr = track.clone();
+                                    col.child(
+                                        div()
+                                            .id("np-album-pill")
+                                            .mt(px(2.0))
+                                            .cursor_pointer()
+                                            .text_xs()
+                                            .text_color(theme::text_muted())
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.open_album_for_track(tr.clone(), cx);
+                                            }))
+                                            .child(format!("Альбом: {alb}")),
+                                    )
+                                }),
                         )
                         .child(
                             div()

@@ -1,8 +1,8 @@
 use crate::models::{
-    parse_lyrics_lines, AuthSession, DailyMixItem, DailyMixesResponse, LikedTracksPage,
-    LyricLine, LyricsSearchResponse, PlaylistsResponse, PopularTracksResponse,
-    ResolvedRelayStream, SearchResponse, Track, UserPlaylist, UserPlaylistDetailsResponse,
-    WaveResponse,
+    parse_lyrics_lines, AlbumDetails, ArtistDetails, AuthSession, DailyMixItem, DailyMixesResponse,
+    LikedTracksPage, LyricLine, LyricsSearchResponse, PlaylistsResponse, PopularTracksResponse,
+    ResolvedRelayStream, SearchBundle, SearchResponse, Track, UserPlaylist,
+    UserPlaylistDetailsResponse, WaveResponse,
 };
 use crate::storage;
 use reqwest::Client;
@@ -201,18 +201,106 @@ impl LinerApi {
         Ok(resp.items)
     }
 
-    pub async fn search_tracks(&self, query: &str) -> Result<Vec<Track>, String> {
+    pub async fn search_catalog(&self, query: &str) -> Result<SearchBundle, String> {
         let resp: SearchResponse = self
             .get_json(&format!(
                 "/v1/catalog/search?q={}&type=all",
                 url_encode(query)
             ))
             .await?;
-        Ok(resp
+        let mut bundle = SearchBundle::default();
+        for item in resp.items {
+            match item.item_type.as_str() {
+                "artist" => {
+                    if let Some(a) = item.into_artist() {
+                        bundle.artists.push(a);
+                    }
+                }
+                "album" => {
+                    if let Some(al) = item.into_album() {
+                        bundle.albums.push(al);
+                    }
+                }
+                "track" => {
+                    if let Some(t) = item.into_track() {
+                        bundle.tracks.push(t);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(bundle)
+    }
+
+    pub async fn search_tracks(&self, query: &str) -> Result<Vec<Track>, String> {
+        Ok(self.search_catalog(query).await?.tracks)
+    }
+
+    pub async fn get_artist(&self, artist_id: &str) -> Result<ArtistDetails, String> {
+        self.get_json(&format!("/v1/catalog/artists/{}", url_encode(artist_id)))
+            .await
+    }
+
+    pub async fn get_album(&self, album_id: &str) -> Result<AlbumDetails, String> {
+        self.get_json(&format!("/v1/catalog/albums/{}", url_encode(album_id)))
+            .await
+    }
+
+    pub async fn resolve_artist_id(&self, name: &str) -> Result<String, String> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err("Пустое имя артиста".to_string());
+        }
+        let resp: SearchResponse = self
+            .get_json(&format!(
+                "/v1/catalog/search?q={}&type=artist",
+                url_encode(trimmed)
+            ))
+            .await?;
+        let artists: Vec<_> = resp
             .items
             .into_iter()
-            .filter_map(|i| i.into_track())
-            .collect())
+            .filter_map(|i| i.into_artist())
+            .filter(|a| a.id != "unknown")
+            .collect();
+        let wanted = trimmed.to_lowercase();
+        let picked = artists
+            .iter()
+            .find(|a| a.name.trim().to_lowercase() == wanted)
+            .or_else(|| artists.first())
+            .cloned()
+            .ok_or_else(|| format!("Артист «{trimmed}» не найден"))?;
+        Ok(picked.id)
+    }
+
+    pub async fn resolve_album_id(&self, title: &str, artist: &str) -> Result<String, String> {
+        let query = if artist.trim().is_empty() || artist == "Неизвестный артист" {
+            title.trim().to_string()
+        } else {
+            format!("{} {}", title.trim(), artist.trim())
+        };
+        if query.is_empty() {
+            return Err("Недостаточно данных для поиска альбома".to_string());
+        }
+        let resp: SearchResponse = self
+            .get_json(&format!(
+                "/v1/catalog/search?q={}&type=album",
+                url_encode(&query)
+            ))
+            .await?;
+        let albums: Vec<_> = resp
+            .items
+            .into_iter()
+            .filter_map(|i| i.into_album())
+            .collect();
+        let wanted = title.trim().to_lowercase();
+        let picked = albums
+            .iter()
+            .find(|a| a.title.trim().to_lowercase() == wanted)
+            .or_else(|| albums.first())
+            .cloned()
+            .ok_or_else(|| format!("Альбом для «{}» не найден", title.trim()))?;
+        Ok(picked.id)
     }
 
     pub async fn list_liked_tracks(&self) -> Result<Vec<Track>, String> {

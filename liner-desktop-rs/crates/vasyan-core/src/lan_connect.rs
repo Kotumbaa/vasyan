@@ -82,6 +82,7 @@ impl LanTrackPayload {
             id: self.id,
             title: self.title,
             artists,
+            album: None,
             duration_ms: self.duration_ms,
             cover,
         }

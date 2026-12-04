@@ -2,7 +2,7 @@ use crate::app::VasyanApp;
 use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::components::{self, TrackClickAction};
-use gpui::{AnyElement, Context, div, prelude::*, px};
+use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let accent = theme::rgb_f32(app.accent_rgb, 1.0);
@@ -88,6 +88,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .when(
                     !app.search_loading
                         && app.search_results.is_empty()
+                        && app.search_artists.is_empty()
+                        && app.search_albums.is_empty()
                         && app.search_error.is_none(),
                     |el| {
                         el.child(
@@ -95,7 +97,177 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 .py_8()
                                 .text_sm()
                                 .text_color(theme::text_muted())
-                                .child("Введите название трека или имя артиста и нажмите Enter"),
+                                .child("Введите название трека, альбома или артиста и нажмите Enter"),
+                        )
+                    },
+                )
+                .when(!app.search_artists.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .mb_3()
+                            .flex()
+                            .flex_col()
+                            .gap_2p5()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(theme::text_primary())
+                                    .child("Исполнители"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_3()
+                                    .children(app.search_artists.iter().enumerate().map(|(idx, artist)| {
+                                        let aid = artist.id.clone();
+                                        let name = artist.name.clone();
+                                        let cover_url =
+                                            artist.cover.as_ref().and_then(|c| c.url.clone());
+                                        let cover = cover_url
+                                            .as_deref()
+                                            .and_then(|u| app.cover_for_url(u));
+                                        let hk = motion::hover_key_indexed("search-artist", idx);
+                                        let h = app.hover_val(hk);
+                                        let name_click = name.clone();
+                                        div()
+                                            .id(SharedString::from(format!("search-artist-{idx}")))
+                                            .w(px(142.0))
+                                            .p_2p5()
+                                            .rounded_2xl()
+                                            .bg(theme::hex_alpha(0xFFFFFF, 0.03 + 0.07 * h))
+                                            .active(|s| s.opacity(0.84))
+                                            .cursor_pointer()
+                                            .flex()
+                                            .flex_col()
+                                            .items_center()
+                                            .gap_2()
+                                            .on_hover(cx.listener(
+                                                move |this, hovered, window, cx| {
+                                                    this.set_hover(hk, *hovered, window, cx);
+                                                },
+                                            ))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.open_artist_by_id(
+                                                    aid.clone(),
+                                                    name_click.clone(),
+                                                    cover_url.clone(),
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(components::render_cover(cover, 108.0, 54.0))
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .text_center()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(theme::text_primary())
+                                                    .line_clamp(1)
+                                                    .child(name),
+                                            )
+                                    })),
+                            ),
+                    )
+                })
+                .when(!app.search_albums.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .mb_3()
+                            .flex()
+                            .flex_col()
+                            .gap_2p5()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(theme::text_primary())
+                                    .child("Альбомы"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_3()
+                                    .children(app.search_albums.iter().enumerate().map(|(idx, album)| {
+                                        let al_id = album.id.clone();
+                                        let title = album.title.clone();
+                                        let cover_url =
+                                            album.cover.as_ref().and_then(|c| c.url.clone());
+                                        let cover = cover_url
+                                            .as_deref()
+                                            .and_then(|u| app.cover_for_url(u));
+                                        let sub = match album.year {
+                                            Some(y) if y > 0 => {
+                                                format!("{} · {}", album.artist_names(), y)
+                                            }
+                                            _ => album.artist_names(),
+                                        };
+                                        let hk = motion::hover_key_indexed("search-album", idx);
+                                        let h = app.hover_val(hk);
+                                        let title_click = title.clone();
+                                        div()
+                                            .id(SharedString::from(format!("search-album-{idx}")))
+                                            .w(px(156.0))
+                                            .p_2p5()
+                                            .rounded_2xl()
+                                            .bg(theme::hex_alpha(0xFFFFFF, 0.03 + 0.07 * h))
+                                            .active(|s| s.opacity(0.84))
+                                            .cursor_pointer()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_2()
+                                            .on_hover(cx.listener(
+                                                move |this, hovered, window, cx| {
+                                                    this.set_hover(hk, *hovered, window, cx);
+                                                },
+                                            ))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.open_album_by_id(
+                                                    al_id.clone(),
+                                                    title_click.clone(),
+                                                    cover_url.clone(),
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(components::render_cover(cover, 136.0, 12.0))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap(px(2.0))
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(theme::text_primary())
+                                                            .line_clamp(1)
+                                                            .child(title),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(theme::text_muted())
+                                                            .line_clamp(1)
+                                                            .child(sub),
+                                                    ),
+                                            )
+                                    })),
+                            ),
+                    )
+                })
+                .when(
+                    !app.search_results.is_empty()
+                        && (!app.search_artists.is_empty() || !app.search_albums.is_empty()),
+                    |el| {
+                        el.child(
+                            div()
+                                .mb_1()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(theme::text_primary())
+                                .child("Треки"),
                         )
                     },
                 )

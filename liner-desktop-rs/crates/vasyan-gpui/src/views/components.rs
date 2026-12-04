@@ -18,6 +18,7 @@ pub enum TrackClickAction {
     PlayPlaylist(usize),
     PlaySearch(usize),
     PlayMix(usize, usize),
+    PlayDetail(usize),
 }
 
 pub fn titlebar_controls(
@@ -183,6 +184,25 @@ pub fn render_track_row(
     let like_id = format!("{row_id}-like");
     let like_hk = motion::hover_key(&like_id);
     let like_h = app.hover_val(like_hk);
+    let artist_link_id = format!("{row_id}-artist");
+    let artist_hk = motion::hover_key(&artist_link_id);
+    let artist_h = app.hover_val(artist_hk);
+    let album_link_id = format!("{row_id}-album");
+    let album_hk = motion::hover_key(&album_link_id);
+    let album_h = app.hover_val(album_hk);
+
+    let primary_artist = track.artists.first().cloned();
+    let artist_display = track.artist_names();
+    let artist_clickable = primary_artist
+        .as_ref()
+        .map(|a| !a.name.trim().is_empty())
+        .unwrap_or(false);
+    let album_info = track
+        .album
+        .as_ref()
+        .filter(|a| !a.id.is_empty() && a.id != "unknown" && !a.title.trim().is_empty())
+        .cloned();
+    let album_cover_hint = track.cover.as_ref().and_then(|c| c.url.clone());
 
     let row_bg = if is_active {
         accent.opacity(0.18 + 0.08 * row_h)
@@ -239,10 +259,86 @@ pub fn render_track_row(
                 )
                 .child(
                     div()
-                        .text_xs()
-                        .text_color(theme::text_secondary())
-                        .line_clamp(1)
-                        .child(track.artist_names()),
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .child(if artist_clickable {
+                            let a = primary_artist.unwrap();
+                            let a_id = a.id;
+                            let a_name = a.name;
+                            div()
+                                .id(SharedString::from(artist_link_id))
+                                .min_w_0()
+                                .cursor_pointer()
+                                .text_xs()
+                                .text_color(if artist_h > 0.35 {
+                                    theme::text_primary()
+                                } else {
+                                    theme::text_secondary()
+                                })
+                                .line_clamp(1)
+                                .on_hover(cx.listener(move |this, hovered, window, cx| {
+                                    this.set_hover(artist_hk, *hovered, window, cx);
+                                }))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.open_artist_for_ref(a_id.clone(), a_name.clone(), cx);
+                                }))
+                                .child(artist_display)
+                                .into_any_element()
+                        } else {
+                            div()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(theme::text_secondary())
+                                .line_clamp(1)
+                                .child(artist_display)
+                                .into_any_element()
+                        })
+                        .when_some(album_info, |row, alb| {
+                            let alb_id = alb.id;
+                            let alb_title = alb.title.clone();
+                            let cover_hint = album_cover_hint.clone();
+                            row.child(
+                                div()
+                                    .flex_none()
+                                    .text_xs()
+                                    .text_color(theme::text_muted())
+                                    .child("·"),
+                            )
+                            .child(
+                                div()
+                                    .id(SharedString::from(album_link_id))
+                                    .min_w_0()
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .text_color(if album_h > 0.35 {
+                                        theme::text_primary()
+                                    } else {
+                                        theme::text_muted()
+                                    })
+                                    .line_clamp(1)
+                                    .on_hover(cx.listener(move |this, hovered, window, cx| {
+                                        this.set_hover(album_hk, *hovered, window, cx);
+                                    }))
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.open_album_by_id(
+                                            alb_id.clone(),
+                                            alb_title.clone(),
+                                            cover_hint.clone(),
+                                            cx,
+                                        );
+                                    }))
+                                    .child(alb.title),
+                            )
+                        }),
                 ),
         )
         .child(
