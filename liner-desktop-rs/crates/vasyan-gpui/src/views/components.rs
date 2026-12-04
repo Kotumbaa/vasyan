@@ -12,7 +12,6 @@ use vasyan_core::models::Track;
 
 #[derive(Clone, Copy)]
 pub enum TrackClickAction {
-    PlayIndexInQueue(usize),
     PlayPopular(usize),
     PlayLiked(usize),
     PlayPlaylist(usize),

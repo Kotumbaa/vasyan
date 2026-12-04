@@ -49,6 +49,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let bar_bottom_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.40);
 
     div()
+        .id("player-bar")
+        .occlude()
         .w_full()
         .h(px(84.0))
         .flex_none()

@@ -183,37 +183,41 @@ fn render_loaded_artist(
         .child(
             div()
                 .w_full()
-                .p_6()
+                .px_6()
+                .py_7()
                 .rounded_2xl()
                 .bg(theme::hex_alpha(0xFFFFFF, 0.04))
                 .flex()
+                .flex_col()
                 .items_center()
-                .gap_6()
+                .gap_4()
                 .child(
                     div()
-                        .w(px(152.0))
-                        .h(px(152.0))
+                        .w(px(180.0))
+                        .h(px(180.0))
                         .flex_none()
-                        .rounded(px(76.0))
+                        .rounded(px(90.0))
                         .shadow(vec![BoxShadow {
-                            color: theme::hex_alpha(0x000000, 0.42),
-                            offset: point(px(0.0), px(12.0)),
-                            blur_radius: px(28.0),
+                            color: theme::hex_alpha(0x000000, 0.45),
+                            offset: point(px(0.0), px(14.0)),
+                            blur_radius: px(34.0),
                             spread_radius: px(0.0),
                         }])
-                        .child(components::render_cover(cover, 152.0, 76.0)),
+                        .child(components::render_cover(cover, 180.0, 90.0)),
                 )
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
+                        .w_full()
+                        .max_w(px(680.0))
                         .flex()
                         .flex_col()
-                        .gap_2p5()
+                        .items_center()
+                        .gap_2()
                         .child(
                             div()
                                 .flex()
                                 .items_center()
+                                .justify_center()
                                 .gap_2()
                                 .child(
                                     div()
@@ -225,14 +229,30 @@ fn render_loaded_artist(
                                 .when(artist.verified, |el| {
                                     el.child(
                                         div()
-                                            .px_2()
-                                            .py(px(2.0))
-                                            .rounded_full()
-                                            .bg(theme::hex_alpha(0x1D9BF0, 0.22))
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(theme::hex_alpha(0x7CC8FF, 1.0))
-                                            .child("Подтверждён"),
+                                            .w(px(22.0))
+                                            .h(px(22.0))
+                                            .relative()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(icons::icon(
+                                                icons::VERIFIED_SEAL,
+                                                22.0,
+                                                theme::hex_alpha(0x1D9BF0, 1.0),
+                                            ))
+                                            .child(
+                                                div()
+                                                    .absolute()
+                                                    .inset_0()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(icons::icon(
+                                                        icons::CHECK,
+                                                        13.0,
+                                                        theme::hex_alpha(0xFFFFFF, 1.0),
+                                                    )),
+                                            ),
                                     )
                                 }),
                         )
@@ -254,11 +274,14 @@ fn render_loaded_artist(
                             };
                             el.child(
                                 div()
+                                    .w_full()
                                     .flex()
                                     .flex_col()
+                                    .items_center()
                                     .gap_1()
                                     .child(
                                         div()
+                                            .text_center()
                                             .text_xs()
                                             .text_color(theme::text_muted())
                                             .child(preview),
@@ -294,9 +317,10 @@ fn render_loaded_artist(
                         .when(has_tracks, |el| {
                             el.child(
                                 div()
-                                    .mt_1()
+                                    .mt_2()
                                     .flex()
                                     .items_center()
+                                    .justify_center()
                                     .gap_2p5()
                                     .child(
                                         div()

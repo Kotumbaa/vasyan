@@ -9,6 +9,7 @@ pub struct SimpleInput {
     pub value: String,
     pub placeholder: SharedString,
     pub masked: bool,
+    pub transparent_bg: bool,
     on_submit: Option<Box<dyn Fn(&str, &mut Window, &mut Context<Self>) + 'static>>,
     on_change: Option<Box<dyn Fn(&str, &mut Window, &mut Context<Self>) + 'static>>,
 }
@@ -24,9 +25,15 @@ impl SimpleInput {
             value: String::new(),
             placeholder: placeholder.into(),
             masked,
+            transparent_bg: false,
             on_submit: None,
             on_change: None,
         }
+    }
+
+    pub fn with_transparent_bg(mut self) -> Self {
+        self.transparent_bg = true;
+        self
     }
 
     pub fn on_submit(
@@ -153,7 +160,9 @@ impl Render for SimpleInput {
             self.value.clone()
         };
 
-        let bg: Hsla = if focused {
+        let bg: Hsla = if self.transparent_bg {
+            theme::hex_alpha(0x000000, 0.0)
+        } else if focused {
             theme::surface_elevated(0.88)
         } else {
             theme::surface_glass(0.75)
@@ -170,9 +179,9 @@ impl Render for SimpleInput {
                 }),
             )
             .w_full()
-            .h(px(42.0))
-            .px_4()
-            .rounded_xl()
+            .h(px(if self.transparent_bg { 40.0 } else { 42.0 }))
+            .px(px(if self.transparent_bg { 6.0 } else { 16.0 }))
+            .rounded(px(if self.transparent_bg { 20.0 } else { 12.0 }))
             .bg(bg)
             .flex()
             .items_center()

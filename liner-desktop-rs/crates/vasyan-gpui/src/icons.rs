@@ -28,6 +28,8 @@ pub const WIN_MIN: &str = "icons/win_min.svg";
 pub const WIN_MAX: &str = "icons/win_max.svg";
 pub const WIN_RESTORE: &str = "icons/win_restore.svg";
 pub const WIN_CLOSE: &str = "icons/win_close.svg";
+pub const VERIFIED_SEAL: &str = "icons/verified_seal.svg";
+pub const CHECK: &str = "icons/check.svg";
 
 pub struct IconAssets;
 
@@ -60,6 +62,8 @@ impl AssetSource for IconAssets {
             WIN_MAX => Some(br#"<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="6.5" y="6.5" width="11" height="11" rx="1.8" stroke="white" stroke-width="1.7"/></svg>"#),
             WIN_RESTORE => Some(br#"<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="5.5" y="8.5" width="9.5" height="9.5" rx="1.5" stroke="white" stroke-width="1.6"/><path d="M9 8.5V7C9 6.17 9.67 5.5 10.5 5.5H17C17.83 5.5 18.5 6.17 18.5 7V13.5C18.5 14.33 17.83 15 17 15H15" stroke="white" stroke-width="1.6" stroke-linecap="round"/></svg>"#),
             WIN_CLOSE => Some(br#"<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M7 7L17 17M17 7L7 17" stroke="white" stroke-width="1.8" stroke-linecap="round"/></svg>"#),
+            VERIFIED_SEAL => Some(br#"<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M10.007 2.104C8.605 1.65 7.082 2.281 6.412 3.593L5.606 5.17C5.51 5.358 5.358 5.51 5.17 5.606L3.593 6.412C2.281 7.082 1.65 8.605 2.104 10.007L2.649 11.692C2.714 11.892 2.714 12.108 2.649 12.308L2.104 13.993C1.65 15.395 2.281 16.918 3.593 17.588L5.17 18.394C5.358 18.49 5.51 18.642 5.606 18.83L6.412 20.407C7.082 21.719 8.605 22.35 10.007 21.896L11.692 21.351C11.892 21.286 12.108 21.286 12.308 21.351L13.993 21.896C15.395 22.35 16.918 21.719 17.588 20.407L18.394 18.83C18.49 18.642 18.642 18.49 18.83 18.394L20.407 17.588C21.719 16.918 22.35 15.395 21.896 13.993L21.351 12.308C21.286 12.108 21.286 11.892 21.351 11.692L21.896 10.007C22.35 8.605 21.719 7.082 20.407 6.412L18.83 5.606C18.642 5.51 18.49 5.358 18.394 5.17L17.588 3.593C16.918 2.281 15.395 1.65 13.993 2.104L12.308 2.649C12.108 2.714 11.892 2.714 11.692 2.649L10.007 2.104Z" fill="white"/></svg>"#),
+            CHECK => Some(br#"<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M6.5 12.2L10.2 15.9L17.6 8.3" stroke="white" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"#),
             _ => None,
         };
         Ok(bytes.map(Cow::Borrowed))

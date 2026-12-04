@@ -231,13 +231,13 @@ impl VasyanApp {
 
         let weak_for_search = cx.entity().downgrade();
         let search_input = cx.new(|cx| {
-            SimpleInput::new(cx, "Поиск треков и артистов...", false).on_submit(
-                move |q, _, cx| {
+            SimpleInput::new(cx, "Поиск треков, альбомов и артистов...", false)
+                .with_transparent_bg()
+                .on_submit(move |q, _, cx| {
                     let query = q.to_string();
                     let _ = weak_for_search
                         .update(cx, |app, cx| app.submit_search_query(query, cx));
-                },
-            )
+                })
         });
 
         let focus_handle = cx.focus_handle();
@@ -1596,9 +1596,6 @@ impl VasyanApp {
 
     pub fn handle_track_click(&mut self, action: TrackClickAction, cx: &mut Context<Self>) {
         match action {
-            TrackClickAction::PlayIndexInQueue(idx) => {
-                self.play_index(idx, cx);
-            }
             TrackClickAction::PlayPopular(idx) => {
                 self.play_list(self.popular.clone(), idx, cx);
             }
@@ -2322,9 +2319,9 @@ impl Render for VasyanApp {
         let q = self.queue_spring.value.clamp(0.0, 1.0);
         let show_queue = q > 0.005;
         let q_right = if self.reduced_motion {
-            0.0
+            8.0
         } else {
-            -288.0 * (1.0 - q)
+            8.0 - 340.0 * (1.0 - q)
         };
 
         let active_remote_for_render = self.active_lan_remote();
@@ -2414,6 +2411,7 @@ impl Render for VasyanApp {
                                 el.child(
                                     div()
                                         .id("now-playing-overlay")
+                                        .occlude()
                                         .absolute()
                                         .left_0()
                                         .right_0()
@@ -2465,11 +2463,12 @@ impl Render for VasyanApp {
                                 el.child(
                                     div()
                                         .id("queue-overlay")
+                                        .occlude()
                                         .absolute()
-                                        .top_0()
-                                        .bottom(px(104.0))
+                                        .top(px(8.0))
+                                        .bottom(px(102.0))
                                         .right(px(q_right))
-                                        .w(px(280.0))
+                                        .w(px(320.0))
                                         .opacity(q)
                                         .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                             cx.stop_propagation()
@@ -2499,6 +2498,7 @@ impl Render for VasyanApp {
                                 el.child(
                                     div()
                                         .id("lan-connect-banner")
+                                        .occlude()
                                         .absolute()
                                         .bottom(px(100.0))
                                         .left(px(76.0))

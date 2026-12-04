@@ -60,6 +60,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
 
     // Liquid Glass pill body
     let glass_pill = div()
+        .id("sidebar-glass-pill")
+        .occlude()
         .w(px(56.0))
         .rounded(px(28.0))
         .relative()
