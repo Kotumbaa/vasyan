@@ -53,7 +53,6 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
     let left_col_w = if is_wide { 390.0 } else { 290.0 };
 
     let back_hk = motion::hover_key("np-back-btn");
-    let back_h = app.hover_val(back_hk);
     let like_hk = motion::hover_key("np-like-btn");
     let like_h = app.hover_val(like_hk);
     let title_hk = motion::hover_key("np-title-btn");
@@ -81,31 +80,23 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(
-                    div()
-                        .id("np-back-btn")
-                        .px_3p5()
-                        .h(px(34.0))
-                        .rounded_full()
-                        .bg(theme::hex_alpha(0xFFFFFF, 0.08 + 0.09 * back_h))
-                        .active(|s| s.opacity(0.78))
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .gap_1()
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(theme::text_primary())
-                        .on_hover(cx.listener(move |this, hovered, window, cx| {
-                            this.set_hover(back_hk, *hovered, window, cx);
-                        }))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.close_now_playing(cx);
-                        }))
-                        .child(icons::icon(icons::CHEVRON_LEFT, 14.0, theme::text_primary()))
-                        .child("Назад"),
-                )
+                .child(crate::views::components::render_glass_pill(
+                    crate::views::components::GlassPill {
+                        id: "np-back-btn".into(),
+                        label: "Назад".into(),
+                        icon: Some(icons::CHEVRON_LEFT),
+                        active: false,
+                        hover_key: back_hk,
+                        height: 34.0,
+                        px_pad: 14.0,
+                        text_sm: false,
+                        app,
+                    },
+                    cx,
+                    cx.listener(|this, _, _, cx| {
+                        this.close_now_playing(cx);
+                    }),
+                ))
                 .child(
                     div()
                         .text_base()

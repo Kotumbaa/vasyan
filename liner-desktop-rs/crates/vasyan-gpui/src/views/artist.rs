@@ -2,44 +2,35 @@ use crate::app::{DetailPageEntry, VasyanApp};
 use crate::icons;
 use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
-use crate::views::components::{self, TrackClickAction};
+use crate::views::components::{self, GlassPill, TrackClickAction};
 use gpui::{AnyElement, BoxShadow, Context, SharedString, div, point, prelude::*, px};
 use vasyan_core::models::ArtistDetails;
 
 pub fn render(app: &VasyanApp, entry: &DetailPageEntry, cx: &Context<VasyanApp>) -> AnyElement {
     let accent = theme::rgb_f32(app.accent_rgb, 1.0);
     let back_hk = motion::hover_key("artist-back-btn");
-    let back_h = app.hover_val(back_hk);
 
     let header = div()
         .flex()
         .items_center()
         .gap_3()
-        .child(
-            div()
-                .id("artist-back-btn")
-                .px_3p5()
-                .h(px(34.0))
-                .rounded_full()
-                .bg(theme::hex_alpha(0xFFFFFF, 0.08 + 0.09 * back_h))
-                .active(|s| s.opacity(0.78))
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap_1()
-                .text_xs()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(theme::text_primary())
-                .on_hover(cx.listener(move |this, hovered, window, cx| {
-                    this.set_hover(back_hk, *hovered, window, cx);
-                }))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.navigate_detail_back(cx);
-                }))
-                .child(icons::icon(icons::CHEVRON_LEFT, 14.0, theme::text_primary()))
-                .child("Назад"),
-        )
+        .child(components::render_glass_pill(
+            GlassPill {
+                id: "artist-back-btn".into(),
+                label: "Назад".into(),
+                icon: Some(icons::CHEVRON_LEFT),
+                active: false,
+                hover_key: back_hk,
+                height: 34.0,
+                px_pad: 14.0,
+                text_sm: false,
+                app,
+            },
+            cx,
+            cx.listener(|this, _, _, cx| {
+                this.navigate_detail_back(cx);
+            }),
+        ))
         .child(
             div()
                 .text_sm()
@@ -138,9 +129,7 @@ fn render_loaded_artist(
     let play_hk = motion::hover_key("artist-play-btn");
     let play_h = app.hover_val(play_hk);
     let shuf_hk = motion::hover_key("artist-shuffle-btn");
-    let shuf_h = app.hover_val(shuf_hk);
     let show_all_hk = motion::hover_key("artist-show-all-btn");
-    let show_all_h = app.hover_val(show_all_hk);
     let bio_hk = motion::hover_key("artist-bio-btn");
     let bio_h = app.hover_val(bio_hk);
 
@@ -349,37 +338,23 @@ fn render_loaded_artist(
                                             .child(icons::icon(icons::PLAY, 14.0, theme::base_bg()))
                                             .child("Слушать"),
                                     )
-                                    .child(
-                                        div()
-                                            .id("artist-shuffle-play")
-                                            .px_4()
-                                            .h(px(38.0))
-                                            .rounded_full()
-                                            .bg(theme::hex_alpha(0xFFFFFF, 0.08 + 0.09 * shuf_h))
-                                            .active(|s| s.opacity(0.78))
-                                            .cursor_pointer()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .gap_2()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(theme::text_primary())
-                                            .on_hover(cx.listener(
-                                                move |this, hovered, window, cx| {
-                                                    this.set_hover(shuf_hk, *hovered, window, cx);
-                                                },
-                                            ))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.play_detail_collection(true, cx);
-                                            }))
-                                            .child(icons::icon(
-                                                icons::SHUFFLE,
-                                                14.0,
-                                                theme::text_primary(),
-                                            ))
-                                            .child("Перемешать"),
-                                    ),
+                                    .child(components::render_glass_pill(
+                                        GlassPill {
+                                            id: "artist-shuffle-play".into(),
+                                            label: "Перемешать".into(),
+                                            icon: Some(icons::SHUFFLE),
+                                            active: false,
+                                            hover_key: shuf_hk,
+                                            height: 38.0,
+                                            px_pad: 16.0,
+                                            text_sm: false,
+                                            app,
+                                        },
+                                        cx,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.play_detail_collection(true, cx);
+                                        }),
+                                    )),
                             )
                         }),
                 ),
@@ -402,29 +377,28 @@ fn render_loaded_artist(
                                 .child("Популярные треки"),
                         )
                         .when(artist.tracks.len() > 5, |el| {
-                            el.child(
-                                div()
-                                    .id("artist-show-all")
-                                    .px_3()
-                                    .py_1()
-                                    .rounded_full()
-                                    .bg(theme::hex_alpha(0xFFFFFF, 0.06 + 0.08 * show_all_h))
-                                    .cursor_pointer()
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(theme::text_secondary())
-                                    .on_hover(cx.listener(move |this, hovered, window, cx| {
-                                        this.set_hover(show_all_hk, *hovered, window, cx);
-                                    }))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.toggle_detail_show_all_tracks(cx);
-                                    }))
-                                    .child(if show_all_tracks {
+                            el.child(components::render_glass_pill(
+                                GlassPill {
+                                    id: "artist-show-all".into(),
+                                    label: if show_all_tracks {
                                         "Свернуть"
                                     } else {
                                         "Показать все"
-                                    }),
-                            )
+                                    }
+                                    .into(),
+                                    icon: None,
+                                    active: false,
+                                    hover_key: show_all_hk,
+                                    height: 28.0,
+                                    px_pad: 12.0,
+                                    text_sm: false,
+                                    app,
+                                },
+                                cx,
+                                cx.listener(|this, _, _, cx| {
+                                    this.toggle_detail_show_all_tracks(cx);
+                                }),
+                            ))
                         }),
                 )
                 .when(artist.tracks.is_empty(), |el| {

@@ -4,8 +4,9 @@ use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
 use crate::win32_window;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, Hsla, MouseButton, ObjectFit, RenderImage,
-    SharedString, Window, div, img, prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, BoxShadow, Context, Hsla, MouseButton, ObjectFit,
+    RenderImage, SharedString, Window, div, img, linear_color_stop, linear_gradient, point,
+    prelude::*, px,
 };
 use std::sync::Arc;
 use vasyan_core::models::Track;
@@ -408,5 +409,209 @@ pub fn render_track_row(
                     )
                 }),
         )
+        .into_any_element()
+}
+
+/// Configuration for [`render_glass_pill`].
+pub struct GlassPill<'a> {
+    pub id: SharedString,
+    pub label: SharedString,
+    pub icon: Option<&'static str>,
+    pub active: bool,
+    pub hover_key: u64,
+    pub height: f32,
+    pub px_pad: f32,
+    pub text_sm: bool,
+    pub app: &'a VasyanApp,
+}
+
+/// Wraps `content` inside a frosted Liquid Glass panel tinted by the current artwork.
+pub fn liquid_glass_panel(app: &VasyanApp, radius: f32, content: impl IntoElement) -> gpui::Div {
+    let tint_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.56);
+    let top_rgb = theme::blend_rgb(tint_rgb, app.accent_rgb, 0.12);
+    let bottom_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.40);
+
+    div()
+        .w_full()
+        .rounded(px(radius))
+        .relative()
+        .overflow_hidden()
+        .border_1()
+        .border_color(theme::hex_alpha(0xFFFFFF, 0.14))
+        .shadow(vec![
+            BoxShadow {
+                color: theme::hex_alpha(0x000000, 0.36),
+                offset: point(px(0.0), px(12.0)),
+                blur_radius: px(28.0),
+                spread_radius: px(0.0),
+            },
+            BoxShadow {
+                color: theme::hex_alpha(0x000000, 0.20),
+                offset: point(px(0.0), px(2.0)),
+                blur_radius: px(8.0),
+                spread_radius: px(0.0),
+            },
+        ])
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(radius))
+                .bg(gpui::backdrop_blur(theme::rgb_f32(tint_rgb, 0.34), 26.0)),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(radius))
+                .bg(linear_gradient(
+                    160.0,
+                    linear_color_stop(theme::rgb_f32(top_rgb, 0.18), 0.0),
+                    linear_color_stop(theme::rgb_f32(bottom_rgb, 0.32), 1.0),
+                )),
+        )
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(radius * 2.0))
+                .rounded_t(px(radius))
+                .bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.13), 0.0),
+                    linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 0.55),
+                )),
+        )
+        .child(div().relative().w_full().child(content))
+}
+
+/// Renders a pill-shaped (`rounded_full`) interactive button in the Liquid Glass style
+/// (backdrop blur, adaptive cover-tinted gradient sheen, top specular rim, and subtle border).
+pub fn render_glass_pill(
+    opts: GlassPill<'_>,
+    cx: &Context<VasyanApp>,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let app = opts.app;
+    let h = app.hover_val(opts.hover_key);
+    let accent = theme::rgb_f32(app.accent_rgb, 1.0);
+    let tint_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.54);
+    let top_rgb = theme::blend_rgb(tint_rgb, app.accent_rgb, if opts.active { 0.38 } else { 0.12 });
+    let bottom_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.38);
+
+    let blur_bg = if opts.active {
+        accent.opacity(0.32 + 0.10 * h)
+    } else {
+        theme::rgb_f32(tint_rgb, 0.28 + 0.10 * h)
+    };
+    let sheen_top = if opts.active {
+        accent.opacity(0.36 + 0.10 * h)
+    } else {
+        theme::rgb_f32(top_rgb, 0.16 + 0.08 * h)
+    };
+    let sheen_bottom = if opts.active {
+        theme::rgb_f32(top_rgb, 0.44)
+    } else {
+        theme::rgb_f32(bottom_rgb, 0.30 + 0.08 * h)
+    };
+    let specular_alpha = if opts.active {
+        0.24 + 0.06 * h
+    } else {
+        0.13 + 0.07 * h
+    };
+    let border_color = if opts.active {
+        theme::hex_alpha(0xFFFFFF, 0.24 + 0.08 * h)
+    } else {
+        theme::hex_alpha(0xFFFFFF, 0.14 + 0.09 * h)
+    };
+
+    let fg = if opts.active || opts.icon.is_some() || h > 0.4 {
+        theme::text_primary()
+    } else {
+        theme::text_secondary()
+    };
+
+    let mut label_row = div()
+        .relative()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_1p5()
+        .font_family(FONT_FAMILY)
+        .font_weight(if opts.active {
+            gpui::FontWeight::SEMIBOLD
+        } else {
+            gpui::FontWeight::MEDIUM
+        })
+        .text_color(fg);
+
+    if opts.text_sm {
+        label_row = label_row.text_sm();
+    } else {
+        label_row = label_row.text_xs();
+    }
+
+    if let Some(icon_path) = opts.icon {
+        label_row = label_row.child(icons::icon(icon_path, 14.0, fg));
+    }
+    label_row = label_row.child(opts.label);
+
+    let hk = opts.hover_key;
+    div()
+        .id(opts.id)
+        .h(px(opts.height))
+        .px(px(opts.px_pad))
+        .rounded_full()
+        .relative()
+        .overflow_hidden()
+        .border_1()
+        .border_color(border_color)
+        .shadow(vec![BoxShadow {
+            color: theme::hex_alpha(0x000000, 0.22),
+            offset: point(px(0.0), px(4.0)),
+            blur_radius: px(12.0),
+            spread_radius: px(0.0),
+        }])
+        .active(|s| s.opacity(0.78))
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_hover(cx.listener(move |this, hovered, window, cx| {
+            this.set_hover(hk, *hovered, window, cx);
+        }))
+        .on_click(on_click)
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded_full()
+                .bg(gpui::backdrop_blur(blur_bg, 20.0)),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded_full()
+                .bg(linear_gradient(
+                    170.0,
+                    linear_color_stop(sheen_top, 0.0),
+                    linear_color_stop(sheen_bottom, 1.0),
+                )),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded_full()
+                .bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(theme::hex_alpha(0xFFFFFF, specular_alpha), 0.0),
+                    linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 0.54),
+                )),
+        )
+        .child(label_row)
         .into_any_element()
 }

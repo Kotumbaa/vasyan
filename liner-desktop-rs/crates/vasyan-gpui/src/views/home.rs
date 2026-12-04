@@ -2,7 +2,7 @@ use crate::app::VasyanApp;
 use crate::icons;
 use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
-use crate::views::components::{self, TrackClickAction};
+use crate::views::components::{self, GlassPill, TrackClickAction};
 use gpui::{
     AnyElement, Context, ObjectFit, SharedString, div, img, linear_color_stop, linear_gradient,
     prelude::*, px,
@@ -122,38 +122,23 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                     let vibe_id = (*id).to_string();
                     let chip_id = format!("vibe-{id}");
                     let hk = motion::hover_key(&chip_id);
-                    let h = app.hover_val(hk);
-                    let bg = if active {
-                        accent.opacity(0.42 + 0.12 * h)
-                    } else {
-                        theme::hex_alpha(0xFFFFFF, 0.08 + 0.08 * h)
-                    };
-                    div()
-                        .id(SharedString::from(chip_id))
-                        .px_3p5()
-                        .py_1p5()
-                        .rounded_full()
-                        .bg(bg)
-                        .active(|s| s.opacity(0.78))
-                        .cursor_pointer()
-                        .text_xs()
-                        .font_weight(if active {
-                            gpui::FontWeight::SEMIBOLD
-                        } else {
-                            gpui::FontWeight::MEDIUM
-                        })
-                        .text_color(if active || h > 0.4 {
-                            theme::text_primary()
-                        } else {
-                            theme::text_secondary()
-                        })
-                        .on_hover(cx.listener(move |this, hovered, window, cx| {
-                            this.set_hover(hk, *hovered, window, cx);
-                        }))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                    components::render_glass_pill(
+                        GlassPill {
+                            id: SharedString::from(chip_id),
+                            label: SharedString::from(*label),
+                            icon: None,
+                            active,
+                            hover_key: hk,
+                            height: 32.0,
+                            px_pad: 14.0,
+                            text_sm: false,
+                            app,
+                        },
+                        cx,
+                        cx.listener(move |this, _, _, cx| {
                             this.set_wave_vibe(vibe_id.clone(), cx);
-                        }))
-                        .child(*label)
+                        }),
+                    )
                 })),
         );
 
@@ -382,13 +367,15 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
             .into_any_element()
     };
 
-    let popular_section = div()
+    let popular_inner = div()
         .w_full()
+        .p_5()
         .flex()
         .flex_col()
         .gap_3()
         .child(
             div()
+                .px_1()
                 .flex()
                 .items_center()
                 .gap_2()
@@ -404,6 +391,7 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
         .when(app.home_loading && app.popular.is_empty(), |el| {
             el.child(
                 div()
+                    .px_1()
                     .py_6()
                     .text_sm()
                     .text_color(theme::text_secondary())
@@ -423,6 +411,8 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
             )
         })
         .when(!app.popular.is_empty(), |el| el.child(popular_list));
+
+    let popular_section = components::liquid_glass_panel(app, 28.0, popular_inner);
 
     div()
         .id("home-scroll")

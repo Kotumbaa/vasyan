@@ -2,7 +2,7 @@ use crate::app::{LibraryTab, VasyanApp};
 use crate::icons;
 use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
-use crate::views::components::{self, TrackClickAction};
+use crate::views::components::{self, GlassPill, TrackClickAction};
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
@@ -17,7 +17,6 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
             "lib-tab-liked",
             "Понравившиеся",
             app.library_tab == LibraryTab::Liked,
-            accent,
             cx,
             cx.listener(|this, _, _, cx| {
                 this.set_library_tab(LibraryTab::Liked, cx);
@@ -28,7 +27,6 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
             "lib-tab-playlists",
             "Плейлисты",
             app.library_tab == LibraryTab::Playlists,
-            accent,
             cx,
             cx.listener(|this, _, _, cx| {
                 this.set_library_tab(LibraryTab::Playlists, cx);
@@ -84,7 +82,6 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
         LibraryTab::Playlists => {
             if let Some(pl) = &app.selected_playlist {
                 let back_hk = motion::hover_key("pl-back-btn");
-                let back_h = app.hover_val(back_hk);
                 div()
                     .flex_1()
                     .w_full()
@@ -96,33 +93,23 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             .flex()
                             .items_center()
                             .gap_3()
-                            .child(
-                                div()
-                                    .id("pl-back-btn")
-                                    .px_3()
-                                    .py_1p5()
-                                    .rounded_full()
-                                    .bg(theme::hex_alpha(0xFFFFFF, 0.08 + 0.10 * back_h))
-                                    .active(|s| s.opacity(0.78))
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .text_xs()
-                                    .text_color(theme::text_primary())
-                                    .on_hover(cx.listener(move |this, hovered, window, cx| {
-                                        this.set_hover(back_hk, *hovered, window, cx);
-                                    }))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.close_playlist(cx);
-                                    }))
-                                    .child(icons::icon(
-                                        icons::CHEVRON_LEFT,
-                                        14.0,
-                                        theme::text_primary(),
-                                    ))
-                                    .child("Назад"),
-                            )
+                            .child(components::render_glass_pill(
+                                GlassPill {
+                                    id: "pl-back-btn".into(),
+                                    label: "Назад".into(),
+                                    icon: Some(icons::CHEVRON_LEFT),
+                                    active: false,
+                                    hover_key: back_hk,
+                                    height: 32.0,
+                                    px_pad: 12.0,
+                                    text_sm: false,
+                                    app,
+                                },
+                                cx,
+                                cx.listener(|this, _, _, cx| {
+                                    this.close_playlist(cx);
+                                }),
+                            ))
                             .child(
                                 div()
                                     .text_base()
@@ -250,45 +237,28 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
         .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn tab_chip(
     app: &VasyanApp,
     id: &'static str,
     label: &'static str,
     active: bool,
-    accent: gpui::Hsla,
     cx: &Context<VasyanApp>,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
     let hk = motion::hover_key(id);
-    let h = app.hover_val(hk);
-    let bg = if active {
-        accent.opacity(0.28 + 0.10 * h)
-    } else {
-        theme::hex_alpha(0xFFFFFF, 0.06 + 0.08 * h)
-    };
-    div()
-        .id(id)
-        .px_4()
-        .h(px(34.0))
-        .rounded_full()
-        .bg(bg)
-        .active(|s| s.opacity(0.78))
-        .cursor_pointer()
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_sm()
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(if active || h > 0.4 {
-            theme::text_primary()
-        } else {
-            theme::text_secondary()
-        })
-        .on_hover(cx.listener(move |this, hovered, window, cx| {
-            this.set_hover(hk, *hovered, window, cx);
-        }))
-        .on_click(on_click)
-        .child(label)
-        .into_any_element()
+    components::render_glass_pill(
+        GlassPill {
+            id: id.into(),
+            label: label.into(),
+            icon: None,
+            active,
+            hover_key: hk,
+            height: 34.0,
+            px_pad: 16.0,
+            text_sm: true,
+            app,
+        },
+        cx,
+        on_click,
+    )
 }
