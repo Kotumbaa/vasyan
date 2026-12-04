@@ -55,6 +55,13 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let logout_y = 344.0 + (visible_playlists.len() as f32) * 46.0;
     track_tip(logout_y, "Выйти".to_string(), app.hover_val(motion::hover_key("nav-logout")));
 
+    let glass_top_rgb = theme::blend_rgb(
+        theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.75),
+        app.accent_rgb,
+        0.14,
+    );
+    let glass_bottom_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.45);
+
     // Liquid Glass pill body
     let glass_pill = div()
         .w(px(56.0))
@@ -84,19 +91,21 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                     .absolute()
                     .inset_0()
                     .size_full()
+                    .rounded(px(28.0))
                     .object_fit(ObjectFit::Cover)
                     .opacity(0.42),
             )
         })
-        // Layer 2: Tinted Liquid Glass gradient body
+        // Layer 2: Tinted Liquid Glass gradient body adapting to cover art ambient colors
         .child(
             div()
                 .absolute()
                 .inset_0()
+                .rounded(px(28.0))
                 .bg(linear_gradient(
                     160.0,
-                    linear_color_stop(theme::hex_alpha(0x2A3042, 0.72), 0.0),
-                    linear_color_stop(theme::hex_alpha(0x11141C, 0.82), 1.0),
+                    linear_color_stop(theme::rgb_f32(glass_top_rgb, 0.72), 0.0),
+                    linear_color_stop(theme::rgb_f32(glass_bottom_rgb, 0.82), 1.0),
                 )),
         )
         // Layer 3: Top specular light-catch rim + soft bottom reflection
@@ -107,6 +116,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .left_0()
                 .right_0()
                 .h(px(36.0))
+                .rounded_t(px(28.0))
                 .bg(linear_gradient(
                     180.0,
                     linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.16), 0.0),
@@ -120,6 +130,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .left_0()
                 .right_0()
                 .h(px(24.0))
+                .rounded_b(px(28.0))
                 .bg(linear_gradient(
                     0.0,
                     linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.07), 0.0),

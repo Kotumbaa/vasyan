@@ -80,6 +80,7 @@ fn extract_ambient_colors(img: &RgbaImage) -> ([f32; 3], [f32; 3]) {
     let pixel_count = (img.width() * img.height()) as usize;
 
     let mut total_weight = 0.0_f64;
+    let mut chromatic_count = 0_usize;
     let mut weighted_r = 0.0_f64;
     let mut weighted_g = 0.0_f64;
     let mut weighted_b = 0.0_f64;
@@ -97,6 +98,7 @@ fn extract_ambient_colors(img: &RgbaImage) -> ([f32; 3], [f32; 3]) {
 
         let (_, s, l) = rgb_to_hsl(r, g, b);
         if s > 0.15 && (0.12..0.88).contains(&l) {
+            chromatic_count += 1;
             let lightness_weight = 1.0 - (l - 0.5).abs() * 2.0;
             let w = (s as f64).powi(2) * (lightness_weight.max(0.1) as f64);
             total_weight += w;
@@ -106,13 +108,7 @@ fn extract_ambient_colors(img: &RgbaImage) -> ([f32; 3], [f32; 3]) {
         }
     }
 
-    let (base_r, base_g, base_b) = if total_weight > 0.0 {
-        (
-            (weighted_r / total_weight).round() as u8,
-            (weighted_g / total_weight).round() as u8,
-            (weighted_b / total_weight).round() as u8,
-        )
-    } else if pixel_count > 0 {
+    let (avg_r, avg_g, avg_b) = if pixel_count > 0 {
         (
             (total_r / pixel_count as u64) as u8,
             (total_g / pixel_count as u64) as u8,
@@ -122,9 +118,33 @@ fn extract_ambient_colors(img: &RgbaImage) -> ([f32; 3], [f32; 3]) {
         (168, 180, 210)
     };
 
+    let chromatic_ratio = if pixel_count > 0 {
+        chromatic_count as f32 / pixel_count as f32
+    } else {
+        0.0
+    };
+
+    // Monochrome / white / greyscale covers with <5% chromatic pixels stay clean neutral slate
+    // instead of amplifying faint warm JPEG artifacts or tiny details into a yellow tint.
+    if chromatic_ratio < 0.05 || total_weight <= 0.0 {
+        let (_, _, avg_l) = rgb_to_hsl(avg_r, avg_g, avg_b);
+        let backdrop_l = (0.16 + avg_l * 0.12).clamp(0.16, 0.28);
+        return (
+            hsl_to_rgb(220.0, 0.06, 0.84),
+            hsl_to_rgb(220.0, 0.05, backdrop_l),
+        );
+    }
+
+    let base_r = (weighted_r / total_weight).round() as u8;
+    let base_g = (weighted_g / total_weight).round() as u8;
+    let base_b = (weighted_b / total_weight).round() as u8;
+
+    let coverage = ((chromatic_ratio - 0.05) / 0.15).clamp(0.0, 1.0);
     let (h, s, _) = rgb_to_hsl(base_r, base_g, base_b);
-    let accent = hsl_to_rgb(h, s.clamp(0.35, 0.85), 0.70);
-    let backdrop = hsl_to_rgb(h, s.clamp(0.25, 0.55), 0.22);
+    let accent_s = (0.06 + (s.clamp(0.35, 0.85) - 0.06) * coverage).clamp(0.06, 0.85);
+    let backdrop_s = (0.05 + (s.clamp(0.25, 0.55) - 0.05) * coverage).clamp(0.05, 0.55);
+    let accent = hsl_to_rgb(h, accent_s, 0.70);
+    let backdrop = hsl_to_rgb(h, backdrop_s, 0.22);
     (accent, backdrop)
 }
 

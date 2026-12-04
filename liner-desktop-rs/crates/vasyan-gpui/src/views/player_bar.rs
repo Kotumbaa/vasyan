@@ -45,6 +45,12 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     });
 
     let blurred = app.current_blurred_cover();
+    let bar_top_rgb = theme::blend_rgb(
+        theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.72),
+        app.accent_rgb,
+        0.12,
+    );
+    let bar_bottom_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.42);
 
     div()
         .w_full()
@@ -67,6 +73,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                     .absolute()
                     .inset_0()
                     .size_full()
+                    .rounded(px(22.0))
                     .object_fit(ObjectFit::Cover)
                     .opacity(0.32),
             )
@@ -75,10 +82,11 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
             div()
                 .absolute()
                 .inset_0()
+                .rounded(px(22.0))
                 .bg(linear_gradient(
                     180.0,
-                    linear_color_stop(theme::hex_alpha(0x232836, 0.78), 0.0),
-                    linear_color_stop(theme::hex_alpha(0x11141C, 0.88), 1.0),
+                    linear_color_stop(theme::rgb_f32(bar_top_rgb, 0.78), 0.0),
+                    linear_color_stop(theme::rgb_f32(bar_bottom_rgb, 0.88), 1.0),
                 )),
         )
         .child(
@@ -88,6 +96,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .left_0()
                 .right_0()
                 .h(px(20.0))
+                .rounded_t(px(22.0))
                 .bg(linear_gradient(
                     180.0,
                     linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.10), 0.0),
