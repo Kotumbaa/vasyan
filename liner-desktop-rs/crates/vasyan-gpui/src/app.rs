@@ -141,6 +141,7 @@ pub struct VasyanApp {
     pub cover_blurred: HashMap<String, Arc<RenderImage>>,
     pub cover_loaded_at: HashMap<String, Instant>,
     pub cover_loading: HashSet<String>,
+    pub cover_failed: HashMap<String, u8>,
     pub cover_ambient: HashMap<String, ([f32; 3], [f32; 3])>,
     pub accent_rgb: [f32; 3],
     pub target_accent_rgb: [f32; 3],
@@ -269,6 +270,7 @@ impl VasyanApp {
             cover_blurred: HashMap::new(),
             cover_loaded_at: HashMap::new(),
             cover_loading: HashSet::new(),
+            cover_failed: HashMap::new(),
             cover_ambient: HashMap::new(),
             accent_rgb: DEFAULT_ACCENT,
             target_accent_rgb: DEFAULT_ACCENT,
@@ -637,37 +639,120 @@ impl VasyanApp {
     }
 
     fn enqueue_missing_covers(&mut self, cx: &mut Context<Self>) {
-        let mut urls = Vec::new();
-        for t in self
-            .queue
-            .iter()
-            .chain(self.popular.iter())
-            .chain(self.liked_tracks.iter())
-            .chain(self.playlist_tracks.iter())
-            .chain(self.search_results.iter())
-            .chain(self.mixes.iter().flat_map(|m| m.tracks.iter()))
+        const MAX_INFLIGHT_COVERS: usize = 8;
+        const MAX_COVER_RETRIES: u8 = 2;
+
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut urls: Vec<String> = Vec::new();
+        let cap = MAX_INFLIGHT_COVERS.saturating_sub(self.cover_loading.len());
+
+        let can_fetch = |url: &str| -> bool {
+            !url.is_empty()
+                && !self.cover_cache.contains_key(url)
+                && !self.cover_loading.contains(url)
+                && self.cover_failed.get(url).copied().unwrap_or(0) < MAX_COVER_RETRIES
+        };
+
+        // 1. Always prioritize the currently playing track immediately, even if cap == 0.
+        if let Some(url) = self
+            .current_track()
+            .and_then(|t| t.cover.as_ref())
+            .and_then(|c| c.url.as_deref())
         {
-            if let Some(url) = t.cover.as_ref().and_then(|c| c.url.as_ref()) {
-                if !url.is_empty()
-                    && !self.cover_cache.contains_key(url)
-                    && !self.cover_loading.contains(url)
-                {
-                    urls.push(url.clone());
-                    if urls.len() >= 28 {
-                        break;
+            if can_fetch(url) && seen.insert(url.to_string()) {
+                urls.push(url.to_string());
+            }
+        }
+
+        if urls.len() < cap {
+            // 2. Visible sidebar playlists.
+            for pl in self.playlists.iter().take(6) {
+                if urls.len() >= cap {
+                    break;
+                }
+                if let Some(url) = pl.cover_urls.first() {
+                    if can_fetch(url) && seen.insert(url.clone()) {
+                        urls.push(url.clone());
                     }
                 }
             }
         }
 
-        for pl in self.playlists.iter().take(6) {
-            if let Some(url) = pl.cover_urls.first() {
-                if !url.is_empty()
-                    && !self.cover_cache.contains_key(url)
-                    && !self.cover_loading.contains(url)
-                    && urls.len() < 32
-                {
-                    urls.push(url.clone());
+        let mut has_slots = urls.len() < cap;
+        let mut push_track = |t: &vasyan_core::models::Track| -> bool {
+            if urls.len() >= cap {
+                return false;
+            }
+            if let Some(url) = t.cover.as_ref().and_then(|c| c.url.as_deref()) {
+                if can_fetch(url) && seen.insert(url.to_string()) {
+                    urls.push(url.to_string());
+                }
+            }
+            urls.len() < cap
+        };
+
+        // 3. Active page tracks first.
+        if has_slots {
+            match self.page {
+                Page::Home => {
+                    for t in self
+                        .popular
+                        .iter()
+                        .chain(self.mixes.iter().flat_map(|m| m.tracks.iter()))
+                    {
+                        has_slots = push_track(t);
+                        if !has_slots {
+                            break;
+                        }
+                    }
+                }
+                Page::Search => {
+                    for t in &self.search_results {
+                        has_slots = push_track(t);
+                        if !has_slots {
+                            break;
+                        }
+                    }
+                }
+                Page::Library => {
+                    let tracks = if self.selected_playlist.is_some() {
+                        &self.playlist_tracks
+                    } else {
+                        &self.liked_tracks
+                    };
+                    for t in tracks {
+                        has_slots = push_track(t);
+                        if !has_slots {
+                            break;
+                        }
+                    }
+                }
+                Page::Settings => {
+                    let start = self.current_index.unwrap_or(0).min(self.queue.len());
+                    for t in self.queue[start..].iter().chain(self.queue[..start].iter()) {
+                        has_slots = push_track(t);
+                        if !has_slots {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. All remaining track lists until every missing cover is loaded.
+        if has_slots {
+            let start = self.current_index.unwrap_or(0).min(self.queue.len());
+            for t in self.queue[start..]
+                .iter()
+                .chain(self.queue[..start].iter())
+                .chain(self.popular.iter())
+                .chain(self.liked_tracks.iter())
+                .chain(self.playlist_tracks.iter())
+                .chain(self.search_results.iter())
+                .chain(self.mixes.iter().flat_map(|m| m.tracks.iter()))
+            {
+                if !push_track(t) {
+                    break;
                 }
             }
         }
@@ -676,19 +761,22 @@ impl VasyanApp {
             self.cover_loading.insert(url.clone());
             let api = self.api.clone();
             cx.spawn(async move |this, cx| {
-                let processed = runtime::run_tokio(async move {
-                    let bytes = api.fetch_image_bytes(&url).await.ok()?;
-                    tokio::task::spawn_blocking(move || process_cover_bytes(&bytes))
-                        .await
-                        .ok()
-                        .flatten()
-                        .map(|p| (url, p))
+                let (u, processed) = runtime::run_tokio(async move {
+                    let data = match api.fetch_image_bytes(&url).await {
+                        Ok(bytes) => tokio::task::spawn_blocking(move || process_cover_bytes(&bytes))
+                            .await
+                            .ok()
+                            .flatten(),
+                        Err(_) => None,
+                    };
+                    (url, data)
                 })
                 .await;
 
-                if let Some((u, p)) = processed {
-                    let _ = this.update(cx, |app, cx| {
-                        app.cover_loading.remove(&u);
+                let _ = this.update(cx, |app, cx| {
+                    app.cover_loading.remove(&u);
+                    if let Some(p) = processed {
+                        app.cover_failed.remove(&u);
                         if let Some(img) =
                             theme::rgba_to_render_image(p.rounded_rgba, COVER_SIZE, COVER_SIZE)
                         {
@@ -703,9 +791,13 @@ impl VasyanApp {
                         app.cover_ambient
                             .insert(u, (p.accent_rgb, p.backdrop_rgb));
                         app.sync_ambient();
-                        cx.notify();
-                    });
-                }
+                    } else {
+                        let count = app.cover_failed.entry(u).or_insert(0);
+                        *count = count.saturating_add(1);
+                    }
+                    app.enqueue_missing_covers(cx);
+                    cx.notify();
+                });
             })
             .detach();
         }
@@ -721,12 +813,14 @@ impl VasyanApp {
             self.now_playing_spring.set_target(0.0, self.reduced_motion);
             self.wake_ticker();
         }
+        self.enqueue_missing_covers(cx);
         cx.notify();
     }
 
     pub fn set_library_tab(&mut self, tab: LibraryTab, cx: &mut Context<Self>) {
         self.library_tab = tab;
         self.library_scroll.reset();
+        self.enqueue_missing_covers(cx);
         cx.notify();
     }
 
@@ -739,6 +833,7 @@ impl VasyanApp {
         self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
         self.library_scroll.reset();
         self.wake_ticker();
+        self.enqueue_missing_covers(cx);
         cx.notify();
     }
 
@@ -1053,6 +1148,7 @@ impl VasyanApp {
         self.lyrics_scroll.reset();
         self.track_anim_gen = self.track_anim_gen.wrapping_add(1);
         self.sync_ambient();
+        self.enqueue_missing_covers(cx);
         if self.now_playing_open {
             self.load_lyrics_for_current(cx);
         }
