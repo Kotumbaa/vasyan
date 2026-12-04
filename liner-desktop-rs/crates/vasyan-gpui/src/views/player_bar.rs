@@ -74,7 +74,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                     .inset_0()
                     .size_full()
                     .rounded(px(22.0))
-                    .object_fit(ObjectFit::Cover)
+                    .object_fit(ObjectFit::Fill)
                     .opacity(0.32),
             )
         })
@@ -95,12 +95,12 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .top_0()
                 .left_0()
                 .right_0()
-                .h(px(20.0))
+                .h(px(44.0))
                 .rounded_t(px(22.0))
                 .bg(linear_gradient(
                     180.0,
                     linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.10), 0.0),
-                    linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 1.0),
+                    linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 0.45),
                 )),
         )
         .child(

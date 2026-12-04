@@ -92,7 +92,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                     .inset_0()
                     .size_full()
                     .rounded(px(28.0))
-                    .object_fit(ObjectFit::Cover)
+                    .object_fit(ObjectFit::Fill)
                     .opacity(0.42),
             )
         })
@@ -109,18 +109,19 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 )),
         )
         // Layer 3: Top specular light-catch rim + soft bottom reflection
+        // Height >= 2 * radius (56px) so GPUI clamp_radii_for_quad_size preserves the full 28px corner radius
         .child(
             div()
                 .absolute()
                 .top_0()
                 .left_0()
                 .right_0()
-                .h(px(36.0))
+                .h(px(56.0))
                 .rounded_t(px(28.0))
                 .bg(linear_gradient(
                     180.0,
                     linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.16), 0.0),
-                    linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 1.0),
+                    linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 0.65),
                 )),
         )
         .child(
@@ -129,12 +130,12 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .bottom_0()
                 .left_0()
                 .right_0()
-                .h(px(24.0))
+                .h(px(56.0))
                 .rounded_b(px(28.0))
                 .bg(linear_gradient(
                     0.0,
                     linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.07), 0.0),
-                    linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 1.0),
+                    linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 0.45),
                 )),
         )
         // Layer 4: Foreground icons & mini covers (no text)
