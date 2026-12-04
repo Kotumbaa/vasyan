@@ -57,6 +57,7 @@ struct Library: View {
 
     var body: some View {
         tabs.id(account.uid)
+        .background { if active { PlaybackKeys(expanded: $expanded) } }
         .sheet(isPresented: $profile) { AccountPage() }
         .sheet(isPresented: $expanded) {
             if let song = lan.remoteSong { RemoteListening(song: song).preferredColorScheme(.dark) }
@@ -66,6 +67,8 @@ struct Library: View {
         .task(id: account.uid) {
             lan.disconnect()
             player.attach(account)
+            Offline.shared.account = account
+            player.lan = lan
             await account.reload()
         }
         .onChange(of: phase) { if phase != .active { player.save() } }
@@ -289,5 +292,46 @@ struct Search: View {
                     status = groups.isEmpty && songs.isEmpty ? "Ничего не найдено" : ""
                 } catch { if !Task.isCancelled { status = error.localizedDescription } }
             }
+    }
+}
+
+struct PlaybackKeys: View {
+    @Binding var expanded: Bool
+    @EnvironmentObject var player: Player
+    @EnvironmentObject var lan: Connect
+    @EnvironmentObject var account: Account
+    @ViewState private var previous = 1.0
+    private func change(_ delta: Double?) {
+        let remote = lan.remoteSong != nil
+        let level = remote ? lan.remote?.volume ?? 1 : player.level
+        let next = delta.map { min(1, max(0, level + $0)) } ?? (level > 0 ? 0 : previous)
+        if delta == nil && level > 0 { previous = level }
+        if remote { lan.command("setVolume", volume: next) } else { player.volume(next) }
+    }
+    private func seek(_ delta: Double) {
+        if lan.remoteSong != nil {
+            lan.command("seek", seconds: max(0, (lan.remote?.positionMs ?? 0)/1000 + delta))
+        } else { player.seek(player.time.seconds + delta) }
+    }
+    var body: some View {
+        Group {
+            Button("Пауза") { if lan.remoteSong != nil { lan.command("toggle") } else { player.toggle() } }
+                .keyboardShortcut(.space, modifiers: .control)
+            Button("Следующий") { if lan.remoteSong != nil { lan.command("next") } else { player.next() } }
+                .keyboardShortcut(.rightArrow, modifiers: .command)
+            Button("Предыдущий") { if lan.remoteSong != nil { lan.command("prev") } else { player.previous() } }
+                .keyboardShortcut(.leftArrow, modifiers: .command)
+            Button("Вперёд") { seek(10) }.keyboardShortcut(.rightArrow, modifiers: .option)
+            Button("Назад") { seek(-10) }.keyboardShortcut(.leftArrow, modifiers: .option)
+            Button("Громче") { change(0.1) }.keyboardShortcut(.upArrow, modifiers: .command)
+            Button("Тише") { change(-0.1) }.keyboardShortcut(.downArrow, modifiers: .command)
+            Button("Звук") { change(nil) }.keyboardShortcut("m")
+            Button("Плеер") { expanded.toggle() }.keyboardShortcut("f")
+            Button("В избранное") {
+                if let song = lan.remoteSong ?? player.track, !song.local, account.uid != nil {
+                    Task { await account.toggle(song) }
+                }
+            }.keyboardShortcut("l")
+        }.frame(width: 0, height: 0).clipped().accessibilityHidden(true)
     }
 }

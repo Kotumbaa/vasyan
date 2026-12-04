@@ -62,6 +62,8 @@ struct Shelf: View {
                         NavigationLink { History() } label: { shortcut("История", "clock") }
                         Divider()
                     }
+                    NavigationLink { OfflineMix() } label: { shortcut("Офлайн-микс", "wifi.slash") }
+                    Divider()
                     NavigationLink { ImportPage() } label: { shortcut("Импорт плейлиста", "square.and.arrow.down") }
                     Divider()
                     Button { files = true } label: { shortcut("Добавить из Файлов", "folder.badge.plus") }
@@ -206,7 +208,8 @@ struct OwnList: View {
     @ViewState private var entries: [Entry] = []
     @ViewState private var deleting = false
     @ViewState private var rename = false
-    @ViewState private var name = ""
+    @ViewState private var edited: CollectionItem?
+    @ViewState private var order = TrackOrder.original
     @ViewState private var title: String?
     @ViewState private var target: Entry?
     @ViewState private var filter = ""
@@ -224,13 +227,18 @@ struct OwnList: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 13) {
-                let shown = filter.isEmpty ? entries : entries.filter {
+                let matched = filter.isEmpty ? entries : entries.filter {
                     $0.track.title.localizedStandardContains(filter) || $0.track.artist.localizedStandardContains(filter)
                 }
                 if filter.isEmpty {
                     Mosaic(item: item, width: 208).shadow(color: .black.opacity(0.19), radius: 18, y: 9)
                         .frame(maxWidth: .infinity).padding(.vertical, 10)
                 }
+                let shown = order == .original ? matched : matched.sorted {
+                    order == .added ? ($0.addedAt ?? "") > ($1.addedAt ?? "") : order.before($0.track, $1.track)
+                }
+                if let details = (edited ?? item).description, !details.isEmpty { Text(details).font(.subheadline) }
+                SortMenu(order: $order, dates: true, counts: entries.contains { $0.track.playCount != nil })
                 PlayListHeader(songs: shown.map(\.track), title: title ?? item.label)
                 if entries.isEmpty { Text("Добавляй треки через меню ⋯ рядом с песней.") }
                 SongRows(songs: shown.map(\.track)) { i in
@@ -242,21 +250,12 @@ struct OwnList: View {
             .task(id: account.listVersion) { await load() }.refreshable { await load() }
             .toolbar {
                 Menu("Изменить") {
-                    Button("Переименовать") { name = title ?? item.label; rename = true }
+                    Button("Название, описание и доступ") { rename = true }
                     Button("Удалить плейлист", role: .destructive) { target = nil; deleting = true }
                 }
             }
-            .alert("Название плейлиста", isPresented: $rename) {
-                TextField("Название", text: $name)
-                Button("Сохранить") {
-                    edit {
-                        let updated = try await account.authorized {
-                            try await Worker.live.saveList(item.id, name: name, token: $0)
-                        }
-                        title = updated.label
-                    }
-                }
-                Button("Отмена", role: .cancel) {}
+            .sheet(isPresented: $rename) {
+                PlaylistEditor(list: edited ?? item) { edited = $0; title = $0.label }
             }
             .confirmationDialog(target == nil ? "Удалить плейлист из аккаунта?" : "Убрать трек из плейлиста?",
                                 isPresented: $deleting, titleVisibility: .visible) {
@@ -268,5 +267,76 @@ struct OwnList: View {
                     }
                 }
             }
+    }
+}
+
+struct SortMenu: View {
+    @Binding var order: TrackOrder
+    var dates = false
+    var counts = false
+    var body: some View {
+        Menu {
+            Picker("Порядок", selection: $order) {
+                ForEach(TrackOrder.allCases, id: \.self) { key in
+                    if (key != .added || dates) && (key != .popular || counts) { Text(key.rawValue).tag(key) }
+                }
+            }
+        } label: { Label(order.rawValue, systemImage: "arrow.up.arrow.down") }.font(.subheadline)
+    }
+}
+
+struct OfflineMix: View {
+    @EnvironmentObject var offline: Offline
+    @EnvironmentObject var player: Player
+    @EnvironmentObject var account: Account
+    @ViewState private var cached: [Track] = []
+    var songs: [Track] {
+        var seen = Set<String>()
+        return (offline.items.map(\.track) + cached).filter { seen.insert($0.id).inserted }
+    }
+    var body: some View {
+        SongPage(title: "Офлайн-микс", songs: songs)
+            .task(id: "\(player.cacheVersion)|\(player.source.rawValue)|\(account.uid ?? "")") {
+                cached = AudioCache.shared.tracks(owner: account.uid, source: player.source)
+            }
+    }
+}
+
+struct PlaylistEditor: View {
+    let list: CollectionItem
+    let saved: (CollectionItem) -> Void
+    @EnvironmentObject var account: Account
+    @Environment(\.dismiss) var dismiss
+    @ViewState private var title = ""
+    @ViewState private var details = ""
+    @ViewState private var visible = false
+    @ViewState private var busy = false
+    @ViewState private var error: String?
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Название", text: $title)
+                TextField("Описание", text: $details, axis: .vertical)
+                Toggle("Публичный плейлист", isOn: $visible)
+                if let error { Text(error).foregroundStyle(.orange) }
+                Button("Сохранить") {
+                    busy = true
+                    Task {
+                        defer { busy = false }
+                        do {
+                            let api = Worker.live
+                            let result = try await account.authorized { token in
+                                let body = try JSONEncoder().encode(PlaylistEdit(title: title, description: details, isPublic: visible))
+                                let data = try await api.call("me/playlists/" + api.segment(list.id), method: "PATCH",
+                                                              body: body, token: token)
+                                return try JSONDecoder().decode(CollectionItem.self, from: data)
+                            }
+                            saved(result); account.listVersion += 1; dismiss()
+                        } catch { self.error = error.localizedDescription }
+                    }
+                }.disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }.disabled(busy).navigationTitle("Плейлист")
+                .onAppear { title = list.label; details = list.description ?? ""; visible = list.isPublic ?? false }
+        }.interactiveDismissDisabled(busy)
     }
 }

@@ -4,7 +4,7 @@
 
 - **Бэкенд (`liner-worker/`):** `docs\WORKER.md`
 - **Десктоп (`liner-desktop/` + `liner-desktop-rs/`):** `docs\DESKTOP.md`
-- [iPhone на SwiftUI](liner-ios/README.md) — iOS 17+, AVPlayer, Keychain и ручной LAN Connect. Не публиковать DEVELOPMENT_TEAM, профили и подписанные сборки.
+- [iPhone на SwiftUI](liner-ios/README.md) — iOS 17+, AVPlayer, AVAudioEngine, Keychain и LAN Connect. Не публиковать DEVELOPMENT_TEAM, профили и подписанные сборки.
 - **Android (`liner-android/`):** `docs\ANDROID.md`
 - **Дизайн-система «Atmospheric Monochrome Glass»:** `docs\DESIGN_SYSTEM.md` (и `liner-desktop\docs\DESIGN.md`)
 - **Протокол LAN Connect:** `docs\LAN_CONNECT.md`

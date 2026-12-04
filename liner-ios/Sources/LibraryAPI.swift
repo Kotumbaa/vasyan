@@ -8,6 +8,7 @@ struct CollectionItem: Decodable, Identifiable {
     let coverUrls: [String]?
     let trackCount: Int?
     let description: String?
+    let isPublic: Bool?
     let bio: String?
     let tracks: [Track]?
     let albums: [CollectionItem]?
@@ -26,6 +27,7 @@ struct Items<T: Decodable>: Decodable {
 struct Entry: Decodable, Identifiable {
     let id: String
     let track: Track
+    let addedAt: String?
 }
 enum Kind: String, CaseIterable {
     case track, artist, album, playlist
@@ -84,6 +86,15 @@ extension Worker {
     func details(_ id: String, kind: Kind) async throws -> CollectionItem {
         let data = try await call("catalog/\(kind.rawValue)s/\(segment(id))")
         return try JSONDecoder().decode(CollectionItem.self, from: data)
+    }
+
+    func related(_ seed: Track, excluding ids: [String]) async throws -> [Track] {
+        struct Reply: Decodable { let relatedTracks: [Track]? }
+        let data = try await call("catalog/tracks/" + segment(seed.id))
+        var seen = Set(ids.suffix(150))
+        seen.insert(seed.id)
+        return (try JSONDecoder().decode(Reply.self, from: data).relatedTracks ?? [])
+            .filter { seen.insert($0.id).inserted }
     }
 
     func mixes(_ token: String) async throws -> [CollectionItem] {
@@ -155,14 +166,28 @@ extension Worker {
             }
             let candidate: Match
         }
-        let data = try await call("me/lyrics/search", query: ["title": track.title,
-            "artist": track.artists.first?.name ?? "", "durationMs": String(track.durationMs ?? 0)])
+        let query = ["title": track.title, "artist": track.artists.first?.name ?? "",
+                     "durationMs": String(track.durationMs ?? 0)]
+        if !track.id.hasPrefix("file:") {
+            do {
+                let stream = try await call("tracks/" + segment(track.id) + "/lyrics", query: query)
+                let events = String(decoding: stream, as: UTF8.self).components(separatedBy: .newlines)
+                for event in events where event.hasPrefix("data:") {
+                    if let reply = try? JSONDecoder().decode(Reply.self, from: Data(event.dropFirst(5).utf8)) {
+                        let l = reply.candidate.lyrics
+                        return Lyric.parse(l.content, synced: l.format == "lrc")
+                    }
+                }
+                if events.contains(where: { $0.hasPrefix("data:") }) { return [] }
+            } catch { try Task.checkCancellation() }
+        }
+        let data = try await call("me/lyrics/search", query: query)
         let lyrics = try JSONDecoder().decode(Reply.self, from: data).candidate.lyrics
         return Lyric.parse(lyrics.content, synced: lyrics.format == "lrc")
     }
 }
 
-struct Lyric {
+struct Lyric: Codable {
     let time: Double?
     let text: String
 
@@ -215,4 +240,23 @@ enum PlaylistLink {
         else { return nil }
         return id
     }
+}
+
+enum TrackOrder: String, CaseIterable {
+    case original = "Как в подборке", title = "Название", artist = "Артист"
+    case duration = "Длительность", popular = "Популярность", added = "Сначала новые"
+    func before(_ a: Track, _ b: Track) -> Bool {
+        switch self {
+        case .title: return a.title.localizedStandardCompare(b.title) == .orderedAscending
+        case .artist: return a.artist.localizedStandardCompare(b.artist) == .orderedAscending
+        case .duration: return (a.durationMs ?? 0) < (b.durationMs ?? 0)
+        case .popular: return (a.playCount ?? 0) > (b.playCount ?? 0)
+        default: return false
+        }
+    }
+}
+
+struct PlaylistEdit: Encodable {
+    let title, description: String
+    let isPublic: Bool
 }

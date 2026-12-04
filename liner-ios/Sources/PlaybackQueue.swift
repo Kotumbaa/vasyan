@@ -64,3 +64,30 @@ enum PrivateAddress {
         return URL(string: "ws://\(ip):45789")
     }
 }
+
+struct PeerBeacon: Decodable {
+    let type, deviceName, userId: String
+    let wsPort: Int
+    static func name(_ data: Data, ip: String, uid: String) -> String? {
+        guard data.count <= 4096, PrivateAddress.socket(ip) != nil,
+              let b = try? JSONDecoder().decode(Self.self, from: data),
+              b.wsPort == 45789, b.userId == uid, b.type == "liner-connect-beacon"
+        else { return nil }
+        return String(b.deviceName.prefix(80))
+    }
+}
+
+struct PlaybackClaim {
+    private(set) var phone = false
+    private var until = Date.distantPast
+    mutating func set(_ local: Bool, now: Date = Date()) {
+        phone = local
+        until = local ? now.addingTimeInterval(2.5) : .distantPast
+    }
+    mutating func receive(playing: Bool, busy: Bool, now: Date = Date()) {
+        if playing && !busy && now > until { phone = false }
+    }
+    func remote(playing: Bool, slave: Bool, busy: Bool) -> Bool {
+        !phone && !busy && (playing || slave)
+    }
+}

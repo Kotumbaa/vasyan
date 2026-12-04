@@ -1,4 +1,5 @@
 import SwiftUI
+import Network
 
 struct WireTrack: Codable {
     let id, title, artist, coverUrl: String
@@ -30,9 +31,10 @@ struct Packet: Codable {
     var volume: Double?
     var queue: [WireTrack]?
     var startIndex: Int?
+    var shuffle: Bool?
 }
 
-// Manual pairing on private IPv4 networks, no broadcast or multicast entitlement.
+// Pair only after the user selects a private IPv4 host.
 @MainActor final class Connect: ObservableObject {
     @Published private(set) var peer: String?
     @Published private(set) var remote: Packet?
@@ -43,10 +45,15 @@ struct Packet: Codable {
     private var updates: Task<Void, Never>?
     private let id = UUID().uuidString
     private weak var player: Player?
-    @Published private var controlsPhone = false
+    @Published private var claim = PlaybackClaim()
+    func claimPhone() {
+        guard peer != nil else { return }
+        if !claim.phone && remote?.isPlaying == true { command("pause") }
+        claim.set(true)
+    }
     var remoteSong: Track? {
-        guard peer != nil, !controlsPhone, remote?.isSlave != true,
-              player?.playing != true, player?.loading != true else { return nil }
+        guard peer != nil, claim.remote(playing: remote?.isPlaying == true, slave: remote?.isSlave == true,
+                                        busy: player?.playing == true || player?.loading == true) else { return nil }
         return remote?.track?.song
     }
 
@@ -54,7 +61,8 @@ struct Packet: Codable {
         reader?.cancel(); updates?.cancel()
         player?.volume(1)
         socket?.cancel(with: .goingAway, reason: nil)
-        socket = nil; pending = false; peer = nil; remote = nil; controlsPhone = false
+        socket = nil; pending = false; peer = nil; remote = nil; claim.set(false)
+        player?.publish()
     }
 
     func connect(_ host: String, player: Player, uid: String) {
@@ -88,9 +96,8 @@ struct Packet: Codable {
                     } else if peer != nil {
                         if p.type == "state" {
                             remote = p
-                            if p.isPlaying == true && p.isSlave != true && !player.playing && !player.loading {
-                                controlsPhone = false
-                            }
+                            claim.receive(playing: p.isPlaying == true, busy: player.playing || player.loading)
+                            player.publish()
                         }
                         if p.type == "command" { apply(p, player) }
                     }
@@ -103,11 +110,11 @@ struct Packet: Codable {
             var attempts = 0
             while socket === ws && !Task.isCancelled {
                 if peer != nil {
-                    if player.playing && !controlsPhone { controlsPhone = true }
+                    if player.playing && !claim.phone { claimPhone() }
                     let song = player.track.flatMap { $0.local ? nil : WireTrack($0) }
                     send(Packet(type: "state", deviceId: id, deviceName: "iPhone", platform: "ios",
                                 track: song, isPlaying: player.playing && song != nil,
-                                isSlave: controlsPhone && song != nil, positionMs: player.time.seconds * 1000,
+                                isSlave: claim.phone && song != nil, positionMs: player.time.seconds * 1000,
                                 durationMs: player.duration * 1000, updatedAt: Date().timeIntervalSince1970 * 1000,
                                 volume: player.level))
                 } else {
@@ -136,7 +143,7 @@ struct Packet: Codable {
 
     func transfer(toPhone: Bool) {
         guard let player, peer != nil else { return }
-        controlsPhone = toPhone
+        claim.set(toPhone)
         if toPhone, let song = remote?.track?.song {
             player.start([song], seconds: (remote?.positionMs ?? 0) / 1000)
             command("handoff")
@@ -148,16 +155,31 @@ struct Packet: Codable {
         }
     }
 
+    func playOnDesktop(_ song: Track) {
+        guard peer != nil, !song.local else { return }
+        player?.pause()
+        claim.set(false)
+        send(Packet(type: "command", track: WireTrack(song), action: "play",
+                    queue: [WireTrack(song)], startIndex: 0))
+    }
+
     private func apply(_ p: Packet, _ player: Player) {
         switch p.action {
-        case "handoff":
-            guard let song = p.track?.song else { player.pause(); controlsPhone = false; return }
-            var queue = (p.queue ?? []).map(\.song)
+        case "play", "handoff":
+            var queue = (p.queue ?? []).prefix(500).map(\.song)
             var i = p.startIndex ?? 0
-            if !queue.indices.contains(i) || queue[i].id != song.id { queue = [song]; i = 0 }
-            controlsPhone = true
-            player.start(queue, at: i, seconds: (p.positionMs ?? 0)/1000)
-        case "play": player.resume()
+            if let song = p.track?.song, !queue.indices.contains(i) || queue[i].id != song.id {
+                queue = [song]; i = 0
+            }
+            guard !queue.isEmpty else {
+                if p.action == "play" { claimPhone(); player.resume() }
+                else { player.pause(); claim.set(false); player.publish() }
+                return
+            }
+            guard !queue.contains(where: \.local) else { return }
+            claimPhone()
+            player.start(queue, at: queue.indices.contains(i) ? i : 0, seconds: (p.positionMs ?? 0)/1000)
+            if p.shuffle == true { player.shuffle() }
         case "pause": player.pause()
         case "toggle": player.toggle()
         case "next": player.next()
@@ -173,6 +195,8 @@ struct Devices: View {
     @EnvironmentObject var player: Player
     @EnvironmentObject var account: Account
     @EnvironmentObject var lan: Connect
+    @Environment(\.scenePhase) var phase
+    @StateObject private var nearby = Nearby()
     @AppStorage("lanHost") private var host = ""
     @ViewState private var drag: Double?
     @ViewState private var level: Double?
@@ -212,6 +236,16 @@ struct Devices: View {
                 }
             } else if let uid = account.uid {
                 Section {
+                    ForEach(nearby.hosts.keys.sorted(), id: \.self) { ip in
+                        Button("\(nearby.hosts[ip] ?? "Компьютер") · \(ip)") {
+                            host = ip
+                            lan.connect(ip, player: player, uid: uid)
+                        }.disabled(lan.pending)
+                    }
+                    Button(nearby.searching ? "Поиск…" : "Найти компьютеры") {
+                        nearby.start(uid: uid, last: host)
+                    }.disabled(nearby.searching)
+                    if nearby.empty { Text("Компьютер не найден. Введи адрес вручную.").font(.footnote) }
                     TextField("IPv4 компьютера", text: $host).keyboardType(.numbersAndPunctuation)
                     Button(lan.pending ? "Подключаемся…" : "Подключиться") {
                         lan.connect(host, player: player, uid: uid)
@@ -223,5 +257,90 @@ struct Devices: View {
             if lan.peer != nil || lan.pending { Button("Отключиться", role: .cancel) { lan.disconnect() } }
             if let error = lan.error { Text(error).foregroundStyle(.orange) }
         }.navigationTitle("LAN Connect")
+            .onDisappear { nearby.stop() }
+            .onChange(of: phase) { if phase != .active { nearby.stop() } }
+            .onChange(of: lan.pending) { if lan.pending { nearby.stop() } }
+    }
+}
+
+// Listen briefly for Electron beacons. Probe the last selected host or a Vasyan Bonjour service.
+@MainActor final class Nearby: NSObject, ObservableObject, NetServiceBrowserDelegate, NetServiceDelegate {
+    private var browser: NetServiceBrowser?
+    private var services: [NetService] = []
+    private var user: String?
+    private var probed = Set<String>()
+    @Published private(set) var hosts: [String:String] = [:]
+    @Published private(set) var searching = false
+    @Published private(set) var empty = false
+    private var listener: NWListener?
+    private var sockets: [NWConnection] = []
+    private var timeout: Task<Void,Never>?
+    func stop() {
+        timeout?.cancel(); timeout = nil
+        browser?.stop(); browser = nil
+        services.forEach { $0.stop() }; services.removeAll()
+        user = nil; probed.removeAll()
+        listener?.cancel(); listener = nil
+        sockets.forEach { $0.cancel() }; sockets.removeAll()
+        searching = false
+    }
+    func start(uid: String, last: String) {
+        stop(); hosts = [:]; empty = false; searching = true
+        user = uid
+        browser = NetServiceBrowser()
+        browser?.delegate = self
+        browser?.searchForServices(ofType: "_vasyan._tcp.", inDomain: "local.")
+        let udp = NWParameters.udp
+        udp.prohibitedInterfaceTypes = [.cellular]
+        udp.allowLocalEndpointReuse = true
+        listener = try? NWListener(using: udp, on: 45788)
+        listener?.newConnectionHandler = { [weak self] socket in
+            Task { @MainActor in self?.listen(socket, uid: uid) }
+        }
+        listener?.start(queue: .main)
+        probe(last)
+        timeout = Task {
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled { empty = hosts.isEmpty; stop() }
+        }
+    }
+    nonisolated func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
+        Task { @MainActor in
+            guard browser === self.browser, services.count < 32 else { return }
+            services.append(service); service.delegate = self
+            service.resolve(withTimeout: 4)
+        }
+    }
+    nonisolated func netServiceDidResolveAddress(_ sender: NetService) {
+        Task { @MainActor in
+            guard services.contains(where: { $0 === sender }), sender.port == 45789 else { return }
+            for data in (sender.addresses ?? []).prefix(8) where data.count >= MemoryLayout<sockaddr_in>.size {
+                let addr = data.withUnsafeBytes { $0.loadUnaligned(as: sockaddr_in.self) }
+                guard addr.sin_family == AF_INET else { continue }
+                probe(String(cString: inet_ntoa(addr.sin_addr)))
+            }
+        }
+    }
+    private func probe(_ host: String) {
+        guard let uid = user, let ip = PrivateAddress.socket(host)?.host,
+              probed.count < 32, probed.insert(ip).inserted else { return }
+        let udp = NWParameters.udp
+        udp.prohibitedInterfaceTypes = [.cellular]
+        let socket = NWConnection(host: NWEndpoint.Host(ip), port: 45788, using: udp)
+        listen(socket, uid: uid)
+        socket.send(content: Data("LINER_DISCOVER".utf8), completion: .contentProcessed { _ in })
+    }
+    private func listen(_ socket: NWConnection, uid: String) {
+        guard searching, uid == user, sockets.count < 64, case .hostPort(let host, _) = socket.endpoint,
+              let ip = PrivateAddress.socket(String(describing: host))?.host else { socket.cancel(); return }
+        sockets.append(socket)
+        socket.start(queue: .main)
+        socket.receiveMessage { [weak self] data, _, _, _ in
+            Task { @MainActor in
+                guard let self, self.sockets.contains(where: { $0 === socket }) else { return }
+                if let data, let name = PeerBeacon.name(data, ip: ip, uid: uid) { self.hosts[ip] = name }
+                socket.cancel()
+            }
+        }
     }
 }

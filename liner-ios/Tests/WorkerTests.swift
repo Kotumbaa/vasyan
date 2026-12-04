@@ -31,6 +31,38 @@ private final class Stub: URLProtocol {
         let song = try await api.search("Музыка + & ?")[0]
         precondition(song.artist == "Artist" && song.artwork != nil)
 
+        let beacon = Data(#"{"type":"liner-connect-beacon","deviceName":"Mac","userId":"me","wsPort":45789}"#.utf8)
+        precondition(PeerBeacon.name(beacon, ip: "192.168.1.2", uid: "me") == "Mac")
+        precondition(PeerBeacon.name(beacon, ip: "8.8.8.8", uid: "me") == nil)
+        precondition(PeerBeacon.name(beacon, ip: "192.168.1.2", uid: "other") == nil)
+        var claim = PlaybackClaim()
+        let now = Date()
+        claim.set(true, now: now)
+        claim.receive(playing: true, busy: false, now: now.addingTimeInterval(2))
+        precondition(claim.phone)
+        claim.receive(playing: true, busy: true, now: now.addingTimeInterval(3))
+        precondition(claim.phone)
+        claim.receive(playing: true, busy: false, now: now.addingTimeInterval(4))
+        precondition(claim.remote(playing: false, slave: true, busy: false))
+        precondition(!claim.remote(playing: true, slave: true, busy: true))
+
+        Stub.reply = { _ in
+            let alt = json.replacingOccurrences(of: "yt:a/b", with: "another")
+            return (200, "{\"relatedTracks\":[\(json),\(alt),\(alt)]}")
+        }
+        let related = try await api.related(song, excluding: [])
+        precondition(related.map(\.id) == ["another"])
+        Stub.reply = { req in
+            precondition(req.url!.path.hasSuffix("/lyrics"))
+            return (200, "data: {\"type\":\"metadata\"}\n\n" +
+                    #"data: {"type":"provider","candidate":{"lyrics":{"format":"lrc","content":"[00:01]Test"}}}"#)
+        }
+        let timed = try await api.lyrics(song)
+        precondition(timed.first?.time == 1 && timed.first?.text == "Test")
+        var top = song
+        top.playCount = 7
+        precondition(TrackOrder.popular.before(top, song))
+
         Stub.reply = { _ in (200, "{\"items\":[{\"track\":\(json)}]}") }
         let popular = try await api.popular()
         precondition(popular == [song])

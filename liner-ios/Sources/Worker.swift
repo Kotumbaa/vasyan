@@ -18,6 +18,7 @@ struct Track: Codable, Identifiable, Equatable {
     let explicit: Bool?
     let audioVariant: String?
     let type: String?
+    var playCount: Double? = nil
 
     var artist: String { artists.map(\.name).joined(separator: ", ") }
     var artwork: URL? {

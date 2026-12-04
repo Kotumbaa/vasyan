@@ -17,6 +17,9 @@
 		5FFB5DBA89E37C8D71DCA0AA /* Shelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD54FF93DD0174881F4FBA13 /* Shelf.swift */; };
 		7B786D9F2D2D940FFA7D646A /* Controls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 350307CB4E1A370363E274F4 /* Controls.swift */; };
 		FB7CF584A29915A170A53884 /* Loudness.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2C74C708E88968A9D8FE88D /* Loudness.swift */; };
+		480745C0020BB39C164CFBA2 /* AudioCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BD34169D9FB86AD27803633 /* AudioCache.swift */; };
+		5FCD458ECB0A8E0E00BBD2BC /* SoundPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA65C9C4BEEF4FA6BC8771ED /* SoundPanel.swift */; };
+		A2E5C2377E1A99AF50F648E6 /* Sound.swift in Sources */ = {isa = PBXBuildFile; fileRef = B06E2855A4FDEBFC66F7F8A9 /* Sound.swift */; };
 		EA83AA61EDF22992A2535215 /* Artwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = F707FDA6649441C1062C4E8C /* Artwork.swift */; };
 		2923FD83D27052214ACE40F3 /* Listening.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AF9EBF5A230FE242FA35AC1 /* Listening.swift */; };
 		1357B7680D8B8B399D468DB9 /* Collections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 875F9DEEC40B821EDDC9B322 /* Collections.swift */; };
@@ -38,6 +41,9 @@
 		FD54FF93DD0174881F4FBA13 /* Shelf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shelf.swift; sourceTree = "<group>"; };
 		350307CB4E1A370363E274F4 /* Controls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls.swift; sourceTree = "<group>"; };
 		D2C74C708E88968A9D8FE88D /* Loudness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Loudness.swift; sourceTree = "<group>"; };
+		5BD34169D9FB86AD27803633 /* AudioCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioCache.swift; sourceTree = "<group>"; };
+		EA65C9C4BEEF4FA6BC8771ED /* SoundPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundPanel.swift; sourceTree = "<group>"; };
+		B06E2855A4FDEBFC66F7F8A9 /* Sound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sound.swift; sourceTree = "<group>"; };
 		F707FDA6649441C1062C4E8C /* Artwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Artwork.swift; sourceTree = "<group>"; };
 		5AF9EBF5A230FE242FA35AC1 /* Listening.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Listening.swift; sourceTree = "<group>"; };
 		875F9DEEC40B821EDDC9B322 /* Collections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Collections.swift; sourceTree = "<group>"; };
@@ -81,6 +87,9 @@
 				FD54FF93DD0174881F4FBA13 /* Shelf.swift */,
 				350307CB4E1A370363E274F4 /* Controls.swift */,
 				D2C74C708E88968A9D8FE88D /* Loudness.swift */,
+				5BD34169D9FB86AD27803633 /* AudioCache.swift */,
+				EA65C9C4BEEF4FA6BC8771ED /* SoundPanel.swift */,
+				B06E2855A4FDEBFC66F7F8A9 /* Sound.swift */,
 				F707FDA6649441C1062C4E8C /* Artwork.swift */,
 				5AF9EBF5A230FE242FA35AC1 /* Listening.swift */,
 				875F9DEEC40B821EDDC9B322 /* Collections.swift */,
@@ -171,6 +180,9 @@
 				5FFB5DBA89E37C8D71DCA0AA /* Shelf.swift in Sources */,
 				7B786D9F2D2D940FFA7D646A /* Controls.swift in Sources */,
 				FB7CF584A29915A170A53884 /* Loudness.swift in Sources */,
+				480745C0020BB39C164CFBA2 /* AudioCache.swift in Sources */,
+				5FCD458ECB0A8E0E00BBD2BC /* SoundPanel.swift in Sources */,
+				A2E5C2377E1A99AF50F648E6 /* Sound.swift in Sources */,
 				EA83AA61EDF22992A2535215 /* Artwork.swift in Sources */,
 				2923FD83D27052214ACE40F3 /* Listening.swift in Sources */,
 				1357B7680D8B8B399D468DB9 /* Collections.swift in Sources */,
@@ -189,7 +201,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -198,7 +210,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.3.0;
+				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.vasyan.ios.localplayer;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -212,7 +224,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -221,7 +233,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.3.0;
+				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.vasyan.ios.localplayer;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

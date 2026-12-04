@@ -56,6 +56,7 @@ private enum Vault {
     private func update(_ next: Session?) throws {
         try Vault.save(next)
         if uid != next?.user.id {
+            if let file = favoritesFile { try? FileManager.default.removeItem(at: file) }
             refresh?.cancel()
             refresh = nil
             epoch = UUID()
@@ -113,13 +114,24 @@ private enum Vault {
         return result
     }
 
+    private var favoritesFile: URL? {
+        uid.map { URL.cachesDirectory.appendingPathComponent("liked-" + AudioCache.key($0)) }
+    }
+    private func snapshot() {
+        if let file = favoritesFile { try? JSONEncoder().encode(favorites).write(to: file, options: .atomic) }
+    }
     func reload() async {
         guard uid != nil, !busy else { return }
         busy = true
         let generation = epoch
         defer { if generation == epoch { busy = false } }
         do {
+            if !synced, let file = favoritesFile, let data = try? Data(contentsOf: file),
+               let cached = try? JSONDecoder().decode([Track].self, from: data) {
+                favorites = cached; ids = Set(cached.map(\.id))
+            }
             favorites = try await authorized(api.liked)
+            snapshot()
             ids = Set(favorites.map(\.id))
             synced = true
         } catch {
@@ -144,6 +156,30 @@ private enum Vault {
             favorites.removeAll { $0.id == track.id }
             if add { favorites.insert(track, at: 0); ids.insert(track.id) }
             else { ids.remove(track.id) }
+            snapshot()
         } catch { if epoch == generation { problem = error.localizedDescription } }
+    }
+}
+
+extension Account {
+    func reportVolume(_ song: Track, db: Double) {
+        guard let uid, !song.local, db.isFinite, UserDefaults.standard.bool(forKey: "levels." + uid) else { return }
+        let generation = epoch
+        Task {
+            guard generation == epoch else { return }
+            _ = try? await authorized { token in
+                let body = try JSONSerialization.data(withJSONObject: ["trackId": song.id, "loudnessDb": db])
+                return try await api.call("stream/loudness", method: "POST", body: body, token: token)
+            }
+        }
+    }
+
+    func saveProfile(_ changes: [String:String]) async throws {
+        let user = try await authorized { token in
+            let data = try await api.call("users/me", method: "PATCH", body: JSONEncoder().encode(changes), token: token)
+            return try JSONDecoder().decode(Session.User.self, from: data)
+        }
+        guard let current = session, user.id == uid else { throw CancellationError() }
+        try update(.init(accessToken: current.accessToken, refreshToken: current.refreshToken, user: user))
     }
 }

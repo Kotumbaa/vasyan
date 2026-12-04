@@ -129,6 +129,7 @@ struct NowPlaying: View {
     @Environment(\.dynamicTypeSize) private var fontSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var lyrics = false
+    @AppStorage("preview") private var preview = false
     @ViewState private var info: Destination?
     @ViewState private var login = false
 
@@ -140,12 +141,12 @@ struct NowPlaying: View {
                 Button {
                     if let id = song.album?.id { info = .init(id: id, kind: .album) }
                 } label: {
-                    Text(song.title).font(.title3.bold()).multilineTextAlignment(.leading).lineLimit(2)
+                    Text(song.title).font(.title3.bold()).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 }.buttonStyle(.plain).accessibilityHint("Открыть альбом")
                 Button {
                     if let id = song.artists.first?.id { info = .init(id: id, kind: .artist) }
                 } label: {
-                    Text(song.artist).font(.body.weight(.medium)).lineLimit(1).foregroundStyle(.white.opacity(0.75))
+                    Text(song.artist).font(.body.weight(.medium)).multilineTextAlignment(.leading).foregroundStyle(.white.opacity(0.75))
                 }.buttonStyle(.plain).accessibilityHint("Открыть артиста")
             }
             Spacer(minLength: 0)
@@ -182,16 +183,17 @@ struct NowPlaying: View {
     private func layout(_ song: Track, size: CGSize) -> some View {
         let compact = size.height < 690 || fontSize.isAccessibilitySize
         let padding: CGFloat = size.width < 370 ? 20 : 28
-        let block = min(size.width-2*padding, max(154, size.height - (compact ? 345 : 410)))
+        let showPreview = preview && !lyrics && !song.local && !compact
+        let block = min(size.width-2*padding, max(154, size.height - (compact ? 345 : showPreview ? 480 : 410)))
         return VStack(spacing: compact ? 6 : 11) {
             Button { dismiss() } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "chevron.down")
-                    Text(player.mood.map { "Моя волна · " + $0.label } ?? (song.local ? "На iPhone" : "Vasyan"))
+                    Text(player.mood.map { "Моя волна · " + $0.label } ?? (song.local ? "На iPhone" : player.radio ? "Радио по треку" : "Vasyan"))
                 }.font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.8)).frame(minHeight: 30)
             }.accessibilityLabel("Свернуть плеер")
             Spacer(minLength: 0)
-            if lyrics && !song.local {
+            if lyrics {
                 InlineLyrics(clock: clock).frame(height: block)
             } else {
                 Artwork(track: song, radius: 18, large: true).frame(width: block, height: block)
@@ -206,6 +208,7 @@ struct NowPlaying: View {
                     })
             }
             Spacer(minLength: 6)
+            if showPreview { LyricPreview(song: song, clock: clock) { lyrics = true } }
             metadata(song)
             Scrubber(clock: clock).id(song.id)
             transport

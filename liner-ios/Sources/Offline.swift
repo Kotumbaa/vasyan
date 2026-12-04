@@ -13,6 +13,7 @@ extension Track {
 // Downloads belong to this device. Relative paths survive reinstallation over the old app.
 @MainActor final class Offline: NSObject, ObservableObject, AVAssetDownloadDelegate {
     static let shared = Offline()
+    weak var account: Account?
     struct Saved: Codable { let track: Track; let path: String; var db: Double? }
     @Published private(set) var items: [Saved] = []
     @Published private(set) var pending: Set<String> = []
@@ -128,20 +129,37 @@ extension Track {
     func download(_ song: Track) async {
         guard !song.local, url(song) == nil, pending.insert(song.id).inserted else { return }
         do {
-            let stream = try await Worker.live.resolve(song)
-            let url = stream.url
-            levels[song.id] = stream.loudnessDb
-            if url.pathExtension == "m3u8" {
-                let config = AVAssetDownloadConfiguration(asset: AVURLAsset(url: url), title: song.title)
-                let task = downloads.makeAssetDownloadTask(downloadConfiguration: config)
-                task.taskDescription = try JSONEncoder().encode(song).base64EncodedString()
-                task.resume()
-                return
+            let epoch = account?.epoch
+            let source = AudioSource.preference
+            let file: URL
+            if let hit = AudioCache.shared.lookup(song, owner: account?.uid, source: source) {
+                file = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(hit.url.pathExtension)
+                try fm.copyItem(at: hit.url, to: file)
+                levels[song.id] = hit.loudnessDb
+            } else {
+                var stream = try await AudioSource.resolve(song, source: source)
+                var fetched: URL?
+                if stream.url.host != Worker.host {
+                    fetched = try? await MediaFile.fetch(stream.url)
+                    try Task.checkCancellation()
+                    if fetched == nil { stream = try await Worker.live.resolve(song) }
+                }
+                levels[song.id] = stream.loudnessDb
+                do {
+                    if let fetched { file = fetched }
+                    else { file = try await MediaFile.fetch(stream.url) }
+                } catch {
+                    try Task.checkCancellation()
+                    guard stream.url.pathExtension == "m3u8" else { throw error }
+                    let config = AVAssetDownloadConfiguration(asset: AVURLAsset(url: stream.url), title: song.title)
+                    let task = downloads.makeAssetDownloadTask(downloadConfiguration: config)
+                    task.taskDescription = try JSONEncoder().encode(song).base64EncodedString()
+                    task.resume()
+                    return
+                }
             }
-            let (file, response) = try await Worker.live.http.download(from: url)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-            let ext = ["audio/mp4": "m4a", "audio/aac": "aac"][response.mimeType ?? ""] ?? "mp3"
-            var dest = folder.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+            defer { try? fm.removeItem(at: file) }
+            var dest = folder.appendingPathComponent(UUID().uuidString).appendingPathExtension(file.pathExtension)
             try fm.moveItem(at: file, to: dest)
             do {
                 guard try await AVURLAsset(url: dest).load(.isPlayable) else { throw URLError(.cannotDecodeContentData) }
@@ -151,6 +169,7 @@ extension Track {
                 if levels[song.id] == nil {
                     let file = dest
                     levels[song.id] = await Task.detached(priority: .utility) { try? Loudness.measure(file) }.value
+                    if account?.epoch == epoch, let db = levels[song.id] { account?.reportVolume(song, db: db) }
                 }
                 try store(song, at: dest)
             } catch { try? fm.removeItem(at: dest); throw error }

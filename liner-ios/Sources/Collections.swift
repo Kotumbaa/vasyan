@@ -66,7 +66,7 @@ struct QueueActions: View {
                     Task { await account.toggle(song) }
                 }.disabled(account.busy)
             }
-            ShareLink(item: song.artist + " — " + song.title) { Label("Поделиться", systemImage: "square.and.arrow.up") }
+            ShareLink(item: song.shareText) { Label("Поделиться", systemImage: "square.and.arrow.up") }
         }
     }
 }

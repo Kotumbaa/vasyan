@@ -4,6 +4,8 @@
 <dict>
 	<key>CFBundleDisplayName</key>
 	<string>Vasyan</string>
+	<key>NSBonjourServices</key>
+	<array><string>_vasyan._tcp</string></array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Для управления музыкой на выбранном компьютере через LAN Connect.</string>
 	<key>NSAppTransportSecurity</key>

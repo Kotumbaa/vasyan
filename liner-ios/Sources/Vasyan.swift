@@ -36,6 +36,9 @@ struct AccountPage: View {
     @ViewState private var name = ""
     @ViewState private var password = ""
     @ViewState private var error: String?
+    @AppStorage("preview") private var preview = false
+    @AppStorage("emptyStart") private var emptyStart = false
+    @ViewState private var clearing = false
     @ViewState private var submitting = false
     @ViewState private var registering = false
     @ViewState private var username = ""
@@ -45,6 +48,7 @@ struct AccountPage: View {
             Form {
                 if let user = account.session?.user {
                     Text(user.displayName ?? user.username ?? "Аккаунт Vasyan")
+                    NavigationLink("Изменить профиль") { ProfileEditor() }
                     PrivacySettings(uid: user.id)
                     Button("Выйти на этом устройстве", role: .destructive) {
                         do { try account.logout(); dismiss() }
@@ -92,12 +96,86 @@ struct AccountPage: View {
                         Text("Тёмное").tag(2)
                     }
                     Toggle("Ровная громкость", isOn: $player.normalized)
+                    Toggle("Строки песни под обложкой", isOn: $preview)
+                    Toggle("Похожие треки в конце очереди", isOn: $player.similar)
+                    Toggle("Начинать с пустой очереди", isOn: $emptyStart)
                     Toggle("Готовить следующий трек", isOn: $player.prefetch)
                     Toggle("Сохранять тональность", isOn: $player.preservePitch)
+                }
+                Section {
+                    NavigationLink("Эквалайзер, скорость и тон") { SoundPanel() }
+                    Picker("Источник аудио", selection: $player.source) {
+                        ForEach(AudioSource.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    Picker("Автокэш", selection: $player.cacheMB) {
+                        Text("Выключен").tag(0)
+                        ForEach([128,512,1024,2048], id: \.self) { Text("\($0) МБ").tag($0) }
+                    }
+                    Button("Очистить аудиокэш", role: .destructive) { clearing = true }
+                        .confirmationDialog("Очистить автокэш всех аккаунтов? Скачанные вручную треки останутся.", isPresented: $clearing, titleVisibility: .visible) {
+                            Button("Очистить", role: .destructive) { player.trimCache(0) }
+                        }
+                } footer: {
+                    Text("Источник меняется со следующего трека. YouTube получает ID видео, при ошибке используется сервер Vasyan. Автокэш расходует дополнительный трафик, в том числе мобильный. Лимит общий для устройства.")
+                }
+                NavigationLink("Журнал плеера") {
+                    List {
+                        if player.eventsLog.isEmpty { Text("Событий пока нет") }
+                        ForEach(Array(player.eventsLog.enumerated()), id: \.offset) { _, entry in
+                            Text(entry).font(.footnote.monospacedDigit())
+                        }
+                    }.navigationTitle("Журнал плеера")
                 }
                 LabeledContent("Версия Vasyan", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
             }.disabled(submitting).navigationTitle("Аккаунт")
                 .toolbar { Button("Готово") { dismiss() }.disabled(submitting) }
         }.interactiveDismissDisabled(submitting)
+    }
+}
+
+struct ProfileEditor: View {
+    struct Details: Decodable { let username, displayName, bio, avatarUrl: String? }
+    @EnvironmentObject var account: Account
+    @Environment(\.dismiss) var dismiss
+    @ViewState private var username = ""
+    @ViewState private var name = ""
+    @ViewState private var bio = ""
+    @ViewState private var avatar = ""
+    @ViewState private var original: [String:String]?
+    @ViewState private var issue: String?
+    @ViewState private var busy = false
+    private var values: [String:String] {
+        ["username":username, "displayName":name, "bio":bio, "avatarUrl":avatar]
+    }
+    var body: some View {
+        Form {
+            if original != nil {
+                TextField("Имя пользователя", text: $username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                TextField("Отображаемое имя", text: $name)
+                TextField("О себе", text: $bio, axis: .vertical)
+                TextField("Ссылка на аватар (HTTPS)", text: $avatar).keyboardType(.URL)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("Сохранить") {
+                    busy = true
+                    Task {
+                        defer { busy = false }
+                        do {
+                            try await account.saveProfile(values.filter { original?[$0.key] != $0.value })
+                            dismiss()
+                        } catch { issue = error.localizedDescription }
+                    }
+                }.disabled(values == original || (!avatar.isEmpty && URL(string: avatar)?.scheme != "https"))
+            } else if issue == nil { ProgressView() }
+            if let issue { Text(issue).foregroundStyle(.orange) }
+        }.disabled(busy).navigationTitle("Профиль").task {
+            do {
+                let p = try await account.authorized { token in
+                    try JSONDecoder().decode(Details.self, from: await Worker.live.call("me", token: token))
+                }
+                username = p.username ?? ""; name = p.displayName ?? ""
+                bio = p.bio ?? ""; avatar = p.avatarUrl ?? ""
+                original = values
+            } catch { issue = error.localizedDescription }
+        }
     }
 }

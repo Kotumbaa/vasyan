@@ -105,13 +105,16 @@ struct PlayListHeader: View {
 struct SongPage: View {
     let title: String
     let songs: [Track]
+    @ViewState private var order = TrackOrder.original
     @ViewState private var query = ""
     var body: some View {
-        let filtered = query.isEmpty ? songs : songs.filter {
+        let matches = query.isEmpty ? songs : songs.filter {
             $0.title.localizedStandardContains(query) || $0.artist.localizedStandardContains(query)
         }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 13) {
+                let filtered = order == .original ? matches : matches.sorted(by: order.before)
+                SortMenu(order: $order, counts: songs.contains { $0.playCount != nil })
                 PlayListHeader(songs: filtered, title: title)
                 SongRows(songs: filtered)
                 if songs.isEmpty { ContentUnavailableView("Здесь пока пусто", systemImage: "music.note") }
@@ -153,7 +156,7 @@ struct SongRows: View {
                                 }
                                 Text(song.artist)
                             }.font(.caption).foregroundStyle(.secondary)
-                        }.lineLimit(1)
+                        }.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
@@ -167,6 +170,7 @@ struct SongRows: View {
 }
 
 struct SongMenu: View {
+    @EnvironmentObject private var lan: Connect
     let song: Track
     var remove: (() -> Void)?
     @EnvironmentObject var player: Player
@@ -186,7 +190,11 @@ struct SongMenu: View {
                     if account.uid == nil { login = true }
                     else { Task { await account.toggle(song) } }
                 }.disabled(account.busy)
-                ShareLink(item: song.artist + " — " + song.title) { Label("Поделиться", systemImage: "square.and.arrow.up") }
+                Button("Радио по треку", systemImage: "dot.radiowaves.left.and.right") { player.station(song) }
+                if lan.peer != nil {
+                    Button("Слушать на компьютере", systemImage: "laptopcomputer") { lan.playOnDesktop(song) }
+                }
+                ShareLink(item: song.shareText) { Label("Поделиться", systemImage: "square.and.arrow.up") }
                 Button("В плейлист", systemImage: "text.badge.plus") { add = true }
                 if song.artists.first?.id != nil {
                     Button("Артист", systemImage: "person") { artist = true }
