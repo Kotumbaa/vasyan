@@ -6,160 +6,31 @@ typealias ViewState<Value> = SwiftUI.State<Value>
 let mint = Color(red: 0.55, green: 0.94, blue: 0.92)
 let ink = Color(red: 0.051, green: 0.059, blue: 0.078)
 
+let canvas = Color(uiColor: UIColor { traits in
+    traits.userInterfaceStyle == .dark ? UIColor(red: 0.051, green: 0.059, blue: 0.078, alpha: 1) : .systemBackground
+})
+let accent = Color(uiColor: UIColor { traits in
+    traits.userInterfaceStyle == .dark ? UIColor(red: 0.55, green: 0.94, blue: 0.92, alpha: 1)
+        : UIColor(red: 0.0, green: 0.42, blue: 0.47, alpha: 1)
+})
+
 @main
 struct Vasyan: App {
+    @AppStorage("appearance") private var appearance = 0
     @StateObject private var player = Player()
     @StateObject private var lan = Connect()
     @StateObject private var account = Account()
     var body: some Scene {
         WindowGroup {
             Library().environmentObject(player).environmentObject(account).environmentObject(lan).environmentObject(Offline.shared)
-                .preferredColorScheme(.dark).tint(mint)
-        }
-    }
-}
-
-struct Artwork: View {
-    let track: Track
-    var radius: CGFloat = 12
-    var body: some View {
-        Color.white.opacity(0.08).aspectRatio(1, contentMode: .fit)
-            .overlay {
-                AsyncImage(url: track.artwork) { image in image.resizable().scaledToFill() }
-                    placeholder: {
-                        LinearGradient(colors: [.indigo, mint.opacity(0.6), ink], startPoint: .topLeading, endPoint: .bottomTrailing)
-                            .overlay { Image(systemName: "waveform").resizable().scaledToFit().scaleEffect(0.42) }
-                    }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: radius))
-            .accessibilityHidden(true)
-    }
-}
-
-struct MiniPlayer: View {
-    @EnvironmentObject private var player: Player
-    let expand: () -> Void
-    var body: some View {
-        if let track = player.track {
-            HStack {
-                Button(action: expand) {
-                    HStack(spacing: 12) {
-                        Artwork(track: track).frame(width: 46)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(track.title).font(.subheadline.bold()).foregroundStyle(.white)
-                            Text(player.error ?? track.artist).font(.caption)
-                                .foregroundStyle(player.error == nil ? Color.gray : .orange)
-                        }.lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                }.buttonStyle(.plain)
-                PlayButton()
-                Button(action: player.next) { Image(systemName: "forward.end.fill").frame(width: 40, height: 44) }
-                    .disabled(!player.hasNext).accessibilityLabel("Следующий")
-            }.padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
-                .overlay(alignment: .bottom) {
-                    MiniProgress(clock: player.time, duration: player.duration)
-                        .frame(height: 2).padding(.horizontal, 22)
-                }.padding(.horizontal, 10)
-        }
-    }
-}
-
-struct MiniProgress: View {
-    @ObservedObject var clock: PlaybackTime
-    let duration: Double
-    var body: some View {
-        GeometryReader { frame in
-            Capsule().fill(mint).frame(width: frame.size.width * min(1, max(0, clock.seconds / max(1, duration))))
-        }.accessibilityHidden(true)
-    }
-}
-
-struct PlayButton: View {
-    @EnvironmentObject private var player: Player
-    var large = false
-    var body: some View {
-        Button(action: player.toggle) {
-            Group {
-                if player.loading { ProgressView().tint(ink) }
-                else {
-                    Image(systemName: player.error != nil ? "arrow.clockwise" : player.playing ? "pause.fill" : "play.fill")
-                        .font(.system(size: large ? 30 : 17, weight: .bold)).foregroundStyle(ink)
-                }
-            }.frame(width: large ? 78 : 44, height: large ? 78 : 44)
-                .background(mint, in: Circle())
-        }.accessibilityLabel(player.playing || player.loading ? "Пауза" : "Слушать")
-    }
-}
-
-struct NowPlaying: View {
-    @ObservedObject var clock: PlaybackTime
-    @EnvironmentObject private var player: Player
-    @Environment(\.dismiss) private var dismiss
-    @ViewState private var seek: Double?
-
-    private func time(_ value: Double) -> String {
-        let s = Int(min(864000, max(0, value)))
-        return String(format: "%d:%02d", s/60, s%60)
-    }
-
-    var body: some View {
-        if let song = player.track {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    Button { dismiss() } label: {
-                        Label("Сейчас играет", systemImage: "chevron.down").font(.headline)
-                    }.frame(maxWidth: .infinity)
-                    Artwork(track: song, radius: 28)
-                        .frame(maxWidth: 370).frame(maxWidth: .infinity)
-                        .simultaneousGesture(DragGesture(minimumDistance: 38).onEnded { value in
-                            let x = value.translation.width
-                            if abs(x) > max(60, abs(value.translation.height)) {
-                                if x < 0 { player.next() } else { player.previous() }
-                            }
-                        })
-                        .shadow(color: .black.opacity(0.25), radius: 24, y: 12)
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack { Text(song.title).font(.title2.bold()).lineLimit(3); Spacer(); SongMenu(song: song) }
-                        Text(song.artist).foregroundStyle(.secondary)
-                    }
-                    let limit = max(1, player.duration)
-                    VStack(spacing: 4) {
-                        Slider(value: Binding(get: { min(seek ?? clock.seconds, limit) }, set: { seek = $0 }),
-                               in: 0...limit, onEditingChanged: { editing in
-                            if !editing, let seconds = seek { player.seek(seconds); seek = nil }
-                        }).disabled(player.duration == 0 || player.loading).accessibilityLabel("Позиция")
-                        HStack {
-                            Text(time(seek ?? clock.seconds))
-                            Spacer()
-                            Text(time(player.duration))
-                        }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    }
-                    HStack { ShuffleButton(); Spacer()
-                        Button(action: player.previous) { Image(systemName: "backward.end.fill") }
-                            .accessibilityLabel("Предыдущий")
-                        Spacer(); PlayButton(large: true); Spacer()
-                        Button(action: player.next) { Image(systemName: "forward.end.fill") }
-                            .disabled(!player.hasNext).accessibilityLabel("Следующий")
-                        Spacer(); RepeatButton()
-                    }.font(.title).frame(maxWidth: .infinity)
-                    PlayerTools()
-                    if let error = player.error { Text(error).foregroundStyle(.orange) }
-                }.padding(24)
-            }
-            .background {
-                GeometryReader { geo in
-                    Artwork(track: song).frame(width: geo.size.width)
-                        .scaleEffect(1.7).blur(radius: 62).opacity(0.36)
-                }.background(ink).clipped().ignoresSafeArea()
-            }
-            .onChange(of: song.id) { seek = nil }
-            .presentationDragIndicator(.visible)
+                .preferredColorScheme(appearance == 0 ? nil : appearance == 1 ? .light : .dark).tint(accent)
         }
     }
 }
 
 struct AccountPage: View {
+    @AppStorage("appearance") private var appearance = 0
+    @EnvironmentObject private var player: Player
     @EnvironmentObject private var account: Account
     @Environment(\.dismiss) private var dismiss
     @ViewState private var name = ""
@@ -214,6 +85,17 @@ struct AccountPage: View {
                     }.disabled(submitting || name.isEmpty || password.isEmpty || (registering && username.isEmpty))
                 }
                 if let error { Text(error).foregroundStyle(.orange) }
+                Section("Приложение") {
+                    Picker("Оформление", selection: $appearance) {
+                        Text("Как на iPhone").tag(0)
+                        Text("Светлое").tag(1)
+                        Text("Тёмное").tag(2)
+                    }
+                    Toggle("Ровная громкость", isOn: $player.normalized)
+                    Toggle("Готовить следующий трек", isOn: $player.prefetch)
+                    Toggle("Сохранять тональность", isOn: $player.preservePitch)
+                }
+                LabeledContent("Версия Vasyan", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
             }.disabled(submitting).navigationTitle("Аккаунт")
                 .toolbar { Button("Готово") { dismiss() }.disabled(submitting) }
         }.interactiveDismissDisabled(submitting)

@@ -102,6 +102,9 @@ private final class Stub: URLProtocol {
             precondition(req.httpMethod == "POST" && req.url!.path.hasSuffix("/wave"))
             return (200, "{\"items\":[\(json),\(json)]}")
         }
+        precondition(PlaylistLink.id("https://music.youtube.com/playlist?list=PLabcdEFGhi-9&si=q") == "PLabcdEFGhi-9")
+        precondition(PlaylistLink.id("https://youtube.com.example.org/playlist?list=PLabcdEFGhi-9") == nil)
+        precondition(PlaylistLink.id("https://youtube.com/playlist?list=PLabc%2Fdefghi") == nil)
         let fresh = try await api.batch(.calm, excluding: [], token: "test")
         let skipped = try await api.batch(.calm, excluding: [song.id], token: "test")
         precondition(fresh == [song] && skipped.isEmpty)

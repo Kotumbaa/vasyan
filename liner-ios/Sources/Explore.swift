@@ -8,6 +8,7 @@ struct Library: View {
     @Environment(\.scenePhase) var phase
     @ViewState private var profile = false
     @ViewState private var expanded = false
+    private var active: Bool { player.track != nil || lan.remoteSong != nil }
     private var problem: String? { account.problem ?? offline.message ?? player.waveProblem }
 
     private func page<V: View>(_ view: V) -> some View {
@@ -22,18 +23,46 @@ struct Library: View {
                 }
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { MiniPlayer { expanded = true } }
+    }
+
+    private func legacy<V: View>(_ view: V) -> some View {
+        page(view).safeAreaInset(edge: .bottom, spacing: 0) {
+            if active {
+                MiniPlayer { expanded = true }.padding(8)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+                    .padding(.horizontal, 10)
+            }
+        }
+    }
+
+    @ViewBuilder private var tabs: some View {
+        if #available(iOS 26.1, *) {
+            TabView {
+                Tab("Главная", systemImage: "house.fill") { page(Home()) }
+                Tab("Медиатека", systemImage: "square.stack.fill") { page(Shelf()) }
+                Tab(role: .search) { page(Search()) }
+            }
+            .tabBarMinimizeBehavior(.onScrollDown)
+            .tabViewBottomAccessory(isEnabled: active) {
+                DockPlayer { expanded = true }
+            }
+        } else {
+            TabView {
+                legacy(Home()).tabItem { Label("Главная", systemImage: "house.fill") }
+                legacy(Shelf()).tabItem { Label("Медиатека", systemImage: "square.stack.fill") }
+                legacy(Search()).tabItem { Label("Поиск", systemImage: "magnifyingglass") }
+            }
+        }
     }
 
     var body: some View {
-        TabView {
-            page(Home()).tabItem { Label("Главная", systemImage: "waveform") }
-            page(Search()).tabItem { Label("Поиск", systemImage: "magnifyingglass") }
-            page(Shelf()).tabItem { Label("Медиатека", systemImage: "square.stack.fill") }
-        }
-        .id(account.uid)
+        tabs.id(account.uid)
         .sheet(isPresented: $profile) { AccountPage() }
-        .sheet(isPresented: $expanded) { NowPlaying(clock: player.time) }
+        .sheet(isPresented: $expanded) {
+            if let song = lan.remoteSong { RemoteListening(song: song).preferredColorScheme(.dark) }
+            else { NowPlaying(clock: player.time).preferredColorScheme(.dark) }
+        }
+        .onChange(of: active) { if !active { expanded = false } }
         .task(id: account.uid) {
             lan.disconnect()
             player.attach(account)
@@ -141,13 +170,14 @@ struct Home: View {
                             }.frame(width: 56, height: 56).background(mint, in: Circle())
                         }.accessibilityLabel(player.mood == mood && player.playing ? "Пауза" : "Запустить волну")
                     }.disabled(waiting)
-                }.padding(22).background {
+                }.padding(22).foregroundStyle(.white).tint(mint).background {
                     if player.mood == mood && player.playing && !reduceMotion {
                         TimelineView(.animation(minimumInterval: 1.0 / 20)) { context in
                             WaveArt(phase: context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 9) * 2 * .pi / 9)
                         }
                     } else { WaveArt() }
                 }.clipShape(RoundedRectangle(cornerRadius: 28))
+                CoverRail(name: "Недавно играло", songs: player.recent)
                 if let issue { Text(issue).foregroundStyle(.secondary) }
                 if !mixes.isEmpty {
                     Text("Миксы дня").font(.title2.bold())
@@ -164,17 +194,25 @@ struct Home: View {
                         }
                     }
                 }
-                Text("Популярное").font(.title2.bold()).padding(.top, 6)
+                NavigationLink { SongPage(title: "Популярное", songs: songs) } label: {
+                    HStack(spacing: 8) {
+                        Text("Популярное").font(.title2.bold())
+                        Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
+                    }
+                }.buttonStyle(.plain).padding(.top, 6)
                 if songs.isEmpty && issue == nil { ProgressView() }
-                SongRows(songs: songs)
+                SongRows(songs: songs, limit: 6)
             }.padding(18)
-        }.background(ink).navigationTitle("Vasyan")
+        }.background(canvas).navigationTitle("Vasyan")
             .sheet(isPresented: $login) { AccountPage() }
             .task { if songs.isEmpty { await reload() } }.refreshable { await reload() }
     }
 }
 
 struct Search: View {
+    @EnvironmentObject var player: Player
+    @EnvironmentObject var account: Account
+    @EnvironmentObject var offline: Offline
     @ViewState private var input = ""
     @ViewState private var kind = Kind.track
     @AppStorage("catalog.spotify") private var spotify = false
@@ -193,27 +231,49 @@ struct Search: View {
                     HStack {
                         ForEach(Kind.allCases, id: \.self) { k in
                             Button(k.label) { kind = k }.font(.subheadline.bold()).padding(10)
-                                .foregroundStyle(kind == k ? ink : .white)
-                                .background(kind == k ? mint : .white.opacity(0.09), in: Capsule())
+                                .foregroundStyle(kind == k ? canvas : Color.primary)
+                                .background(kind == k ? accent : Color.primary.opacity(0.08), in: Capsule())
                         }
                     }
                 }
-                if let id = SpotifyList.id(input) {
-                    NavigationLink("Открыть плейлист Spotify") { Detail(id: id, kind: .playlist) }
+                if input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    NavigationLink { ImportPage() } label: {
+                        Label("Импортировать плейлист", systemImage: "square.and.arrow.down")
+                    }.padding(.vertical, 8)
+                    if !player.recent.isEmpty {
+                        Text("Недавно играло").font(.title2.bold())
+                        SongRows(songs: player.recent, limit: 8)
+                    } else {
+                        CoverRail(name: "Любимые треки", songs: account.favorites)
+                        CoverRail(name: "На iPhone", songs: offline.items.map(\.track))
+                    }
+                } else if let id = PlaylistLink.id(input) {
+                    NavigationLink("Открыть плейлист") { Detail(id: id, kind: .playlist) }
                 } else {
+                    if kind == .track {
+                        let saved = offline.items.map(\.track).filter {
+                            $0.title.localizedStandardContains(input) || $0.artist.localizedStandardContains(input)
+                        }
+                        if !saved.isEmpty {
+                            Text("На iPhone").font(.title3.bold())
+                            SongRows(songs: saved, limit: 5)
+                            Text(spotify ? "Spotify" : "YouTube").font(.title3.bold())
+                        }
+                    }
                     if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
                     SongRows(songs: songs)
                     GroupRows(items: groups, kind: kind)
                 }
             }.padding(16)
-        }.scrollDismissesKeyboard(.immediately).background(ink).navigationTitle("Поиск")
+        }.scrollDismissesKeyboard(.immediately).background(canvas).navigationTitle("Поиск")
             .searchable(text: $input, placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: "Название, артист или ссылка Spotify")
+                        prompt: "Песня, артист или ссылка")
             .autocorrectionDisabled().onSubmit(of: .search) { retry += 1 }
             .task(id: "\(kind.rawValue)/\(spotify)/\(retry)/\(input)") {
                 songs = []; groups = []
                 let q = input.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !q.isEmpty, SpotifyList.id(q) == nil else { status = ""; return }
+                guard !q.isEmpty, PlaylistLink.id(q) == nil else { status = ""; return }
+                guard !q.contains("://") else { status = "Нужна публичная ссылка на плейлист Spotify или YouTube."; return }
                 status = "Ищем…"
                 do {
                     try await Task.sleep(for: .milliseconds(380))

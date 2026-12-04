@@ -43,7 +43,12 @@ struct Packet: Codable {
     private var updates: Task<Void, Never>?
     private let id = UUID().uuidString
     private weak var player: Player?
-    private var controlsPhone = false
+    @Published private var controlsPhone = false
+    var remoteSong: Track? {
+        guard peer != nil, !controlsPhone, remote?.isSlave != true,
+              player?.playing != true, player?.loading != true else { return nil }
+        return remote?.track?.song
+    }
 
     func disconnect() {
         reader?.cancel(); updates?.cancel()
@@ -81,7 +86,12 @@ struct Packet: Codable {
                         }
                         pending = false; peer = p.deviceName ?? host
                     } else if peer != nil {
-                        if p.type == "state" { remote = p }
+                        if p.type == "state" {
+                            remote = p
+                            if p.isPlaying == true && p.isSlave != true && !player.playing && !player.loading {
+                                controlsPhone = false
+                            }
+                        }
                         if p.type == "command" { apply(p, player) }
                     }
                 }
@@ -93,7 +103,7 @@ struct Packet: Codable {
             var attempts = 0
             while socket === ws && !Task.isCancelled {
                 if peer != nil {
-                    if player.playing { controlsPhone = true }
+                    if player.playing && !controlsPhone { controlsPhone = true }
                     let song = player.track.flatMap { $0.local ? nil : WireTrack($0) }
                     send(Packet(type: "state", deviceId: id, deviceName: "iPhone", platform: "ios",
                                 track: song, isPlaying: player.playing && song != nil,

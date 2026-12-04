@@ -13,46 +13,90 @@ struct Shelf: View {
         do { lists = try await account.authorized(Worker.live.playlists); issue = nil }
         catch { if !Task.isCancelled { issue = error.localizedDescription } }
     }
-    var body: some View {
-        List {
-            Section {
-                if account.uid != nil {
-                    NavigationLink {
-                        SongPage(title: "Любимые треки", songs: account.favorites)
-                            .refreshable { await account.reload() }
-                    } label: { Label("Любимые треки", systemImage: "heart.fill") }
-                    NavigationLink { History() } label: { Label("История", systemImage: "clock") }
-                } else { SignInPrompt() }
-            }
-            Section {
-                NavigationLink {
-                    SongPage(title: "На iPhone", songs: offline.items.map(\.track))
-                } label: { Label("На iPhone · \(offline.items.count)", systemImage: "arrow.down.circle.fill") }
-                Button("Добавить из Файлов", systemImage: "folder.badge.plus") { files = true }
-                if offline.remaining > 0 {
-                    Text("В очереди на скачивание · \(offline.remaining)")
-                    Button("Остановить очередь") { offline.stopBatch() }
-                }
-                if !offline.pending.isEmpty { Text("Скачивается · \(offline.pending.count)") }
-            } footer: { Text("Файлы доступны всем аккаунтам на этом iPhone и остаются после выхода.") }
+    @ViewState private var login = false
+    private func shortcut(_ title: String, _ icon: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).font(.title3).frame(width: 28)
+            Text(title).foregroundStyle(.primary)
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+        }.frame(minHeight: 52)
+    }
+    private var tiles: some View {
+        HStack(spacing: 12) {
+            let likes = LibraryTile(title: "Избранное", icon: "heart.fill",
+                caption: account.uid == nil ? "Войти" : "Треков · \(account.favorites.count)",
+                colors: [.init(red:0.68,green:0.19,blue:0.46), .init(red:0.32,green:0.16,blue:0.5)])
             if account.uid != nil {
-                Section("Мои плейлисты") {
-                    Button("Создать плейлист", systemImage: "plus") { create = true }
+                NavigationLink {
+                    SongPage(title: "Любимые треки", songs: account.favorites)
+                        .refreshable { await account.reload() }
+                } label: { likes }
+            } else {
+                Button { login = true } label: { likes }
+            }
+            NavigationLink {
+                SongPage(title: "На iPhone", songs: offline.items.map(\.track))
+            } label: {
+                LibraryTile(title: "На iPhone", icon: "arrow.down.circle.fill",
+                    caption: "Треков · \(offline.items.count)",
+                    colors: [.init(red:0.07,green:0.49,blue:0.54), .init(red:0.18,green:0.24,blue:0.56)])
+            }
+        }.buttonStyle(.plain)
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                tiles
+                if !offline.pending.isEmpty || offline.remaining > 0 {
+                    HStack {
+                        ProgressView()
+                        Text("Загрузка · \(max(offline.pending.count, offline.remaining))")
+                        Spacer()
+                        if offline.remaining > 0 { Button("Стоп") { offline.stopBatch() } }
+                    }.font(.footnote)
+                }
+                VStack(spacing: 0) {
+                    if account.uid != nil {
+                        NavigationLink { History() } label: { shortcut("История", "clock") }
+                        Divider()
+                    }
+                    NavigationLink { ImportPage() } label: { shortcut("Импорт плейлиста", "square.and.arrow.down") }
+                    Divider()
+                    Button { files = true } label: { shortcut("Добавить из Файлов", "folder.badge.plus") }
+                }
+                if account.uid != nil {
+                    HStack {
+                        Text("Плейлисты").font(.title2.bold())
+                        Spacer()
+                        Button { create = true } label: { Image(systemName: "plus.circle.fill").font(.title2) }
+                            .accessibilityLabel("Создать плейлист")
+                    }
                     if let issue { Text(issue).foregroundStyle(.secondary) }
-                    ForEach(lists) { list in
-                        NavigationLink { OwnList(item: list) } label: {
-                            HStack(spacing: 14) {
-                                Poster(item: list)
-                                VStack(alignment: .leading) {
-                                    Text(list.label).font(.headline)
+                    if lists.isEmpty && issue == nil {
+                        Button("Создать первый плейлист") { create = true }
+                    }
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible())],
+                              alignment: .leading, spacing: 20) {
+                        ForEach(lists) { list in
+                            NavigationLink { OwnList(item: list) } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    GeometryReader { geo in Mosaic(item: list, width: geo.size.width) }
+                                        .aspectRatio(1, contentMode: .fit).padding(.bottom, 4)
+                                    Text(list.label).font(.subheadline.bold()).lineLimit(1)
                                     Text("Треков · \(list.trackCount ?? 0)").font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                            }.buttonStyle(.plain)
                         }
                     }
                 }
-            }
-        }.scrollContentBackground(.hidden).background(ink).navigationTitle("Медиатека")
+                CoverRail(name: "Добавлено на iPhone", songs: offline.items.map(\.track))
+                Text("Загрузки и файлы видны всем аккаунтам на этом iPhone.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }.padding(18)
+        }.background(canvas).navigationTitle("Медиатека")
+            .sheet(isPresented: $login) { AccountPage() }
             .task(id: account.listVersion) { await reload() }
             .refreshable { await reload(); await account.reload() }
             .sheet(isPresented: $create) { AddSongs(songs: [], title: "") }
@@ -90,7 +134,7 @@ struct History: View {
                 if busy { ProgressView() }
                 else if let cursor { Button("Загрузить ещё") { Task { await load(cursor) } } }
             }.padding(18)
-        }.background(ink).navigationTitle("История").task { await load() }.refreshable { await load() }
+        }.background(canvas).navigationTitle("История").task { await load() }.refreshable { await load() }
     }
 }
 
@@ -165,6 +209,7 @@ struct OwnList: View {
     @ViewState private var name = ""
     @ViewState private var title: String?
     @ViewState private var target: Entry?
+    @ViewState private var filter = ""
 
     private func load() async {
         do { entries = try await account.authorized { try await Worker.live.entries(item.id, token: $0) } }
@@ -179,13 +224,21 @@ struct OwnList: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 13) {
-                PlayListHeader(songs: entries.map(\.track), title: title ?? item.label)
+                let shown = filter.isEmpty ? entries : entries.filter {
+                    $0.track.title.localizedStandardContains(filter) || $0.track.artist.localizedStandardContains(filter)
+                }
+                if filter.isEmpty {
+                    Mosaic(item: item, width: 208).shadow(color: .black.opacity(0.19), radius: 18, y: 9)
+                        .frame(maxWidth: .infinity).padding(.vertical, 10)
+                }
+                PlayListHeader(songs: shown.map(\.track), title: title ?? item.label)
                 if entries.isEmpty { Text("Добавляй треки через меню ⋯ рядом с песней.") }
-                SongRows(songs: entries.map(\.track)) { i in
-                    if entries.indices.contains(i) { target = entries[i]; deleting = true }
+                SongRows(songs: shown.map(\.track)) { i in
+                    if shown.indices.contains(i) { target = shown[i]; deleting = true }
                 }
             }.padding(18)
-        }.background(ink).navigationTitle(title ?? item.label)
+        }.background(canvas).navigationTitle(title ?? item.label)
+            .searchable(text: $filter, prompt: "Найти в плейлисте")
             .task(id: account.listVersion) { await load() }.refreshable { await load() }
             .toolbar {
                 Menu("Изменить") {

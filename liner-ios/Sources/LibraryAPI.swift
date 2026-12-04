@@ -203,3 +203,16 @@ enum SpotifyList {
         return "sp:playlist:" + url.lastPathComponent
     }
 }
+
+enum PlaylistLink {
+    static func id(_ text: String) -> String? {
+        if let id = SpotifyList.id(text) { return id }
+        guard let url = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              url.scheme == "https", ["music.youtube.com", "www.youtube.com", "youtube.com"].contains(url.host ?? ""),
+              url.path == "/playlist",
+              let id = url.queryItems?.first(where: { $0.name == "list" })?.value,
+              id.range(of: "^[A-Za-z0-9_-]{10,128}$", options: .regularExpression) != nil
+        else { return nil }
+        return id
+    }
+}

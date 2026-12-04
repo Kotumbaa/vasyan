@@ -16,6 +16,10 @@
 		D37191E23791067FDABBF350 /* PlaybackQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD3258C2BCFE7E2E99162F58 /* PlaybackQueue.swift */; };
 		5FFB5DBA89E37C8D71DCA0AA /* Shelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD54FF93DD0174881F4FBA13 /* Shelf.swift */; };
 		7B786D9F2D2D940FFA7D646A /* Controls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 350307CB4E1A370363E274F4 /* Controls.swift */; };
+		FB7CF584A29915A170A53884 /* Loudness.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2C74C708E88968A9D8FE88D /* Loudness.swift */; };
+		EA83AA61EDF22992A2535215 /* Artwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = F707FDA6649441C1062C4E8C /* Artwork.swift */; };
+		2923FD83D27052214ACE40F3 /* Listening.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AF9EBF5A230FE242FA35AC1 /* Listening.swift */; };
+		1357B7680D8B8B399D468DB9 /* Collections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 875F9DEEC40B821EDDC9B322 /* Collections.swift */; };
 		35E0A002EC973CD7D9630EE3 /* Account.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D4259BE1A71C5F40F019B90 /* Account.swift */; };
 		696A37498FB3B8D8F4D56E93 /* Worker.swift in Sources */ = {isa = PBXBuildFile; fileRef = F83436D08A63E67E1549BCEF /* Worker.swift */; };
 		87F5B7FB03DE270CC1EF49F0 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 28AAD1477D5182D66D4B03B3 /* Assets.xcassets */; };
@@ -33,6 +37,10 @@
 		AD3258C2BCFE7E2E99162F58 /* PlaybackQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackQueue.swift; sourceTree = "<group>"; };
 		FD54FF93DD0174881F4FBA13 /* Shelf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shelf.swift; sourceTree = "<group>"; };
 		350307CB4E1A370363E274F4 /* Controls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls.swift; sourceTree = "<group>"; };
+		D2C74C708E88968A9D8FE88D /* Loudness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Loudness.swift; sourceTree = "<group>"; };
+		F707FDA6649441C1062C4E8C /* Artwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Artwork.swift; sourceTree = "<group>"; };
+		5AF9EBF5A230FE242FA35AC1 /* Listening.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Listening.swift; sourceTree = "<group>"; };
+		875F9DEEC40B821EDDC9B322 /* Collections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Collections.swift; sourceTree = "<group>"; };
 		6D4259BE1A71C5F40F019B90 /* Account.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Account.swift; sourceTree = "<group>"; };
 		7B594B6DB375E1BF3F23CDD6 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		7D1043473D55BFA90E8530D3 /* Vasyan.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Vasyan.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -72,6 +80,10 @@
 				AD3258C2BCFE7E2E99162F58 /* PlaybackQueue.swift */,
 				FD54FF93DD0174881F4FBA13 /* Shelf.swift */,
 				350307CB4E1A370363E274F4 /* Controls.swift */,
+				D2C74C708E88968A9D8FE88D /* Loudness.swift */,
+				F707FDA6649441C1062C4E8C /* Artwork.swift */,
+				5AF9EBF5A230FE242FA35AC1 /* Listening.swift */,
+				875F9DEEC40B821EDDC9B322 /* Collections.swift */,
 				6D4259BE1A71C5F40F019B90 /* Account.swift */,
 				D9971AA8CEDEB53072ACC646 /* Player.swift */,
 				0F79223F911F2587341BFF3D /* Vasyan.swift */,
@@ -158,6 +170,10 @@
 				D37191E23791067FDABBF350 /* PlaybackQueue.swift in Sources */,
 				5FFB5DBA89E37C8D71DCA0AA /* Shelf.swift in Sources */,
 				7B786D9F2D2D940FFA7D646A /* Controls.swift in Sources */,
+				FB7CF584A29915A170A53884 /* Loudness.swift in Sources */,
+				EA83AA61EDF22992A2535215 /* Artwork.swift in Sources */,
+				2923FD83D27052214ACE40F3 /* Listening.swift in Sources */,
+				1357B7680D8B8B399D468DB9 /* Collections.swift in Sources */,
 				35E0A002EC973CD7D9630EE3 /* Account.swift in Sources */,
 				2539D5878948576E121BCDC3 /* Player.swift in Sources */,
 				AA9905ED34B72C83A89391A8 /* Vasyan.swift in Sources */,
@@ -173,7 +189,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -182,7 +198,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.vasyan.ios.localplayer;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -196,7 +212,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -205,7 +221,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.vasyan.ios.localplayer;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

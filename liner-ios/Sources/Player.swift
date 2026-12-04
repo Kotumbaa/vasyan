@@ -27,6 +27,7 @@ import UIKit
     weak var account: Account?
     var queue: [Track] { playlist.tracks }
     var index: Int { playlist.index }
+    @Published private(set) var recent: [Track] = []
     private var listened = 0.0
     private var backward = false
     private let listeningSession = UUID().uuidString
@@ -42,6 +43,23 @@ import UIKit
     private var queueOwner: String?
     struct Snapshot: Codable { var queue: PlaybackQueue; var time: Double; var uid: String? }
 
+    @Published var normalized = UserDefaults.standard.object(forKey: "normalize") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(normalized, forKey: "normalize"); adjustGain() }
+    }
+    @Published var preservePitch = UserDefaults.standard.object(forKey: "pitch") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(preservePitch, forKey: "pitch")
+            player.currentItem?.audioTimePitchAlgorithm = preservePitch ? .spectral : .varispeed
+        }
+    }
+    @Published var prefetch = UserDefaults.standard.object(forKey: "prefetch") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(prefetch, forKey: "prefetch"); prepareNext() }
+    }
+    private var db: Double?
+    private(set) var level = 1.0
+    private var ahead: Task<Void, Never>?
+    private var nextSong: Track?
+    private var resolved: (Track, Worker.Stream, Date)?
     private let player = AVPlayer()
     private var request: Task<Void, Never>?
     private var clock: Any?
@@ -88,7 +106,7 @@ import UIKit
             if let data = try? Data(contentsOf: snapshot),
                let saved = try? JSONDecoder().decode(Snapshot.self, from: data),
                saved.uid == account.uid, let song = saved.queue.current {
-                playlist = saved.queue; track = song
+                playlist = saved.queue; track = song; recent = [song]
                 duration = max(0, (song.durationMs ?? 0)/1000)
                 position = saved.time
             }
@@ -110,8 +128,9 @@ import UIKit
                 }.store(in: &observers)
         } else if queueOwner != account.uid {
             pause(); stopWave(); coverRequest?.cancel()
+            ahead?.cancel(); nextSong = nil; resolved = nil
             events.removeAll(); itemWatch = nil; player.replaceCurrentItem(with: nil)
-            track = nil; playlist = PlaybackQueue(); owner = nil; listened = 0
+            track = nil; recent = []; playlist = PlaybackQueue(); owner = nil; listened = 0
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             queueOwner = account.uid
             try? FileManager.default.removeItem(at: snapshot)
@@ -149,8 +168,30 @@ import UIKit
         playlist.repeatMode = RepeatMode(rawValue: (playlist.repeatMode.rawValue + 1) % 3) ?? .off
         publish()
     }
-    var level: Double { Double(player.volume) }
-    func volume(_ value: Double) { player.volume = Float(min(1, max(0, value))) }
+    func volume(_ value: Double) { level = min(1, max(0, value)); adjustGain() }
+
+    private func adjustGain() {
+        player.volume = Float(level * (normalized ? Loudness.gain(db: db) : 1))
+    }
+
+    private func prepareNext() {
+        let candidate = playlist.next.map { queue[$0] }
+        let next = prefetch && playing && playlist.repeatMode != .one ? candidate : nil
+        if !prefetch { resolved = nil }
+        guard next != nextSong else { return }
+        ahead?.cancel()
+        nextSong = next
+        guard let next, !next.local, Offline.shared.url(next) == nil,
+              !(resolved?.0 == next && (resolved?.2 ?? .distantPast) > Date()) else { return }
+        ahead = Task {
+            do {
+                try await Task.sleep(for: .seconds(1))
+                let stream = try await Worker.live.resolve(next)
+                try Task.checkCancellation()
+                resolved = (next, stream, Date().addingTimeInterval(600))
+            } catch { /* Normal playback retries on demand. */ }
+        }
+    }
     func speed(_ value: Float) { rate = value; if playing { player.rate = value }; publish() }
     func sleep(minutes: Int) {
         sleepEnd = minutes > 0 ? Date().addingTimeInterval(Double(minutes) * 60) : nil
@@ -171,6 +212,7 @@ import UIKit
                 for song in fresh { playlist.add(song, next: false) }
                 while queue.count > 300 && index > 150 { playlist.remove(0) }
                 refill = nil
+                publish()
                 if awaitingMore { awaitingMore = false; next() }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -263,23 +305,27 @@ import UIKit
         loading = true
         publish()
         more()
-        if let url = song.artwork {
-            coverRequest = Task {
-                guard let (data, _) = try? await URLSession.shared.data(from: url),
-                      !Task.isCancelled, let image = UIImage(data: data) else { return }
-                artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-                publish()
-            }
+        coverRequest = Task {
+            guard let image = await Pictures.shared.load(song, large: true), !Task.isCancelled else { return }
+            artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            publish()
         }
         request = Task {
             do {
-                let url: URL
-                if let file = Offline.shared.url(song) { url = file }
+                let stream: Worker.Stream
+                if let file = Offline.shared.url(song) {
+                    stream = .init(url: file, loudnessDb: Offline.shared.loudness(song))
+                }
                 else if song.local { throw ServiceError(message: "Добавь файл заново через медиатеку.") }
-                else { url = try await Worker.live.stream(song) }
+                else if let (match, cached, expiry) = resolved, match == song && expiry > Date() {
+                    stream = cached; resolved = nil
+                } else { stream = try await Worker.live.resolve(song) }
                 try Task.checkCancellation()
                 request = nil
-                let item = AVPlayerItem(url: url)
+                db = stream.loudnessDb
+                adjustGain()
+                let item = AVPlayerItem(url: stream.url)
+                item.audioTimePitchAlgorithm = preservePitch ? .spectral : .varispeed
                 player.replaceCurrentItem(with: item)
                 watch(item)
                 resume()
@@ -331,11 +377,15 @@ import UIKit
 
     private func updateRate() {
         playing = player.timeControlStatus == .playing
+        if playing, let song = track, recent.first?.id != song.id {
+            recent = [song] + recent.filter { $0.id != song.id }.prefix(17)
+        }
         loading = request != nil || player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         publish()
     }
 
     private func publish() {
+        prepareNext()
         guard let track else { return }
         MPRemoteCommandCenter.shared().nextTrackCommand.isEnabled = hasNext
         var info: [String: Any] = [

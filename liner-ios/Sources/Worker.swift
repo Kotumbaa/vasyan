@@ -138,16 +138,20 @@ struct Worker {
                            body: body, token: token)
     }
 
-    func stream(_ track: Track) async throws -> URL {
-        struct Stream: Decodable { let url: URL }
+    struct Stream: Decodable { let url: URL; let loudnessDb: Double? }
+
+    func stream(_ track: Track) async throws -> URL { try await resolve(track).url }
+
+    func resolve(_ track: Track) async throws -> Stream {
         let query = ["videoId": track.id, "title": track.title, "artist": track.artist,
                      "durationMs": String(track.durationMs ?? 0)]
         let data = try await call("stream/resolve", query: query)
-        let url = try JSONDecoder().decode(Stream.self, from: data).url
+        let stream = try JSONDecoder().decode(Stream.self, from: data)
+        let url = stream.url
         guard url.scheme == "https", url.host == Self.host, url.user == nil, url.password == nil,
               url.port == nil || url.port == 443,
               ["/v1/stream/play", "/v1/stream/play.m3u8"].contains(url.path)
         else { throw URLError(.badServerResponse) }
-        return url
+        return stream
     }
 }

@@ -13,7 +13,7 @@ extension Track {
 // Downloads belong to this device. Relative paths survive reinstallation over the old app.
 @MainActor final class Offline: NSObject, ObservableObject, AVAssetDownloadDelegate {
     static let shared = Offline()
-    struct Saved: Codable { let track: Track; let path: String }
+    struct Saved: Codable { let track: Track; let path: String; var db: Double? }
     @Published private(set) var items: [Saved] = []
     @Published private(set) var pending: Set<String> = []
     @Published var message: String?
@@ -23,6 +23,7 @@ extension Track {
     private let folder = URL.applicationSupportDirectory.appendingPathComponent("Audio", isDirectory: true)
     private var index: URL { folder.appendingPathComponent("library.json") }
     private let fm = FileManager.default
+    private var levels: [String: Double] = [:]
     private var destinations: [Int: URL] = [:]
     private lazy var downloads = AVAssetDownloadURLSession(
         configuration: .background(withIdentifier: "dev.vasyan.offline"),
@@ -58,19 +59,26 @@ extension Track {
         items = next
     }
 
+    func loudness(_ track: Track) -> Double? {
+        items.first { $0.track.id == track.id }?.db
+    }
+
     func delete(_ track: Track) {
         do {
             if let path = url(track) { try fm.removeItem(at: path) }
             try write(items.filter { $0.track.id != track.id })
+            Task { await Pictures.shared.remove(track) }
         } catch { message = error.localizedDescription }
     }
 
     private func store(_ song: Track, at file: URL) throws {
         let prefix = home.path + "/"
         guard file.path.hasPrefix(prefix) else { throw URLError(.badURL) }
-        let entry = Saved(track: song, path: String(file.path.dropFirst(prefix.count)))
+        let entry = Saved(track: song, path: String(file.path.dropFirst(prefix.count)),
+                          db: levels.removeValue(forKey: song.id))
         do { try write([entry] + items.filter { $0.track.id != song.id }) }
         catch { try? fm.removeItem(at: file); throw error }
+        if !song.local { Task { await Pictures.shared.save(song) } }
     }
 
     func importAudio(_ source: URL) async {
@@ -86,8 +94,13 @@ extension Track {
             let tags = (try? await asset.load(.commonMetadata)) ?? []
             let title = try? await tags.first { $0.commonKey == .commonKeyTitle }?.load(.stringValue)
             let artist = try? await tags.first { $0.commonKey == .commonKeyArtist }?.load(.stringValue)
-            try store(.song(id: "file:" + id, title: title ?? source.deletingPathExtension().lastPathComponent,
-                            artist: artist ?? "На iPhone", length: length.isFinite ? length * 1000 : nil), at: dest)
+            levels["file:" + id] = await Task.detached(priority: .utility) { try? Loudness.measure(dest) }.value
+            let song = Track.song(id: "file:" + id, title: title ?? source.deletingPathExtension().lastPathComponent,
+                            artist: artist ?? "На iPhone", length: length.isFinite ? length * 1000 : nil)
+            if let bytes = try? await tags.first(where: { $0.commonKey == .commonKeyArtwork })?.load(.dataValue) {
+                await Pictures.shared.save(song, embedded: bytes)
+            }
+            try store(song, at: dest)
         } catch { try? fm.removeItem(at: dest); message = error.localizedDescription }
     }
 
@@ -115,7 +128,9 @@ extension Track {
     func download(_ song: Track) async {
         guard !song.local, url(song) == nil, pending.insert(song.id).inserted else { return }
         do {
-            let url = try await Worker.live.stream(song)
+            let stream = try await Worker.live.resolve(song)
+            let url = stream.url
+            levels[song.id] = stream.loudnessDb
             if url.pathExtension == "m3u8" {
                 let config = AVAssetDownloadConfiguration(asset: AVURLAsset(url: url), title: song.title)
                 let task = downloads.makeAssetDownloadTask(downloadConfiguration: config)
@@ -133,6 +148,10 @@ extension Track {
                 var flags = URLResourceValues()
                 flags.isExcludedFromBackup = true
                 try dest.setResourceValues(flags)
+                if levels[song.id] == nil {
+                    let file = dest
+                    levels[song.id] = await Task.detached(priority: .utility) { try? Loudness.measure(file) }.value
+                }
                 try store(song, at: dest)
             } catch { try? fm.removeItem(at: dest); throw error }
         } catch { message = error.localizedDescription }

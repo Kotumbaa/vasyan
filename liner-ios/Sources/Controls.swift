@@ -57,7 +57,7 @@ struct ShuffleButton: View {
     @EnvironmentObject var player: Player
     var body: some View {
         Button(action: player.shuffle) { Image(systemName: "shuffle").font(.body.bold()) }
-            .tint(player.playlist.shuffled ? mint : .gray).accessibilityLabel("Перемешать")
+            .tint(player.playlist.shuffled ? mint : .white.opacity(0.65)).accessibilityLabel("Перемешать")
     }
 }
 
@@ -66,7 +66,7 @@ struct RepeatButton: View {
     var body: some View {
         Button(action: player.cycle) {
             Image(systemName: player.playlist.repeatMode == .one ? "repeat.1" : "repeat").font(.body.bold())
-        }.tint(player.playlist.repeatMode == .off ? .gray : mint).accessibilityLabel("Повтор")
+        }.tint(player.playlist.repeatMode == .off ? .white.opacity(0.65) : mint).accessibilityLabel("Повтор")
     }
 }
 
@@ -85,20 +85,17 @@ struct PlayerTools: View {
     @EnvironmentObject var account: Account
     @EnvironmentObject var offline: Offline
     @ViewState private var queue = false
-    @ViewState private var lyrics = false
+    @Binding var lyrics: Bool
     var body: some View {
         HStack {
             Routes().frame(width: 40, height: 44)
             Spacer()
             if let song = player.track, !song.local {
-                Button { lyrics = true } label: { Image(systemName: "quote.bubble") }.accessibilityLabel("Текст")
+                Button { withAnimation(.easeInOut(duration: 0.22)) { lyrics.toggle() } } label: {
+                    Image(systemName: lyrics ? "quote.bubble.fill" : "quote.bubble")
+                        .frame(width: 44, height: 44)
+                }.accessibilityLabel(lyrics ? "Обложка" : "Текст")
                 Spacer()
-                if account.uid != nil {
-                    Button { Task { await account.toggle(song) } } label: {
-                        Image(systemName: account.contains(song) ? "heart.fill" : "heart")
-                    }.disabled(account.busy).accessibilityLabel("Избранное")
-                    Spacer()
-                }
             }
             Menu {
                 Menu("Скорость · \(player.rate.formatted())×") {
@@ -106,6 +103,9 @@ struct PlayerTools: View {
                         Button("\(speed.formatted())×") { player.speed(speed) }
                     }
                 }
+                Toggle("Сохранять тональность", isOn: $player.preservePitch)
+                Toggle("Ровная громкость", isOn: $player.normalized)
+                Toggle("Готовить следующий трек", isOn: $player.prefetch)
                 Menu("Таймер сна") {
                     ForEach([15, 30, 45, 60], id: \.self) { m in Button("\(m) мин") { player.sleep(minutes: m) } }
                     Button("Выключить") { player.sleep(minutes: 0) }
@@ -115,7 +115,6 @@ struct PlayerTools: View {
             Button { queue = true } label: { Image(systemName: "list.bullet") }.accessibilityLabel("Очередь")
         }.font(.title3).padding(.horizontal, 8)
             .sheet(isPresented: $queue) { UpNext() }
-            .sheet(isPresented: $lyrics) { LyricsPage(clock: player.time) }
         if let date = player.sleepEnd {
             Text("Пауза в \(date, style: .time)").font(.footnote).foregroundStyle(.secondary)
         }
@@ -158,7 +157,7 @@ struct UpNext: View {
     }
 }
 
-struct LyricsPage: View {
+struct InlineLyrics: View {
     @ObservedObject var clock: PlaybackTime
     @EnvironmentObject var player: Player
     @Environment(\.dismiss) var dismiss
@@ -168,24 +167,24 @@ struct LyricsPage: View {
         lines.lastIndex { ($0.time ?? .infinity) <= clock.seconds }
     }
     var body: some View {
-        NavigationStack {
+        Group {
             ScrollViewReader { proxy in
-                ScrollView {
+                ScrollView(showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: 22) {
                         if !status.isEmpty { Text(status) }
                         let current = active
                         ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
                             Text(line.text).font(.system(.title2, design: .rounded, weight: .bold))
-                                .foregroundStyle(line.time == nil ? .white : current == i ? mint : Color.white.opacity(0.52))
+                                .foregroundStyle(line.time == nil ? .white : current == i ? .white : Color.white.opacity(0.5))
                                 .onTapGesture { if let t = line.time { player.seek(t) } }.id(i)
                         }
-                    }.padding(24).padding(.bottom, 160)
+                    }.padding(.vertical, 70).frame(maxWidth: .infinity, alignment: .leading)
                 }.onChange(of: active) { _, index in
                     if let index { withAnimation { proxy.scrollTo(index, anchor: .center) } }
                 }
-            }.background(LinearGradient(colors: [.indigo.opacity(0.54), ink], startPoint: .topLeading, endPoint: .bottom))
-                .navigationTitle(player.track?.title ?? "Текст").navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button("Готово") { dismiss() } }
+            }.mask(LinearGradient(stops: [.init(color: .clear, location: 0),
+                .init(color: .black, location: 0.1), .init(color: .black, location: 0.88),
+                .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
                 .task(id: player.track?.id) {
                     lines = []
                     guard let track = player.track, !track.local else { status = "Для локального файла текста нет"; return }

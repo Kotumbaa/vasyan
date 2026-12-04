@@ -6,7 +6,7 @@ struct Poster: View {
     var round = false
     var body: some View {
         AsyncImage(url: item.image) { $0.resizable().scaledToFill() } placeholder: {
-            ZStack { WaveArt(); Image(systemName: "music.note.list") }
+            ZStack { WaveArt(); Image(systemName: "music.note.list").foregroundStyle(.white) }
         }.frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: round ? size/2 : size*0.16))
     }
@@ -45,7 +45,7 @@ struct Detail: View {
                 if let item = result {
                     Poster(item: item, size: 226, round: kind == .artist)
                         .shadow(color: .indigo.opacity(0.3), radius: 36).frame(maxWidth: .infinity)
-                    Text(item.label).font(.title.bold())
+                    Text(item.label).font(.title.bold()).multilineTextAlignment(.center).frame(maxWidth: .infinity)
                     if let info = item.description ?? item.bio, !info.isEmpty {
                         Text(info).foregroundStyle(.secondary).lineLimit(4)
                     }
@@ -60,7 +60,7 @@ struct Detail: View {
                     }
                 } else if issue == nil { ProgressView().frame(maxWidth: .infinity) }
             }.padding(18)
-        }.background(ink).navigationBarTitleDisplayMode(.inline)
+        }.background(canvas).navigationBarTitleDisplayMode(.inline)
             .task(id: id) { if result == nil { await reload() } }.refreshable { await reload() }
     }
 }
@@ -74,9 +74,9 @@ struct PlayListHeader: View {
     @EnvironmentObject var offline: Offline
     var body: some View {
         if !songs.isEmpty {
-            HStack(spacing: 20) {
+            HStack(spacing: 10) {
                 Button("Слушать", systemImage: "play.fill") { player.start(songs) }
-                    .buttonStyle(.borderedProminent).foregroundStyle(ink).bold()
+                    .buttonStyle(.borderedProminent).tint(accent).foregroundStyle(canvas).bold()
                 Button {
                     player.start(songs, at: Int.random(in: songs.indices))
                     player.shuffle()
@@ -93,8 +93,11 @@ struct PlayListHeader: View {
                     Button { add = true } label: { Image(systemName: "text.badge.plus") }
                         .accessibilityLabel("Добавить все в плейлист")
                 }
-            }.controlSize(.large).sheet(isPresented: $add) { AddSongs(songs: songs, title: title) }
-            Text("Треков · \(songs.count)").font(.caption).foregroundStyle(.secondary)
+            }.controlSize(.regular).sheet(isPresented: $add) { AddSongs(songs: songs, title: title) }
+            let ids = Set(offline.items.map { $0.track.id })
+            let count = songs.filter { ids.contains($0.id) }.count
+            Text("Треков · \(songs.count)" + (count > 0 ? "    На iPhone · \(count)" : ""))
+                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
         }
     }
 }
@@ -114,27 +117,36 @@ struct SongPage: View {
                 if songs.isEmpty { ContentUnavailableView("Здесь пока пусто", systemImage: "music.note") }
                 else if filtered.isEmpty { ContentUnavailableView.search }
             }.padding(18)
-        }.background(ink).navigationTitle(title).searchable(text: $query, prompt: "В этой подборке")
+        }.background(canvas).navigationTitle(title).searchable(text: $query, prompt: "В этой подборке")
     }
 }
 
 struct SongRows: View {
     let songs: [Track]
+    var limit: Int = Int.max
     var remove: ((Int) -> Void)?
     @EnvironmentObject var player: Player
     @EnvironmentObject var account: Account
     @EnvironmentObject var offline: Offline
     var body: some View {
-        ForEach(Array(songs.enumerated()), id: \.offset) { i, song in
+        ForEach(Array(songs.prefix(limit).enumerated()), id: \.offset) { i, song in
             HStack(spacing: 0) {
                 Button { player.start(songs, at: i) } label: {
                     HStack(spacing: 12) {
                         Artwork(track: song).frame(width: 54)
+                            .overlay {
+                                if song.id == player.track?.id {
+                                    RoundedRectangle(cornerRadius: 10).fill(.black.opacity(0.42))
+                                    Image(systemName: player.playing ? "waveform" : "pause.fill")
+                                        .symbolEffect(.variableColor.iterative, isActive: player.playing)
+                                        .font(.body.bold()).foregroundStyle(.white)
+                                }
+                            }
                         VStack(alignment: .leading, spacing: 5) {
                             Text(song.title).font(.subheadline.weight(.semibold))
-                                .foregroundStyle(player.track?.id == song.id ? mint : .white)
+                                .foregroundStyle(player.track?.id == song.id ? accent : Color.primary)
                             HStack(spacing: 5) {
-                                if account.contains(song) { Image(systemName: "heart.fill").foregroundStyle(mint) }
+                                if account.contains(song) { Image(systemName: "heart.fill").foregroundStyle(accent) }
                                 if offline.pending.contains(song.id) { ProgressView().controlSize(.mini) }
                                 else if offline.items.contains(where: { $0.track.id == song.id }) {
                                     Image(systemName: "arrow.down.circle.fill")
@@ -145,6 +157,9 @@ struct SongRows: View {
                         Spacer(minLength: 0)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
+                    .contextMenu { QueueActions(song: song) } preview: {
+                        Artwork(track: song, radius: 20, large: true).frame(width: 248)
+                    }
                 SongMenu(song: song, remove: remove.map { action in { action(i) } }).id(song.id)
             }
         }
@@ -171,6 +186,7 @@ struct SongMenu: View {
                     if account.uid == nil { login = true }
                     else { Task { await account.toggle(song) } }
                 }.disabled(account.busy)
+                ShareLink(item: song.artist + " — " + song.title) { Label("Поделиться", systemImage: "square.and.arrow.up") }
                 Button("В плейлист", systemImage: "text.badge.plus") { add = true }
                 if song.artists.first?.id != nil {
                     Button("Артист", systemImage: "person") { artist = true }
