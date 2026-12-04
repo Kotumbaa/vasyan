@@ -189,6 +189,77 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                     }),
                                 )),
                         ),
+                )
+                .child(
+                    div()
+                        .p_5()
+                        .rounded_2xl()
+                        .bg(theme::surface_glass(0.68))
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(theme::text_primary())
+                                .child("LAN Connect"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme::text_secondary())
+                                .child(format!(
+                                    "Устройство: {} · UDP {} · WS {}",
+                                    app.lan.device_name(),
+                                    vasyan_core::lan_connect::LAN_DISCOVERY_PORT,
+                                    vasyan_core::lan_connect::LAN_WS_PORT
+                                )),
+                        )
+                        .when(app.lan_peers.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme::text_muted())
+                                    .child("Нет подключённых устройств в локальной сети"),
+                            )
+                        })
+                        .children(app.lan_peers.iter().map(|peer| {
+                            div()
+                                .px_3()
+                                .py_2()
+                                .rounded_xl()
+                                .bg(theme::hex_alpha(0xFFFFFF, 0.05))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .w(px(7.0))
+                                                .h(px(7.0))
+                                                .rounded_full()
+                                                .bg(theme::hex_alpha(0x4ADE80, 1.0)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(theme::text_primary())
+                                                .child(peer.device_name.clone()),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme::text_muted())
+                                        .child(peer.platform.clone()),
+                                )
+                        })),
                 ),
         )
         .into_any_element()

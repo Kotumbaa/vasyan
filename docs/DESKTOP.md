@@ -52,6 +52,7 @@ liner-desktop-rs\
 │       ├── innertube.rs          # Прямой YouTube Innertube (VISIONOS → ANDROID_VR → IOS), sw.js_data visitorData, 1MB probe
 │       ├── audio.rs              # 4-поточная чанковая загрузка googlevideo, потоковый декодер SymphoniaSource + WASAPI/cpal, BS.1770 loudness
 │       ├── cover.rs              # Платформо-независимая обработка обложек (160×160 скругление, 48×48 box-blur, RGB-акцент/фон)
+│       ├── lan_connect.rs        # LAN Connect (UDP discovery 45788 + WebSocket 45789, совместим с Android)
 │       ├── models.rs             # Доменные модели треков/плейлистов/сессии/лирики
 │       ├── storage.rs            # Сессия/громкость/платформа (%APPDATA%\vasyan-rs) и кэш аудио (%LOCALAPPDATA%\vasyan-rs\cache)
 │       └── logger.rs             # Логирование в %APPDATA%\vasyan-rs\debug.log и секцию «Дебаг-лог» в Настройках

@@ -1,3 +1,4 @@
+use crate::icons;
 use crate::input::SimpleInput;
 use crate::motion::{self, HoverMap, Spring1D};
 use crate::playback;
@@ -22,6 +23,11 @@ use std::time::{Duration, Instant};
 use vasyan_core::api::LinerApi;
 use vasyan_core::audio::{effective_audio_volume, play_from_source, ActiveStreamSource, AudioEngine};
 use vasyan_core::cover::{build_rounded_rgba, process_cover_bytes, COVER_SIZE, SAMPLE_SIZE};
+use vasyan_core::lan_connect::{
+    extract_user_id_from_session, now_millis, LanCommandAction, LanCommandPayload,
+    LanConnectEvent, LanConnectHandle, LanPeerInfo, LanPlaybackStatePayload, LanRemoteCommand,
+    LanRemoteState, LanTrackPayload, LOCAL_CLAIM_GRACE_MS,
+};
 use vasyan_core::logger;
 use vasyan_core::models::{DailyMixItem, LyricLine, Track, UserPlaylist};
 use vasyan_core::storage::{self, AppSettings};
@@ -150,6 +156,16 @@ pub struct VasyanApp {
 
     pub seek_bar_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub vol_bar_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+
+    pub lan: LanConnectHandle,
+    pub lan_peers: Vec<LanPeerInfo>,
+    pub lan_remote_states: HashMap<String, LanRemoteState>,
+    pub lan_is_local_slave: bool,
+    pub lan_last_local_claim_at: Option<Instant>,
+    lan_pending_seek: Option<(u64, u64)>,
+    lan_last_sent_sig: Option<(Option<String>, bool, bool, u64, u32)>,
+    lan_last_sent_pos_ms: u64,
+    lan_last_sent_at: Instant,
 }
 
 impl VasyanApp {
@@ -158,6 +174,9 @@ impl VasyanApp {
         let settings = storage::load_settings();
         let session = storage::load_session();
         let logged_in = session.is_some();
+        let initial_user_id = session.as_ref().and_then(extract_user_id_from_session);
+        let (lan, lan_rx) =
+            LanConnectHandle::start(runtime::tokio_runtime().handle(), initial_user_id);
         let api = LinerApi::new(session);
         let audio = AudioEngine::new();
         let loudness_map = storage::load_loudness_map();
@@ -278,9 +297,19 @@ impl VasyanApp {
             target_backdrop_rgb: DEFAULT_BACKDROP,
             seek_bar_bounds: Rc::new(Cell::new(None)),
             vol_bar_bounds: Rc::new(Cell::new(None)),
+            lan,
+            lan_peers: Vec::new(),
+            lan_remote_states: HashMap::new(),
+            lan_is_local_slave: false,
+            lan_last_local_claim_at: None,
+            lan_pending_seek: None,
+            lan_last_sent_sig: None,
+            lan_last_sent_pos_ms: 0,
+            lan_last_sent_at: Instant::now(),
         };
 
         app.start_ticker(cx);
+        app.start_lan_listener(lan_rx, cx);
         if app.logged_in {
             app.load_initial_data(cx);
         }
@@ -454,6 +483,7 @@ impl VasyanApp {
                             app.on_track_finished(cx);
                             changed = true;
                         }
+                        app.push_lan_state(false);
                     }
 
                     if changed {
@@ -561,6 +591,7 @@ impl VasyanApp {
                         storage::save_session(Some(&session));
                         app.logged_in = true;
                         app.login_error = None;
+                        app.lan.set_user_id(extract_user_id_from_session(&session));
                         app.load_initial_data(cx);
                     }
                     Err(e) => {
@@ -589,6 +620,9 @@ impl VasyanApp {
         self.seek_preview_ms = None;
         self.dragging_vol = false;
         storage::save_session(None);
+        self.lan_is_local_slave = false;
+        self.lan_pending_seek = None;
+        self.lan.set_user_id(None);
         let api = self.api.clone();
         cx.spawn(async move |_, _| {
             runtime::run_tokio(async move { api.logout().await }).await;
@@ -1133,6 +1167,8 @@ impl VasyanApp {
             return;
         };
         self.current_index = Some(index);
+        self.claim_local_slave();
+        self.lan_pending_seek = None;
         self.set_playback_state(false, true);
         self.position_ms = 0;
         self.seek_preview_ms = None;
@@ -1153,6 +1189,7 @@ impl VasyanApp {
             self.load_lyrics_for_current(cx);
         }
         self.maybe_refill_wave(index, cx);
+        self.push_lan_state(true);
         cx.notify();
 
         let epoch = self.audio.next_epoch();
@@ -1194,10 +1231,17 @@ impl VasyanApp {
                         app.duration_ms = outcome.duration_ms;
                         app.stream_source_label = outcome.source_label;
                         app.active_stream = outcome.active_stream;
+                        if let Some((pending_epoch, target_ms)) = app.lan_pending_seek.take() {
+                            if pending_epoch == outcome.epoch && target_ms > 0 {
+                                app.seek_to(target_ms, cx);
+                            }
+                        }
+                        app.push_lan_state(true);
                     }
                     Err(e) => {
                         logger::log("gpui-player", format!("Playback error: {e}"));
                         app.set_playback_state(false, false);
+                        app.push_lan_state(true);
                     }
                 }
                 cx.notify();
@@ -1252,9 +1296,11 @@ impl VasyanApp {
             self.audio.pause();
             self.set_playback_state(false, self.is_buffering);
         } else {
+            self.claim_local_slave();
             self.audio.resume();
             self.set_playback_state(true, self.is_buffering);
         }
+        self.push_lan_state(true);
         cx.notify();
     }
 
@@ -1306,6 +1352,7 @@ impl VasyanApp {
         }
         self.set_playback_state(false, false);
         self.position_ms = 0;
+        self.push_lan_state(true);
     }
 
     pub fn seek_to(&mut self, target_ms: u64, cx: &mut Context<Self>) {
@@ -1338,6 +1385,7 @@ impl VasyanApp {
             })
             .detach();
         }
+        self.push_lan_state(true);
         cx.notify();
     }
 
@@ -1345,6 +1393,269 @@ impl VasyanApp {
         self.volume = vol.clamp(0.0, 1.0);
         let eff = effective_audio_volume(self.volume, self.current_norm_gain);
         self.audio.set_volume(eff);
+        self.push_lan_state(false);
+        cx.notify();
+    }
+
+    fn claim_local_slave(&mut self) {
+        self.lan_is_local_slave = true;
+        self.lan_last_local_claim_at = Some(Instant::now());
+    }
+
+    pub fn push_lan_state(&mut self, force: bool) {
+        let track_payload = self.current_track().map(LanTrackPayload::from);
+        let track_id = track_payload.as_ref().map(|t| t.id.clone());
+        let is_playing = self.is_playing || self.is_buffering;
+        let duration_ms = if self.duration_ms > 0 {
+            self.duration_ms
+        } else {
+            track_payload.as_ref().map(|t| t.duration_ms).unwrap_or(0)
+        };
+        let vol_pct = (self.volume.clamp(0.0, 1.0) * 100.0).round() as u32;
+        let pos_ms = self.position_ms;
+        let sig = (
+            track_id,
+            is_playing,
+            self.lan_is_local_slave,
+            duration_ms,
+            vol_pct,
+        );
+
+        let sig_changed = self.lan_last_sent_sig.as_ref() != Some(&sig);
+        let pos_jumped = pos_ms.abs_diff(self.lan_last_sent_pos_ms) >= 1500;
+        let periodic_due =
+            is_playing && self.lan_last_sent_at.elapsed() >= Duration::from_millis(1000);
+
+        if !(force || sig_changed || pos_jumped || periodic_due) {
+            return;
+        }
+
+        self.lan_last_sent_sig = Some(sig);
+        self.lan_last_sent_pos_ms = pos_ms;
+        self.lan_last_sent_at = Instant::now();
+
+        let payload = LanPlaybackStatePayload {
+            is_playing,
+            position_ms: pos_ms,
+            duration_ms,
+            volume: Some(self.volume.clamp(0.0, 1.0)),
+            is_slave: Some(self.lan_is_local_slave),
+            updated_at: now_millis(),
+            track: track_payload,
+        };
+        self.lan.send_desktop_state(payload);
+    }
+
+    fn start_lan_listener(
+        &self,
+        mut rx: tokio::sync::mpsc::UnboundedReceiver<LanConnectEvent>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let (ev_opt, next_rx) = runtime::run_tokio(async move {
+                    let ev = rx.recv().await;
+                    (ev, rx)
+                })
+                .await;
+                rx = next_rx;
+                let Some(ev) = ev_opt else {
+                    break;
+                };
+
+                let keep_going = this.update(cx, |app, cx| match ev {
+                    LanConnectEvent::PeersChanged(peers) => {
+                        app.lan_peers = peers;
+                        app.push_lan_state(true);
+                        cx.notify();
+                    }
+                    LanConnectEvent::RemoteState(remote) => {
+                        let local_active = app.is_playing || app.is_buffering;
+                        let grace_elapsed = app
+                            .lan_last_local_claim_at
+                            .map(|t| t.elapsed() > Duration::from_millis(LOCAL_CLAIM_GRACE_MS))
+                            .unwrap_or(true);
+                        if remote.is_playing && !local_active && grace_elapsed {
+                            app.lan_is_local_slave = false;
+                        }
+                        app.lan_remote_states
+                            .insert(remote.device_id.clone(), remote);
+                        app.push_lan_state(false);
+                        cx.notify();
+                    }
+                    LanConnectEvent::RemoteStateCleared { device_id } => {
+                        app.lan_remote_states.remove(&device_id);
+                        cx.notify();
+                    }
+                    LanConnectEvent::Command(cmd) => {
+                        app.handle_lan_command(cmd, cx);
+                    }
+                });
+                if keep_going.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn play_lan_track(
+        &mut self,
+        track_payload: LanTrackPayload,
+        position_ms: Option<u64>,
+        queue: Option<Vec<LanTrackPayload>>,
+        start_index: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        self.claim_local_slave();
+        let target_id = track_payload.id.clone();
+        let mut tracks: Vec<Track> = queue
+            .filter(|q| !q.is_empty())
+            .map(|q| q.into_iter().map(LanTrackPayload::into_track).collect())
+            .unwrap_or_else(|| vec![track_payload.into_track()]);
+
+        if tracks.is_empty() {
+            return;
+        }
+        let target_idx = start_index
+            .filter(|&i| i < tracks.len())
+            .or_else(|| tracks.iter().position(|t| t.id == target_id))
+            .unwrap_or(0);
+
+        self.is_wave_active = false;
+        self.wave_refilling = false;
+        self.is_shuffled = false;
+        self.original_queue = tracks.clone();
+        self.queue = std::mem::take(&mut tracks);
+        self.play_index(target_idx, cx);
+        if let Some(pos) = position_ms.filter(|&ms| ms > 0) {
+            self.lan_pending_seek = Some((self.audio.current_epoch(), pos));
+        }
+    }
+
+    fn handle_lan_command(&mut self, cmd: LanRemoteCommand, cx: &mut Context<Self>) {
+        match cmd.action {
+            LanCommandAction::Play => {
+                if let Some(track) = cmd.track {
+                    self.play_lan_track(track, cmd.position_ms, cmd.queue, cmd.start_index, cx);
+                } else {
+                    self.claim_local_slave();
+                    if !self.is_playing && self.current_track().is_some() {
+                        self.audio.resume();
+                        self.set_playback_state(true, self.is_buffering);
+                    }
+                }
+            }
+            LanCommandAction::Pause => {
+                if self.is_playing {
+                    self.audio.pause();
+                    self.set_playback_state(false, self.is_buffering);
+                }
+            }
+            LanCommandAction::Toggle => {
+                self.toggle_play_pause(cx);
+                return;
+            }
+            LanCommandAction::Next => {
+                self.claim_local_slave();
+                self.next_track(cx);
+            }
+            LanCommandAction::Prev => {
+                self.claim_local_slave();
+                self.prev_track(cx);
+            }
+            LanCommandAction::Seek => {
+                if let Some(pos) = cmd.position_ms {
+                    self.seek_to(pos, cx);
+                    return;
+                }
+            }
+            LanCommandAction::Handoff => {
+                if let Some(track) = cmd.track {
+                    self.play_lan_track(track, cmd.position_ms, cmd.queue, cmd.start_index, cx);
+                } else {
+                    self.lan_is_local_slave = false;
+                    self.lan_pending_seek = None;
+                    if self.is_playing || self.is_buffering {
+                        self.audio.pause();
+                        self.set_playback_state(false, false);
+                    }
+                }
+            }
+            LanCommandAction::SetVolume => {
+                if let Some(v) = cmd.volume {
+                    self.set_volume_live(v, cx);
+                    return;
+                }
+            }
+        }
+        self.push_lan_state(true);
+        cx.notify();
+    }
+
+    pub fn active_lan_remote(&self) -> Option<LanRemoteState> {
+        if self.lan_is_local_slave {
+            return None;
+        }
+        let mut list: Vec<LanRemoteState> = self
+            .lan_remote_states
+            .values()
+            .filter(|s| s.track.is_some())
+            .cloned()
+            .collect();
+        if list.is_empty() {
+            return None;
+        }
+        list.sort_by(|a, b| {
+            b.is_slave
+                .unwrap_or(false)
+                .cmp(&a.is_slave.unwrap_or(false))
+                .then_with(|| b.is_playing.cmp(&a.is_playing))
+                .then_with(|| b.updated_at.cmp(&a.updated_at))
+        });
+        let best = list.into_iter().next()?;
+        let desktop_playing = self.is_playing || self.is_buffering;
+        if !best.is_slave.unwrap_or(false) && !best.is_playing && desktop_playing {
+            return None;
+        }
+        Some(best)
+    }
+
+    pub fn send_lan_command(&self, action: LanCommandAction, target_device_id: String) {
+        self.lan.send_command(LanCommandPayload {
+            action,
+            position_ms: None,
+            volume: None,
+            track: None,
+            queue: None,
+            start_index: None,
+            shuffle: None,
+            target_device_id: Some(target_device_id),
+        });
+    }
+
+    pub fn handoff_lan_to_desktop(&mut self, remote: LanRemoteState, cx: &mut Context<Self>) {
+        self.claim_local_slave();
+        let target_id = remote.device_id.clone();
+        if let Some(entry) = self.lan_remote_states.get_mut(&target_id) {
+            entry.is_playing = false;
+            entry.is_slave = Some(false);
+        }
+        self.lan.send_command(LanCommandPayload {
+            action: LanCommandAction::Handoff,
+            position_ms: None,
+            volume: None,
+            track: None,
+            queue: None,
+            start_index: None,
+            shuffle: None,
+            target_device_id: Some(target_id),
+        });
+        if let Some(track) = remote.track {
+            let pos = (remote.position_ms > 0).then_some(remote.position_ms);
+            self.play_lan_track(track, pos, None, None, cx);
+        }
+        self.push_lan_state(true);
         cx.notify();
     }
 
@@ -1526,6 +1837,18 @@ impl Render for VasyanApp {
             -288.0 * (1.0 - q)
         };
 
+        let active_remote_for_render = self.active_lan_remote();
+        let lan_prev_hk = motion::hover_key("lan-prev");
+        let lan_prev_h = self.hover_val(lan_prev_hk);
+        let lan_toggle_hk = motion::hover_key("lan-toggle");
+        let lan_toggle_h = self.hover_val(lan_toggle_hk);
+        let lan_next_hk = motion::hover_key("lan-next");
+        let lan_next_h = self.hover_val(lan_next_hk);
+        let lan_handoff_hk = motion::hover_key("lan-handoff");
+        let lan_handoff_h = self.hover_val(lan_handoff_hk);
+        let lan_accent = theme::rgb_f32(self.accent_rgb, 1.0);
+        let lan_banner_tint = theme::blend_rgb(theme::BASE_BG_RGB, self.backdrop_rgb, 0.56);
+
         div()
             .id("vasyan-root")
             .track_focus(&self.focus_handle)
@@ -1663,6 +1986,277 @@ impl Render for VasyanApp {
                                         })
                                         .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                                         .child(queue_drawer::render(self, cx)),
+                                )
+                            })
+                            // Floating LAN Connect banner when music plays/pauses on a paired phone
+                            .when_some(active_remote_for_render, |el, remote| {
+                                let dev_id_prev = remote.device_id.clone();
+                                let dev_id_toggle = remote.device_id.clone();
+                                let dev_id_next = remote.device_id.clone();
+                                let remote_handoff = remote.clone();
+                                let is_playing = remote.is_playing;
+                                let track_title = remote
+                                    .track
+                                    .as_ref()
+                                    .map(|t| t.title.clone())
+                                    .unwrap_or_default();
+                                let track_artist = remote
+                                    .track
+                                    .as_ref()
+                                    .map(|t| t.artist.clone())
+                                    .filter(|a| !a.is_empty());
+
+                                el.child(
+                                    div()
+                                        .id("lan-connect-banner")
+                                        .absolute()
+                                        .bottom(px(100.0))
+                                        .left(px(76.0))
+                                        .right(px(16.0))
+                                        .h(px(42.0))
+                                        .rounded(px(18.0))
+                                        .overflow_hidden()
+                                        .border_1()
+                                        .border_color(theme::hex_alpha(0xFFFFFF, 0.14))
+                                        .bg(gpui::backdrop_blur(
+                                            theme::rgb_f32(lan_banner_tint, 0.42),
+                                            24.0,
+                                        ))
+                                        .px_3p5()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_3()
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .min_w_0()
+                                                .flex_1()
+                                                .child(
+                                                    div()
+                                                        .w(px(7.0))
+                                                        .h(px(7.0))
+                                                        .flex_none()
+                                                        .rounded_full()
+                                                        .bg(if is_playing {
+                                                            theme::hex_alpha(0x4ADE80, 1.0)
+                                                        } else {
+                                                            theme::text_muted()
+                                                        }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_none()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(theme::text_secondary())
+                                                        .child(format!(
+                                                            "{} {}",
+                                                            if is_playing {
+                                                                "Играет на"
+                                                            } else {
+                                                                "На паузе на"
+                                                            },
+                                                            remote.device_name
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_none()
+                                                        .text_xs()
+                                                        .text_color(theme::text_muted())
+                                                        .child("•"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .min_w_0()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1()
+                                                        .overflow_hidden()
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_weight(
+                                                                    gpui::FontWeight::MEDIUM,
+                                                                )
+                                                                .text_color(theme::text_primary())
+                                                                .child(track_title),
+                                                        )
+                                                        .when_some(track_artist, |row, artist| {
+                                                            row.child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .text_color(
+                                                                        theme::text_muted(),
+                                                                    )
+                                                                    .child(format!("— {artist}")),
+                                                            )
+                                                        }),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_none()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .child(
+                                                    div()
+                                                        .id("lan-prev-btn")
+                                                        .w(px(26.0))
+                                                        .h(px(26.0))
+                                                        .rounded_full()
+                                                        .bg(theme::hex_alpha(
+                                                            0xFFFFFF,
+                                                            0.10 * lan_prev_h,
+                                                        ))
+                                                        .active(|s| s.opacity(0.75))
+                                                        .cursor_pointer()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .on_hover(cx.listener(
+                                                            move |this, hovered, window, cx| {
+                                                                this.set_hover(
+                                                                    lan_prev_hk, *hovered, window,
+                                                                    cx,
+                                                                );
+                                                            },
+                                                        ))
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, _| {
+                                                                this.send_lan_command(
+                                                                    LanCommandAction::Prev,
+                                                                    dev_id_prev.clone(),
+                                                                );
+                                                            },
+                                                        ))
+                                                        .child(icons::icon(
+                                                            icons::PREV,
+                                                            13.0,
+                                                            theme::text_primary(),
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("lan-toggle-btn")
+                                                        .w(px(26.0))
+                                                        .h(px(26.0))
+                                                        .rounded_full()
+                                                        .bg(lan_accent
+                                                            .opacity(0.88 + 0.12 * lan_toggle_h))
+                                                        .active(|s| s.opacity(0.8))
+                                                        .cursor_pointer()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .on_hover(cx.listener(
+                                                            move |this, hovered, window, cx| {
+                                                                this.set_hover(
+                                                                    lan_toggle_hk, *hovered,
+                                                                    window, cx,
+                                                                );
+                                                            },
+                                                        ))
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, _| {
+                                                                this.send_lan_command(
+                                                                    LanCommandAction::Toggle,
+                                                                    dev_id_toggle.clone(),
+                                                                );
+                                                            },
+                                                        ))
+                                                        .child(icons::icon(
+                                                            if is_playing {
+                                                                icons::PAUSE
+                                                            } else {
+                                                                icons::PLAY
+                                                            },
+                                                            12.0,
+                                                            theme::base_bg(),
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("lan-next-btn")
+                                                        .w(px(26.0))
+                                                        .h(px(26.0))
+                                                        .rounded_full()
+                                                        .bg(theme::hex_alpha(
+                                                            0xFFFFFF,
+                                                            0.10 * lan_next_h,
+                                                        ))
+                                                        .active(|s| s.opacity(0.75))
+                                                        .cursor_pointer()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .on_hover(cx.listener(
+                                                            move |this, hovered, window, cx| {
+                                                                this.set_hover(
+                                                                    lan_next_hk, *hovered, window,
+                                                                    cx,
+                                                                );
+                                                            },
+                                                        ))
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, _| {
+                                                                this.send_lan_command(
+                                                                    LanCommandAction::Next,
+                                                                    dev_id_next.clone(),
+                                                                );
+                                                            },
+                                                        ))
+                                                        .child(icons::icon(
+                                                            icons::NEXT,
+                                                            13.0,
+                                                            theme::text_primary(),
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("lan-handoff-btn")
+                                                        .ml_1()
+                                                        .px_3()
+                                                        .h(px(26.0))
+                                                        .rounded_full()
+                                                        .bg(theme::hex_alpha(
+                                                            0xFFFFFF,
+                                                            0.10 + 0.10 * lan_handoff_h,
+                                                        ))
+                                                        .active(|s| s.opacity(0.78))
+                                                        .cursor_pointer()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(theme::text_primary())
+                                                        .on_hover(cx.listener(
+                                                            move |this, hovered, window, cx| {
+                                                                this.set_hover(
+                                                                    lan_handoff_hk, *hovered,
+                                                                    window, cx,
+                                                                );
+                                                            },
+                                                        ))
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.handoff_lan_to_desktop(
+                                                                    remote_handoff.clone(),
+                                                                    cx,
+                                                                );
+                                                            },
+                                                        ))
+                                                        .child("Слушать на ПК"),
+                                                ),
+                                        ),
                                 )
                             })
                             // Bottom floating Liquid Glass player bar (floats above content so GPU backdrop_blur blurs scrolling items)

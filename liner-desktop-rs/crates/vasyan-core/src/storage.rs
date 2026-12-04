@@ -44,7 +44,7 @@ impl Default for AppSettings {
     }
 }
 
-fn app_data_dir() -> PathBuf {
+pub fn app_data_dir() -> PathBuf {
     let base = std::env::var("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
