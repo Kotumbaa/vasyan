@@ -11,7 +11,6 @@ impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self
         self.detail_return_to_now_playing = false;
         if self.now_playing_open {
             self.now_playing_open = false;
-            self.now_playing_spring.set_target(0.0, self.reduced_motion);
             self.wake_ticker();
         }
         if page == Page::Settings {
@@ -37,7 +36,6 @@ impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self
         self.detail_stack.clear();
         self.detail_return_to_now_playing = false;
         self.now_playing_open = false;
-        self.now_playing_spring.set_target(0.0, self.reduced_motion);
         self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
         self.library_scroll.reset();
         self.wake_ticker();
@@ -51,7 +49,6 @@ impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self
         self.detail_stack.clear();
         self.detail_return_to_now_playing = false;
         self.now_playing_open = false;
-        self.now_playing_spring.set_target(0.0, self.reduced_motion);
         self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
         self.library_scroll.reset();
         self.open_playlist(playlist, cx);
@@ -62,10 +59,6 @@ impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self
             return;
         }
         self.now_playing_open = !self.now_playing_open;
-        self.now_playing_spring.set_target(
-            if self.now_playing_open { 1.0 } else { 0.0 },
-            self.reduced_motion,
-        );
         if self.now_playing_open {
             self.load_lyrics_for_current(cx);
         }
@@ -78,7 +71,6 @@ impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self
             return;
         }
         self.now_playing_open = false;
-        self.now_playing_spring.set_target(0.0, self.reduced_motion);
         self.wake_ticker();
         cx.notify();
     }
@@ -98,8 +90,6 @@ impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self
         if reduced {
             self.queue_spring
                 .set_target(if self.queue_open { 1.0 } else { 0.0 }, true);
-            self.now_playing_spring
-                .set_target(if self.now_playing_open { 1.0 } else { 0.0 }, true);
             self.accent_rgb = self.target_accent_rgb;
             self.backdrop_rgb = self.target_backdrop_rgb;
         }

@@ -5,6 +5,7 @@ use std::time::Duration;
 // Unified motion durations aligned with docs/DESIGN_SYSTEM.md (LinerMotion)
 #[allow(dead_code)]
 pub const DURATION_PRESS: Duration = Duration::from_millis(110);
+#[allow(dead_code)]
 pub const DURATION_TAB: Duration = Duration::from_millis(120);
 pub const DURATION_FAST: Duration = Duration::from_millis(140);
 pub const DURATION_COVER: Duration = Duration::from_millis(180);

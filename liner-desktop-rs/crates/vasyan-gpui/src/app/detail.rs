@@ -9,7 +9,6 @@ impl VasyanApp {    fn collapse_now_playing_for_detail(&mut self) {
                 self.detail_return_to_now_playing = true;
             }
             self.now_playing_open = false;
-            self.now_playing_spring.set_target(0.0, self.reduced_motion);
             self.wake_ticker();
         }
     }
@@ -21,7 +20,6 @@ impl VasyanApp {    fn collapse_now_playing_for_detail(&mut self) {
         if self.detail_stack.is_empty() && self.detail_return_to_now_playing {
             self.detail_return_to_now_playing = false;
             self.now_playing_open = true;
-            self.now_playing_spring.set_target(1.0, self.reduced_motion);
             self.wake_ticker();
         }
         self.enqueue_missing_covers(cx);

@@ -19,9 +19,8 @@ use crate::views::{
     queue_drawer, search as search_view, settings, sidebar,
 };
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Bounds, Context, Entity, FocusHandle, Focusable,
-    MouseButton, ObjectFit, Pixels, RenderImage, Window, div, img, linear_color_stop,
-    linear_gradient, prelude::*, px,
+    AnyElement, Bounds, Context, Entity, FocusHandle, Focusable, MouseButton, ObjectFit, Pixels,
+    RenderImage, Window, div, img, linear_color_stop, linear_gradient, prelude::*, px,
 };
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -67,6 +66,16 @@ pub enum DetailKind {
     Artist,
     Album,
     Mix,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum ViewKey {
+    Home,
+    Search,
+    Library,
+    Settings,
+    NowPlaying,
+    Detail(DetailKind, String),
 }
 
 #[derive(Clone)]
@@ -165,8 +174,12 @@ pub struct VasyanApp {
     pub reduced_motion: bool,
     pub ticker_wake: Arc<tokio::sync::Notify>,
     pub queue_spring: Spring1D,
-    pub now_playing_spring: Spring1D,
+    pub view_fade_spring: Spring1D,
     pub play_ambient_spring: Spring1D,
+    pub current_view_key: ViewKey,
+    pub prev_view_key: Option<ViewKey>,
+    pub prev_detail_entry: Option<DetailPageEntry>,
+    pub active_detail_snapshot: Option<DetailPageEntry>,
     pub hover: HoverMap,
     pub press: HoverMap,
     pub pressed_key: Option<u64>,
@@ -321,8 +334,12 @@ impl VasyanApp {
             reduced_motion: motion::system_reduced_motion(),
             ticker_wake: Arc::new(tokio::sync::Notify::new()),
             queue_spring: Spring1D::critically_damped(0.0, 0.26),
-            now_playing_spring: Spring1D::critically_damped(0.0, 0.28),
+            view_fade_spring: Spring1D::critically_damped(1.0, 0.22),
             play_ambient_spring: Spring1D::critically_damped(1.0, 0.34),
+            current_view_key: ViewKey::Home,
+            prev_view_key: None,
+            prev_detail_entry: None,
+            active_detail_snapshot: None,
             hover: HoverMap::new(),
             press: HoverMap::new(),
             pressed_key: None,
@@ -408,7 +425,7 @@ impl VasyanApp {
             + (self.accent_rgb[2] - self.target_accent_rgb[2]).abs();
         d_acc > 0.002
             || self.queue_spring.is_active()
-            || self.now_playing_spring.is_active()
+            || self.view_fade_spring.is_active()
             || self.play_ambient_spring.is_active()
             || self.hover.is_active()
             || self.press.is_active()
@@ -459,8 +476,12 @@ impl VasyanApp {
         if self.queue_spring.is_active() {
             self.queue_spring.step(dt, self.reduced_motion);
         }
-        if self.now_playing_spring.is_active() {
-            self.now_playing_spring.step(dt, self.reduced_motion);
+        if self.view_fade_spring.is_active() {
+            self.view_fade_spring.step(dt, self.reduced_motion);
+        }
+        if !self.view_fade_spring.is_active() && self.prev_view_key.is_some() {
+            self.prev_view_key = None;
+            self.prev_detail_entry = None;
         }
         if self.play_ambient_spring.is_active() {
             self.play_ambient_spring.step(dt, self.reduced_motion);
@@ -564,6 +585,37 @@ impl VasyanApp {
     pub fn current_track(&self) -> Option<&Track> {
         self.current_index.and_then(|i| self.queue.get(i))
     }
+
+    fn render_view_for_key(
+        &self,
+        key: &ViewKey,
+        viewport_w: f32,
+        is_prev: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        match key {
+            ViewKey::Home => home::render(self, viewport_w, cx),
+            ViewKey::Search => search_view::render(self, cx),
+            ViewKey::Library => library_view::render(self, cx),
+            ViewKey::Settings => settings::render(self, cx),
+            ViewKey::NowPlaying => now_playing::render(self, viewport_w, cx),
+            ViewKey::Detail(kind, _) => {
+                let entry_opt = if is_prev {
+                    self.prev_detail_entry.as_ref()
+                } else {
+                    self.detail_stack.last()
+                };
+                if let Some(entry) = entry_opt {
+                    match kind {
+                        DetailKind::Artist => artist::render(self, entry, cx),
+                        DetailKind::Album | DetailKind::Mix => album::render(self, entry, cx),
+                    }
+                } else {
+                    div().into_any_element()
+                }
+            }
+        }
+    }
 }
 
 impl Focusable for VasyanApp {
@@ -573,6 +625,7 @@ impl Focusable for VasyanApp {
 }
 
 impl Render for VasyanApp {
+
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let target_ambient = if self.is_playing || self.current_track().is_none() {
             1.0
@@ -583,6 +636,34 @@ impl Render for VasyanApp {
             self.play_ambient_spring
                 .set_target(target_ambient, self.reduced_motion);
         }
+
+        let desired_key = if self.now_playing_open && self.current_track().is_some() {
+            ViewKey::NowPlaying
+        } else if let Some(entry) = self.detail_stack.last() {
+            ViewKey::Detail(entry.kind, entry.id.clone())
+        } else {
+            match self.page {
+                Page::Home => ViewKey::Home,
+                Page::Search => ViewKey::Search,
+                Page::Library => ViewKey::Library,
+                Page::Settings => ViewKey::Settings,
+            }
+        };
+        if desired_key != self.current_view_key {
+            self.prev_view_key = Some(self.current_view_key.clone());
+            self.prev_detail_entry = self.active_detail_snapshot.take();
+            self.current_view_key = desired_key.clone();
+            if self.reduced_motion {
+                self.view_fade_spring.snap(1.0);
+                self.prev_view_key = None;
+                self.prev_detail_entry = None;
+            } else {
+                self.view_fade_spring.snap(0.0);
+                self.view_fade_spring.set_target(1.0, false);
+            }
+        }
+        self.active_detail_snapshot = self.detail_stack.last().cloned();
+
         self.step_frame_animations(window, cx);
 
         if !self.logged_in {
@@ -596,57 +677,37 @@ impl Render for VasyanApp {
             theme::blend_rgb(theme::BASE_BG_RGB, self.backdrop_rgb, 0.50 * ambient_p),
             1.0,
         );
-        let np_bg_top = theme::rgb_f32(
-            theme::blend_rgb(theme::BASE_BG_RGB, self.backdrop_rgb, 0.62 * ambient_p),
-            1.0,
-        );
         let grad_stop = 0.36 + 0.36 * ambient_p;
         let blur_bg_opacity = 0.06 + 0.12 * ambient_p;
 
-        let page_gen = self.page_anim_gen;
-        let page_el = if let Some(entry) = self.detail_stack.last() {
-            match entry.kind {
-                DetailKind::Artist => artist::render(self, entry, cx),
-                DetailKind::Album | DetailKind::Mix => album::render(self, entry, cx),
-            }
+        let fade_p = if self.reduced_motion {
+            1.0
         } else {
-            match self.page {
-                Page::Home => home::render(self, viewport_w, cx),
-                Page::Search => search_view::render(self, cx),
-                Page::Library => library_view::render(self, cx),
-                Page::Settings => settings::render(self, cx),
-            }
+            self.view_fade_spring.value.clamp(0.0, 1.0)
         };
-        let base_page: AnyElement = if self.reduced_motion {
-            div()
-                .size_full()
-                .pl(px(84.0))
-                .pr_5()
-                .py_3()
-                .child(page_el)
-                .into_any_element()
+        let prev_el = if fade_p < 0.995 {
+            self.prev_view_key.as_ref().map(|prev_key| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .pl(px(84.0))
+                    .pr_5()
+                    .py_3()
+                    .opacity(1.0 - fade_p)
+                    .child(self.render_view_for_key(prev_key, viewport_w, true, cx))
+                    .into_any_element()
+            })
         } else {
-            div()
-                .size_full()
-                .pl(px(84.0))
-                .pr_5()
-                .py_3()
-                .child(page_el)
-                .with_animation(
-                    ("page-enter", page_gen),
-                    Animation::new(motion::DURATION_TAB).with_easing(motion::ease_out_strong),
-                    |el, delta| el.opacity(0.72 + 0.28 * delta),
-                )
-                .into_any_element()
+            None
         };
-
-        let np_p = self.now_playing_spring.value.clamp(0.0, 1.0);
-        let show_now_playing = np_p > 0.005;
-        let np_top = if self.reduced_motion {
-            0.0
-        } else {
-            (1.0 - np_p) * 28.0
-        };
+        let incoming_el = div()
+            .absolute()
+            .inset_0()
+            .pl(px(84.0))
+            .pr_5()
+            .py_3()
+            .opacity(fade_p)
+            .child(self.render_view_for_key(&self.current_view_key, viewport_w, false, cx));
 
         let q = self.queue_spring.value.clamp(0.0, 1.0);
         let show_queue = q > 0.005;
@@ -709,51 +770,8 @@ impl Render for VasyanApp {
                                     .size_full()
                                     .relative()
                                     .overflow_hidden()
-                                    .child(base_page)
-                                    .when(show_now_playing, |el| {
-                                        el.child(
-                                            div()
-                                                .id("now-playing-overlay")
-                                                .occlude()
-                                                .absolute()
-                                                .left_0()
-                                                .right_0()
-                                                .top(px(np_top))
-                                                .h_full()
-                                                .rounded_2xl()
-                                                .overflow_hidden()
-                                                .bg(linear_gradient(
-                                                    145.0,
-                                                    linear_color_stop(np_bg_top, 0.0),
-                                                    linear_color_stop(theme::base_bg(), 0.78),
-                                                ))
-                                                .when_some(blurred_bg.clone(), |ov, blur_img| {
-                                                    ov.child(
-                                                        img(blur_img)
-                                                            .absolute()
-                                                            .inset_0()
-                                                            .size_full()
-                                                            .object_fit(ObjectFit::Cover)
-                                                            .opacity(0.22),
-                                                    )
-                                                })
-                                                .pl(px(88.0))
-                                                .pr_6()
-                                                .pt_6()
-                                                .pb(px(108.0))
-                                                .opacity(np_p)
-                                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                    cx.stop_propagation()
-                                                })
-                                                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-                                                .child(
-                                                    div()
-                                                        .relative()
-                                                        .size_full()
-                                                        .child(now_playing::render(self, viewport_w, cx)),
-                                                ),
-                                        )
-                                    }),
+                                    .when_some(prev_el, |el, prev| el.child(prev))
+                                    .child(incoming_el),
                             )
                             // Floating Liquid Glass navigation pill on top of canvas & overlays
                             .child(

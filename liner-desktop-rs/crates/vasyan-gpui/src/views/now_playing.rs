@@ -71,6 +71,8 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
         .size_full()
         .max_w(px(1200.0))
         .mx_auto()
+        .pt_3()
+        .pb(px(96.0))
         .flex()
         .flex_col()
         .gap_5()

@@ -104,7 +104,6 @@ impl VasyanApp {
         self.logged_in = false;
         self.now_playing_open = false;
         self.queue_open = false;
-        self.now_playing_spring.set_target(0.0, true);
         self.queue_spring.set_target(0.0, true);
         self.dragging_seek = false;
         self.seek_preview_ms = None;
