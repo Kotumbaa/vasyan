@@ -3,6 +3,7 @@ pub mod artist;
 pub mod badge;
 pub mod button;
 pub mod components;
+pub mod context_menu;
 pub mod feedback;
 pub mod home;
 pub mod icon_button;

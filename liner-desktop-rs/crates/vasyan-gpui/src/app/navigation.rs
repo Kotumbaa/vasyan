@@ -124,11 +124,6 @@ impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(key) = self.pressed_key.take() {
-            self.press.set(key, false, self.reduced_motion);
-            self.wake_ticker();
-            cx.notify();
-        }
         if self.dragging_seek {
             self.update_seek_preview_from_x(ev.position.x, cx);
         }

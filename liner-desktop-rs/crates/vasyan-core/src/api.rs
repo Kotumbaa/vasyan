@@ -1,7 +1,7 @@
 use crate::models::{
     parse_lyrics_lines, AlbumDetails, ArtistDetails, AuthSession, DailyMixItem, DailyMixesResponse,
-    LikedTracksPage, LyricLine, LyricsSearchResponse, PlaylistsResponse, PopularTracksResponse,
-    ResolvedRelayStream, SearchBundle, SearchResponse, Track, UserPlaylist,
+    LikedTracksPage, LyricLine, LyricsSearchResponse, PlaylistTrackEntry, PlaylistsResponse,
+    PopularTracksResponse, ResolvedRelayStream, SearchBundle, SearchResponse, Track, UserPlaylist,
     UserPlaylistDetailsResponse, WaveResponse,
 };
 use crate::storage;
@@ -334,6 +334,99 @@ impl LinerApi {
             .get_json(&format!("/v1/me/playlists/{}", url_encode(playlist_id)))
             .await?;
         Ok(resp.items.into_iter().map(|i| i.track).collect())
+    }
+
+    pub async fn get_playlist_items(
+        &self,
+        playlist_id: &str,
+    ) -> Result<Vec<(String, Track)>, String> {
+        let resp: UserPlaylistDetailsResponse = self
+            .get_json(&format!("/v1/me/playlists/{}", url_encode(playlist_id)))
+            .await?;
+        Ok(resp.items.into_iter().map(|i| (i.id, i.track)).collect())
+    }
+
+    pub async fn create_playlist(&self, title: &str) -> Result<UserPlaylist, String> {
+        let body = json!({ "title": title.trim() });
+        let res = self
+            .authed_request(reqwest::Method::POST, "/v1/me/playlists", Some(&body))
+            .await?;
+        res.json::<UserPlaylist>()
+            .await
+            .map_err(|e| format!("Ошибка разбора ответа: {e}"))
+    }
+
+    pub async fn rename_playlist(
+        &self,
+        playlist_id: &str,
+        title: &str,
+    ) -> Result<UserPlaylist, String> {
+        let body = json!({ "title": title.trim() });
+        let res = self
+            .authed_request(
+                reqwest::Method::PATCH,
+                &format!("/v1/me/playlists/{}", url_encode(playlist_id)),
+                Some(&body),
+            )
+            .await?;
+        res.json::<UserPlaylist>()
+            .await
+            .map_err(|e| format!("Ошибка разбора ответа: {e}"))
+    }
+
+    pub async fn delete_playlist(&self, playlist_id: &str) -> Result<(), String> {
+        self.authed_request(
+            reqwest::Method::DELETE,
+            &format!("/v1/me/playlists/{}", url_encode(playlist_id)),
+            None,
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn add_track_to_playlist(
+        &self,
+        playlist_id: &str,
+        track: &Track,
+    ) -> Result<String, String> {
+        let body = json!({
+            "track": track,
+            "trackSnapshot": track,
+        });
+        let res = self
+            .authed_request(
+                reqwest::Method::POST,
+                &format!(
+                    "/v1/me/playlists/{}/tracks/{}",
+                    url_encode(playlist_id),
+                    url_encode(&track.id)
+                ),
+                Some(&body),
+            )
+            .await?;
+        let item = res
+            .json::<PlaylistTrackEntry>()
+            .await
+            .map_err(|e| format!("Ошибка разбора ответа: {e}"))?;
+        Ok(item.id)
+    }
+
+    pub async fn remove_playlist_item(
+        &self,
+        playlist_id: &str,
+        item_id: &str,
+    ) -> Result<(), String> {
+        self.authed_request(
+            reqwest::Method::DELETE,
+            &format!(
+                "/v1/me/playlists/{}/items/{}",
+                url_encode(playlist_id),
+                url_encode(item_id)
+            ),
+            None,
+        )
+        .await?;
+        Ok(())
     }
 
     pub async fn like_track(&self, track: &Track) -> Result<(), String> {

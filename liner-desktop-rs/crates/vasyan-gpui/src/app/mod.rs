@@ -15,8 +15,8 @@ use crate::smooth_scroll::SmoothScroll;
 use crate::theme::{self, DEFAULT_ACCENT, DEFAULT_BACKDROP, FONT_FAMILY};
 use crate::views::titlebar::Titlebar;
 use crate::views::{
-    album, artist, home, lan_banner, library as library_view, login, now_playing, player_bar,
-    queue_drawer, search as search_view, settings, sidebar,
+    album, artist, context_menu, home, lan_banner, library as library_view, login, now_playing,
+    player_bar, queue_drawer, search as search_view, settings, sidebar,
 };
 use gpui::{
     AnyElement, Bounds, Context, Entity, FocusHandle, Focusable, MouseButton, ObjectFit, Pixels,
@@ -79,6 +79,15 @@ pub enum ViewKey {
 }
 
 #[derive(Clone)]
+pub struct TrackContextMenu {
+    pub track: Track,
+    pub position: gpui::Point<Pixels>,
+    pub playlist_id: Option<String>,
+    pub playlist_item_id: Option<String>,
+    pub playlists_expanded: bool,
+}
+
+#[derive(Clone)]
 pub struct DetailPageEntry {
     pub kind: DetailKind,
     pub id: String,
@@ -137,7 +146,14 @@ pub struct VasyanApp {
     pub playlists: Vec<UserPlaylist>,
     pub selected_playlist: Option<UserPlaylist>,
     pub playlist_tracks: Vec<Track>,
+    pub playlist_item_ids: Vec<String>,
     pub playlist_loading: bool,
+    pub playlist_title_input: Entity<SimpleInput>,
+    pub playlist_rename_input: Entity<SimpleInput>,
+    pub renaming_playlist: bool,
+    pub playlist_mutating: bool,
+    pub library_notice: Option<String>,
+    pub context_menu: Option<TrackContextMenu>,
 
     pub queue: Vec<Track>,
     pub original_queue: Vec<Track>,
@@ -259,6 +275,26 @@ impl VasyanApp {
                 })
         });
 
+        let weak_for_pl_create = cx.entity().downgrade();
+        let playlist_title_input = cx.new(|cx| {
+            SimpleInput::new(cx, "Название нового плейлиста...", false)
+                .with_transparent_bg()
+                .on_submit(move |_, _, cx| {
+                    let _ = weak_for_pl_create
+                        .update(cx, |app, cx| app.create_playlist_from_input(cx));
+                })
+        });
+
+        let weak_for_pl_rename = cx.entity().downgrade();
+        let playlist_rename_input = cx.new(|cx| {
+            SimpleInput::new(cx, "Новое название...", false)
+                .with_transparent_bg()
+                .on_submit(move |_, _, cx| {
+                    let _ = weak_for_pl_rename
+                        .update(cx, |app, cx| app.commit_rename_playlist(cx));
+                })
+        });
+
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle);
 
@@ -301,7 +337,14 @@ impl VasyanApp {
             playlists: Vec::new(),
             selected_playlist: None,
             playlist_tracks: Vec::new(),
+            playlist_item_ids: Vec::new(),
             playlist_loading: false,
+            playlist_title_input,
+            playlist_rename_input,
+            renaming_playlist: false,
+            playlist_mutating: false,
+            library_notice: None,
+            context_menu: None,
             queue: Vec::new(),
             original_queue: Vec::new(),
             current_index: None,
@@ -586,6 +629,37 @@ impl VasyanApp {
         self.current_index.and_then(|i| self.queue.get(i))
     }
 
+    pub fn open_track_context_menu(
+        &mut self,
+        track: Track,
+        position: gpui::Point<Pixels>,
+        playlist_id: Option<String>,
+        playlist_item_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.context_menu = Some(TrackContextMenu {
+            track,
+            position,
+            playlist_id,
+            playlist_item_id,
+            playlists_expanded: false,
+        });
+        cx.notify();
+    }
+
+    pub fn close_context_menu(&mut self, cx: &mut Context<Self>) {
+        if self.context_menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_context_menu_playlists(&mut self, cx: &mut Context<Self>) {
+        if let Some(menu) = self.context_menu.as_mut() {
+            menu.playlists_expanded = !menu.playlists_expanded;
+            cx.notify();
+        }
+    }
+
     fn render_view_for_key(
         &self,
         key: &ViewKey,
@@ -814,6 +888,9 @@ impl Render for VasyanApp {
                             ),
                     ),
             )
+            .when_some(self.context_menu.as_ref(), |el, menu| {
+                el.child(context_menu::render(self, menu, window, cx))
+            })
             .into_any_element()
     }
 }

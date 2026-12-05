@@ -115,6 +115,30 @@ impl VasyanApp {    pub fn set_wave_vibe(&mut self, vibe: String, cx: &mut Conte
         }
     }
 
+    pub fn play_next(&mut self, track: Track, cx: &mut Context<Self>) {
+        if self.queue.is_empty() {
+            self.play_list(vec![track], 0, cx);
+            return;
+        }
+        let insert_idx = self
+            .current_index
+            .map(|i| (i + 1).min(self.queue.len()))
+            .unwrap_or(0);
+        self.queue.insert(insert_idx, track.clone());
+        self.original_queue.push(track);
+        cx.notify();
+    }
+
+    pub fn add_to_queue(&mut self, track: Track, cx: &mut Context<Self>) {
+        if self.queue.is_empty() {
+            self.play_list(vec![track], 0, cx);
+            return;
+        }
+        self.queue.push(track.clone());
+        self.original_queue.push(track);
+        cx.notify();
+    }
+
     pub(super) fn play_list(&mut self, tracks: Vec<Track>, idx: usize, cx: &mut Context<Self>) {
         if tracks.is_empty() {
             return;

@@ -48,7 +48,7 @@ liner-desktop-rs\
 ├── crates\vasyan-core\           # UI-независимое ядро (общее для iced и GPUI фронтендов)
 │   └── src\
 │       ├── lib.rs                # Экспорт модулей ядра (без зависимости от iced/wgpu/gpui)
-│       ├── api.rs                # HTTP-клиент к liner-worker (+ репорт loudnessDb, лирика)
+│       ├── api.rs                # HTTP-клиент к liner-worker (+ репорт loudnessDb, лирика, CRUD плейлистов)
 │       ├── innertube.rs          # Прямой YouTube Innertube (VISIONOS → ANDROID_VR → IOS), sw.js_data visitorData, 1MB probe
 │       ├── audio\                # Модульный аудио-стек: decoder.rs (общий probe_audio_bytes + SymphoniaSource), loudness.rs (BS.1770), output.rs (WASAPI/cpal), engine.rs (AudioEngine, idle recv без 200ms поллинга), streaming.rs (4-поточный googlevideo + HLS)
 │       ├── cover.rs              # Платформо-независимая обработка обложек (160×160 скругление, 48×48 box-blur, RGB-акцент/фон)
@@ -98,4 +98,4 @@ liner-desktop-rs\
 - **Бейджи и статусы (`badge.rs`):** `Badge::source(label, pill)`, `Badge::verified(size)`, `StatusDot::new(active, size)`.
 - **Инфоблоки и заголовки (`feedback.rs`):** `AlertBanner::error(msg)`, `StatusMessage::loading|muted|compact(msg)`, `SectionHeader::new(title).icon(..).size(Sm|Lg|Xl).right_opt(..)`.
 - **Полоса окна (`titlebar.rs`):** `Titlebar::render(app, drag_id, window, cx)` с областью перетаскивания и системными кнопками.
-- **Строки треков, списки, обложки и заголовки (`components.rs`, `scroll_area.rs`):** `render_track_row`, `virtual_track_list` (`gpui::uniform_list` для «Медиатеки», плейлистов и `queue_drawer`), `CoverImage`, `BackHeader`, `smooth_scroll_container`.
+- **Строки треков, списки, обложки, меню и заголовки (`components.rs`, `context_menu.rs`, `scroll_area.rs`):** `render_track_row` (ПКМ-меню: «Играть следующим», «В очередь», «В плейлист», «Удалить из плейлиста», «К артисту/альбому»), `virtual_track_list` (`gpui::uniform_list` для «Медиатеки», плейлистов и `queue_drawer`), `CoverImage`, `BackHeader`, `smooth_scroll_container`.

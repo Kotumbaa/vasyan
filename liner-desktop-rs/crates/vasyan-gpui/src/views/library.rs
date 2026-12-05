@@ -1,10 +1,11 @@
 use crate::app::{LibraryTab, VasyanApp};
 use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
-use crate::views::button::GlassButton;
+use crate::views::button::{ButtonSize, ButtonVariant, GlassButton};
 use crate::views::components::{self, BackHeader, TrackClickAction};
 use crate::views::feedback::StatusMessage;
 use crate::views::scroll_area::smooth_scroll_container;
+use crate::views::surface::GlassSurface;
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
@@ -61,23 +62,115 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
             .into_any_element(),
         LibraryTab::Playlists => {
             if let Some(pl) = &app.selected_playlist {
+                let header_bar = if app.renaming_playlist {
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap_2p5()
+                        .child(
+                            GlassButton::new("pl-back-btn", "Назад")
+                                .icon(crate::icons::CHEVRON_LEFT)
+                                .render(
+                                    app,
+                                    cx,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.close_playlist(cx);
+                                    }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .max_w(px(340.0))
+                                .h(px(34.0))
+                                .px_3()
+                                .rounded_full()
+                                .bg(theme::hex_alpha(0xFFFFFF, 0.08))
+                                .flex()
+                                .items_center()
+                                .child(app.playlist_rename_input.clone()),
+                        )
+                        .child(
+                            GlassButton::new("pl-rename-save", "Сохранить")
+                                .variant(ButtonVariant::Primary)
+                                .size(ButtonSize::Sm)
+                                .render(
+                                    app,
+                                    cx,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.commit_rename_playlist(cx);
+                                    }),
+                                ),
+                        )
+                        .child(
+                            GlassButton::new("pl-rename-cancel", "Отмена")
+                                .size(ButtonSize::Sm)
+                                .render(
+                                    app,
+                                    cx,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.cancel_rename_playlist(cx);
+                                    }),
+                                ),
+                        )
+                        .into_any_element()
+                } else {
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            BackHeader::new("pl-back-btn", pl.title.clone())
+                                .prominent(true)
+                                .render(
+                                    app,
+                                    cx,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.close_playlist(cx);
+                                    }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    GlassButton::new("pl-rename-btn", "Переименовать")
+                                        .size(ButtonSize::Sm)
+                                        .render(
+                                            app,
+                                            cx,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.start_rename_playlist(cx);
+                                            }),
+                                        ),
+                                )
+                                .child(
+                                    GlassButton::new("pl-delete-btn", "Удалить")
+                                        .size(ButtonSize::Sm)
+                                        .render(
+                                            app,
+                                            cx,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.delete_selected_playlist(cx);
+                                            }),
+                                        ),
+                                ),
+                        )
+                        .into_any_element()
+                };
+
                 div()
                     .flex_1()
                     .w_full()
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(
-                        BackHeader::new("pl-back-btn", pl.title.clone())
-                            .prominent(true)
-                            .render(
-                                app,
-                                cx,
-                                cx.listener(|this, _, _, cx| {
-                                    this.close_playlist(cx);
-                                }),
-                            ),
-                    )
+                    .child(header_bar)
                     .child(
                         div()
                             .flex_1()
@@ -114,6 +207,50 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                     .flex()
                     .flex_col()
                     .gap_2()
+                    .child(
+                        GlassSurface::liquid(20.0)
+                            .w_full()
+                            .h_px(44.0)
+                            .no_shadow()
+                            .border_alpha(0.12)
+                            .render(
+                                app,
+                                div()
+                                    .size_full()
+                                    .pl_4()
+                                    .pr_1p5()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(app.playlist_title_input.clone()),
+                                    )
+                                    .child(
+                                        GlassButton::new("create-pl-btn", "Создать")
+                                            .variant(ButtonVariant::Primary)
+                                            .size(ButtonSize::Sm)
+                                            .render(
+                                                app,
+                                                cx,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.create_playlist_from_input(cx);
+                                                }),
+                                            ),
+                                    ),
+                            ),
+                    )
+                    .when_some(app.library_notice.as_ref(), |el, msg| {
+                        el.child(
+                            div()
+                                .px_1()
+                                .text_xs()
+                                .text_color(theme::text_secondary())
+                                .child(msg.clone()),
+                        )
+                    })
                     .when(app.playlists.is_empty(), |el| {
                         el.child(StatusMessage::muted("Плейлисты не найдены"))
                     })

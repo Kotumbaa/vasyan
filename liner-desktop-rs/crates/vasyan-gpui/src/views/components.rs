@@ -192,6 +192,11 @@ pub fn render_track_row(
 
     let row_hk = motion::hover_key(&row_id);
     let row_h = app.hover_val(row_hk);
+    let track_for_menu = track.clone();
+    let playlist_row_idx = match action {
+        TrackClickAction::PlayPlaylist(idx) => Some(idx),
+        _ => None,
+    };
     let like_id = format!("{row_id}-like");
     let like_hk = motion::hover_key(&like_id);
     let like_h = app.hover_val(like_hk);
@@ -250,6 +255,23 @@ pub fn render_track_row(
         .font_family(FONT_FAMILY)
         .on_hover(cx.listener(move |this, hovered, window, cx| {
             this.set_hover(row_hk, *hovered, window, cx);
+        }))
+        .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            let (pl_id, item_id) = match playlist_row_idx {
+                Some(idx) => (
+                    this.selected_playlist.as_ref().map(|p| p.id.clone()),
+                    this.playlist_item_ids.get(idx).cloned(),
+                ),
+                None => (None, None),
+            };
+            this.open_track_context_menu(
+                track_for_menu.clone(),
+                ev.position,
+                pl_id,
+                item_id,
+                cx,
+            );
         }))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.handle_track_click(action, cx);

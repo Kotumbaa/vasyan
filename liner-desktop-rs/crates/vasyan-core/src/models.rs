@@ -144,6 +144,8 @@ pub struct PlaylistsResponse {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaylistTrackEntry {
+    #[serde(default)]
+    pub id: String,
     pub track: Track,
 }
 
