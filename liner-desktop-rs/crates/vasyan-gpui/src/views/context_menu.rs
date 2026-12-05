@@ -23,6 +23,12 @@ pub fn render(
     };
     let left = f32::from(menu.position.x).clamp(12.0, (vw - menu_w - 12.0).max(12.0));
     let top = f32::from(menu.position.y).clamp(44.0, (vh - est_h - 16.0).max(44.0));
+    let p = if app.reduced_motion {
+        1.0
+    } else {
+        app.context_menu_spring.value.clamp(0.0, 1.0)
+    };
+    let anim_top = top - 6.0 * (1.0 - p);
 
     let track = &menu.track;
     let track_for_next = track.clone();
@@ -223,7 +229,8 @@ pub fn render(
             div()
                 .absolute()
                 .left(px(left))
-                .top(px(top))
+                .top(px(anim_top))
+                .opacity(p)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                 .child(

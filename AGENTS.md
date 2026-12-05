@@ -56,7 +56,8 @@ c:\liner_mod\
 ---
 
 ## 5. Дизайн-система и UI-инварианты
-- **«Atmospheric Monochrome Glass»:** База `0xFF0D0F14` (**никогда не `#000000`**), цвет задаёт обложка (`AtmosphericBackdrop` + `CoverAmbientExtractor`), **никаких видимых `1.dp`/`1px` рамок**, шрифт `SfProFamily`, кривые и пружины из `LinerMotion` с поддержкой `rememberReducedMotion()`. Все токены и правила анимаций — в `docs\DESIGN_SYSTEM.md`.
+- **«Atmospheric Monochrome Glass»:** База `0xFF0D0F14` (**никогда не `#000000`**), цвет задаёт обложка (`AtmosphericBackdrop` + `CoverAmbientExtractor`), **никаких видимых `1.dp`/`1px` рамок**, шрифт `Geist` + `IBM Plex Sans` (`vasyan-gpui`) / `SfProFamily` (Android), кривые и пружины из `LinerMotion` с поддержкой `rememberReducedMotion()`. Все токены и правила анимаций — в `docs\DESIGN_SYSTEM.md`.
+- **Обязательное правило анимаций (все платформы):** Любое новое появление, закрытие, переключение, нажатие или раскрытие элементов UI (вкладки, контекстные меню, модалки, кнопки, ховеры, скролл) **всегда** анимируется на пружинах/кривых дизайн-системы (`Spring1D` / `HoverMap` на `180Hz+` в `vasyan-gpui`, `LinerMotion` в `liner-android`) с уважением `reduced_motion` — никаких мгновенных скачков без перехода.
 - **Обязательные UI-правила Android:**
   - **100% русский интерфейс** (включая `LoginScreen`); заголовок Home — `vasyan`.
   - **Один общий `LocalAppHazeState`** в `LinerApp` для верхней и нижней плашек; **никогда не вкладывать `hazeSource` в `hazeSource`**.

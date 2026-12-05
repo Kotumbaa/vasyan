@@ -154,6 +154,7 @@ pub struct VasyanApp {
     pub playlist_mutating: bool,
     pub library_notice: Option<String>,
     pub context_menu: Option<TrackContextMenu>,
+    pub context_menu_closing: bool,
 
     pub queue: Vec<Track>,
     pub original_queue: Vec<Track>,
@@ -190,6 +191,7 @@ pub struct VasyanApp {
     pub reduced_motion: bool,
     pub ticker_wake: Arc<tokio::sync::Notify>,
     pub queue_spring: Spring1D,
+    pub context_menu_spring: Spring1D,
     pub view_fade_spring: Spring1D,
     pub play_ambient_spring: Spring1D,
     pub current_view_key: ViewKey,
@@ -345,6 +347,7 @@ impl VasyanApp {
             playlist_mutating: false,
             library_notice: None,
             context_menu: None,
+            context_menu_closing: false,
             queue: Vec::new(),
             original_queue: Vec::new(),
             current_index: None,
@@ -377,6 +380,7 @@ impl VasyanApp {
             reduced_motion: motion::system_reduced_motion(),
             ticker_wake: Arc::new(tokio::sync::Notify::new()),
             queue_spring: Spring1D::critically_damped(0.0, 0.26),
+            context_menu_spring: Spring1D::critically_damped(0.0, 0.16),
             view_fade_spring: Spring1D::critically_damped(1.0, 0.22),
             play_ambient_spring: Spring1D::critically_damped(1.0, 0.34),
             current_view_key: ViewKey::Home,
@@ -468,6 +472,7 @@ impl VasyanApp {
             + (self.accent_rgb[2] - self.target_accent_rgb[2]).abs();
         d_acc > 0.002
             || self.queue_spring.is_active()
+            || self.context_menu_spring.is_active()
             || self.view_fade_spring.is_active()
             || self.play_ambient_spring.is_active()
             || self.hover.is_active()
@@ -518,6 +523,13 @@ impl VasyanApp {
         // Critically damped overlay springs
         if self.queue_spring.is_active() {
             self.queue_spring.step(dt, self.reduced_motion);
+        }
+        if self.context_menu_spring.is_active() {
+            self.context_menu_spring.step(dt, self.reduced_motion);
+        }
+        if self.context_menu_closing && !self.context_menu_spring.is_active() {
+            self.context_menu = None;
+            self.context_menu_closing = false;
         }
         if self.view_fade_spring.is_active() {
             self.view_fade_spring.step(dt, self.reduced_motion);
@@ -644,13 +656,31 @@ impl VasyanApp {
             playlist_item_id,
             playlists_expanded: false,
         });
+        self.context_menu_closing = false;
+        if self.reduced_motion {
+            self.context_menu_spring.snap(1.0);
+        } else {
+            self.context_menu_spring.snap(0.0);
+            self.context_menu_spring.set_target(1.0, false);
+        }
+        self.wake_ticker();
         cx.notify();
     }
 
     pub fn close_context_menu(&mut self, cx: &mut Context<Self>) {
-        if self.context_menu.take().is_some() {
-            cx.notify();
+        if self.context_menu.is_none() || self.context_menu_closing {
+            return;
         }
+        if self.reduced_motion {
+            self.context_menu = None;
+            self.context_menu_closing = false;
+            self.context_menu_spring.snap(0.0);
+        } else {
+            self.context_menu_closing = true;
+            self.context_menu_spring.set_target(0.0, false);
+            self.wake_ticker();
+        }
+        cx.notify();
     }
 
     pub fn toggle_context_menu_playlists(&mut self, cx: &mut Context<Self>) {
