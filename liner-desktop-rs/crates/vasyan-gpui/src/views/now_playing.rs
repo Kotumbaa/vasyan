@@ -76,27 +76,14 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
         .gap_5()
         .font_family(FONT_FAMILY)
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(
-                    crate::views::button::GlassButton::new("np-back-btn", "Назад")
-                        .icon(icons::CHEVRON_LEFT)
-                        .render(
-                            app,
-                            cx,
-                            cx.listener(|this, _, _, cx| {
-                                this.close_now_playing(cx);
-                            }),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_base()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme::text_primary())
-                        .child("Сейчас играет"),
+            components::BackHeader::new("np-back-btn", "Сейчас играет")
+                .prominent(true)
+                .render(
+                    app,
+                    cx,
+                    cx.listener(|this, _, _, cx| {
+                        this.close_now_playing(cx);
+                    }),
                 ),
         )
         .child(

@@ -3,10 +3,12 @@ use crate::icons;
 use crate::motion;
 use crate::smooth_scroll::SmoothScroll;
 use crate::theme::{self, FONT_FAMILY};
+use crate::views::button::GlassButton;
 use crate::views::icon_button::IconButton;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, ElementId, Hsla, MouseButton, ObjectFit,
-    RenderImage, SharedString, UniformList, div, img, prelude::*, px, uniform_list,
+    Animation, AnimationExt as _, AnyElement, ClickEvent, Context, ElementId, Hsla, MouseButton,
+    ObjectFit, RenderImage, SharedString, UniformList, Window, div, img, prelude::*, px,
+    uniform_list,
 };
 use std::ops::Range;
 use std::sync::Arc;
@@ -22,12 +24,84 @@ pub enum TrackClickAction {
     PlayDetail(usize),
 }
 
+/// Builder for a rounded album/track cover with optional fade-in animation.
+pub struct CoverImage {
+    cover: Option<Arc<RenderImage>>,
+    size_px: f32,
+    rounding_px: f32,
+    fade_key: Option<u64>,
+}
+
+impl CoverImage {
+    pub fn new(cover: Option<Arc<RenderImage>>) -> Self {
+        Self {
+            cover,
+            size_px: 46.0,
+            rounding_px: 8.0,
+            fade_key: None,
+        }
+    }
+
+    pub fn size(mut self, size_px: f32) -> Self {
+        self.size_px = size_px;
+        self
+    }
+
+    pub fn rounding(mut self, rounding_px: f32) -> Self {
+        self.rounding_px = rounding_px;
+        self
+    }
+
+    pub fn fade(mut self, fade_key: Option<u64>) -> Self {
+        self.fade_key = fade_key;
+        self
+    }
+
+    pub fn render(self) -> AnyElement {
+        match self.cover {
+            Some(render_img) => {
+                let base = img(render_img)
+                    .w(px(self.size_px))
+                    .h(px(self.size_px))
+                    .object_fit(ObjectFit::Cover)
+                    .rounded(px(self.rounding_px))
+                    .flex_none();
+                if let Some(key) = self.fade_key {
+                    base.with_animation(
+                        ("cover-in", key),
+                        Animation::new(motion::DURATION_COVER).with_easing(motion::ease_out_strong),
+                        |el, t| el.opacity(0.20 + 0.80 * t),
+                    )
+                    .into_any_element()
+                } else {
+                    base.into_any_element()
+                }
+            }
+            None => div()
+                .w(px(self.size_px))
+                .h(px(self.size_px))
+                .rounded(px(self.rounding_px))
+                .bg(theme::surface_elevated(0.75))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icons::icon(
+                    icons::MUSIC_NOTE,
+                    (self.size_px * 0.36).clamp(16.0, 44.0),
+                    theme::text_muted(),
+                ))
+                .into_any_element(),
+        }
+    }
+}
+
 pub fn render_cover(
     cover: Option<Arc<RenderImage>>,
     size_px: f32,
     rounding_px: f32,
 ) -> AnyElement {
-    render_cover_animated(cover, size_px, rounding_px, None)
+    CoverImage::new(cover).size(size_px).rounding(rounding_px).render()
 }
 
 pub fn render_cover_animated(
@@ -36,40 +110,62 @@ pub fn render_cover_animated(
     rounding_px: f32,
     fade_key: Option<u64>,
 ) -> AnyElement {
-    match cover {
-        Some(render_img) => {
-            let base = img(render_img)
-                .w(px(size_px))
-                .h(px(size_px))
-                .object_fit(ObjectFit::Cover)
-                .rounded(px(rounding_px))
-                .flex_none();
-            if let Some(key) = fade_key {
-                base.with_animation(
-                    ("cover-in", key),
-                    Animation::new(motion::DURATION_COVER).with_easing(motion::ease_out_strong),
-                    |el, t| el.opacity(0.20 + 0.80 * t),
-                )
-                .into_any_element()
-            } else {
-                base.into_any_element()
-            }
+    CoverImage::new(cover)
+        .size(size_px)
+        .rounding(rounding_px)
+        .fade(fade_key)
+        .render()
+}
+
+/// Shared detail/subpage header with a "Назад" glass button and a title.
+pub struct BackHeader {
+    button_id: SharedString,
+    title: SharedString,
+    prominent: bool,
+}
+
+impl BackHeader {
+    pub fn new(button_id: impl Into<SharedString>, title: impl Into<SharedString>) -> Self {
+        Self {
+            button_id: button_id.into(),
+            title: title.into(),
+            prominent: false,
         }
-        None => div()
-            .w(px(size_px))
-            .h(px(size_px))
-            .rounded(px(rounding_px))
-            .bg(theme::surface_elevated(0.75))
-            .flex_none()
+    }
+
+    pub fn prominent(mut self, prominent: bool) -> Self {
+        self.prominent = prominent;
+        self
+    }
+
+    pub fn render(
+        self,
+        app: &VasyanApp,
+        cx: &Context<VasyanApp>,
+        on_back: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    ) -> AnyElement {
+        let title_el = if self.prominent {
+            div()
+                .text_base()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme::text_primary())
+        } else {
+            div()
+                .text_sm()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(theme::text_secondary())
+        };
+        div()
             .flex()
             .items_center()
-            .justify_center()
-            .child(icons::icon(
-                icons::MUSIC_NOTE,
-                (size_px * 0.36).clamp(16.0, 44.0),
-                theme::text_muted(),
-            ))
-            .into_any_element(),
+            .gap_3()
+            .child(
+                GlassButton::new(self.button_id, "Назад")
+                    .icon(icons::CHEVRON_LEFT)
+                    .render(app, cx, on_back),
+            )
+            .child(title_el.child(self.title))
+            .into_any_element()
     }
 }
 

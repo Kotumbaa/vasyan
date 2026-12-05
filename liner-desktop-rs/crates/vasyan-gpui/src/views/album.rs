@@ -2,7 +2,7 @@ use crate::app::{DetailPageEntry, VasyanApp};
 use crate::icons;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::button::{ButtonSize, ButtonVariant, GlassButton};
-use crate::views::components::{self, TrackClickAction};
+use crate::views::components::{self, BackHeader, TrackClickAction};
 use crate::views::feedback::StatusMessage;
 use crate::views::scroll_area::smooth_scroll_container;
 use crate::views::surface::GlassSurface;
@@ -11,28 +11,13 @@ use vasyan_core::models::AlbumDetails;
 
 pub fn render(app: &VasyanApp, entry: &DetailPageEntry, cx: &Context<VasyanApp>) -> AnyElement {
     let accent = theme::rgb_f32(app.accent_rgb, 1.0);
-    let header = div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .child(
-            GlassButton::new("album-back-btn", "Назад")
-                .icon(icons::CHEVRON_LEFT)
-                .render(
-                    app,
-                    cx,
-                    cx.listener(|this, _, _, cx| {
-                        this.navigate_detail_back(cx);
-                    }),
-                ),
-        )
-        .child(
-            div()
-                .text_sm()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(theme::text_secondary())
-                .child("Альбом"),
-        );
+    let header = BackHeader::new("album-back-btn", "Альбом").render(
+        app,
+        cx,
+        cx.listener(|this, _, _, cx| {
+            this.navigate_detail_back(cx);
+        }),
+    );
 
     let content: AnyElement = if entry.loading && entry.album.is_none() {
         div()

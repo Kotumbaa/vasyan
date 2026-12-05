@@ -5,9 +5,9 @@ use crate::theme::{self, FONT_FAMILY};
 use crate::views::components;
 use crate::views::feedback::StatusMessage;
 use crate::views::icon_button::{IconButton, IconButtonVariant};
-use crate::views::scroll_area::smooth_scroll_container;
 use crate::views::surface::GlassSurface;
-use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, uniform_list};
+use std::ops::Range;
 use vasyan_core::models::Track;
 
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
@@ -57,25 +57,44 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         ),
                 )
                 .child(
-                    smooth_scroll_container(
-                        "queue-scroll",
-                        &app.queue_scroll,
-                        |this| &mut this.queue_scroll,
-                        cx,
-                    )
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .pr_1()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .overflow_hidden()
                         .when(app.queue.is_empty(), |el| {
                             el.child(StatusMessage::compact("Очередь пуста"))
                         })
-                        .children(app.queue.iter().enumerate().map(|(idx, track)| {
-                            render_queue_row(app, track, idx, accent, cx)
-                        })),
+                        .when(!app.queue.is_empty(), |el| {
+                            el.child(
+                                uniform_list(
+                                    "queue-scroll",
+                                    app.queue.len(),
+                                    cx.processor(|this, range: Range<usize>, _window, cx| {
+                                        let accent = theme::rgb_f32(this.accent_rgb, 1.0);
+                                        range
+                                            .filter_map(|idx| {
+                                                this.queue.get(idx).map(|track| {
+                                                    div().w_full().pb(px(4.0)).child(
+                                                        render_queue_row(
+                                                            this, track, idx, accent, cx,
+                                                        ),
+                                                    )
+                                                })
+                                            })
+                                            .collect::<Vec<_>>()
+                                    }),
+                                )
+                                .track_scroll(app.queue_scroll.uniform.clone())
+                                .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
+                                    cx.stop_propagation();
+                                    this.queue_scroll.on_wheel(ev, this.reduced_motion);
+                                    cx.notify();
+                                }))
+                                .size_full()
+                                .pr_1(),
+                            )
+                        }),
                 ),
         )
 }

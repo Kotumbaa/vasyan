@@ -3,7 +3,7 @@ use crate::icons;
 use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::button::GlassButton;
-use crate::views::components::{self, TrackClickAction};
+use crate::views::components::{self, BackHeader, TrackClickAction};
 use crate::views::feedback::StatusMessage;
 use crate::views::scroll_area::smooth_scroll_container;
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
@@ -69,27 +69,14 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                     .flex_col()
                     .gap_3()
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(
-                                GlassButton::new("pl-back-btn", "Назад")
-                                    .icon(icons::CHEVRON_LEFT)
-                                    .render(
-                                        app,
-                                        cx,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.close_playlist(cx);
-                                        }),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_base()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(theme::text_primary())
-                                    .child(pl.title.clone()),
+                        BackHeader::new("pl-back-btn", pl.title.clone())
+                            .prominent(true)
+                            .render(
+                                app,
+                                cx,
+                                cx.listener(|this, _, _, cx| {
+                                    this.close_playlist(cx);
+                                }),
                             ),
                     )
                     .child(

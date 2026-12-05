@@ -67,7 +67,7 @@ liner-desktop-rs\
 │       ├── win32_window.rs       # Win32 FFI: перетаскивание окна (WM_NCLBUTTONDOWN/HTCAPTION) и toggle maximize/restore (IsZoomed/SW_RESTORE)
 │       ├── smooth_scroll.rs      # Инерционный скролл колеса (VSync 180Hz+) + 1:1 тачпад + 3.5s cooldown автоскролла лирики
 │       ├── input.rs              # Лёгкий SimpleInput (кириллица, маска пароля, Ctrl+V)
-│       ├── app\                  # Модульный VasyanApp: mod.rs (состояние, VSync 180Hz+, Render), auth.rs (+ async cache_stats), cover_loader.rs (лимит 120 обложек), navigation.rs, queue.rs, playback.rs, search.rs, detail.rs, library.rs, lan_connect.rs
+│       ├── app\                  # Модульный VasyanApp: mod.rs (состояние, VSync 180Hz+, Render), auth.rs (+ async cache_stats), cover_loader.rs (лимит 1000 обложек + budget preload), navigation.rs, queue.rs, playback.rs, search.rs, detail.rs, library.rs, lan_connect.rs
 │       └── views\                # Модульные экраны и UI-примитивы (см. секцию «UI-кит vasyan-gpui»)
 ├── vendor\gpui\                  # Патченный gpui 0.2.2 (`[patch.crates-io]`): `gpui::backdrop_blur(tint, radius)` с 4-проходным 1/4-res Gaussian blur в Windows DX11 (`directx_renderer.rs` + `shaders.hlsl`) и безопасным solid-tint fallback на macOS/Linux
 └── src\
@@ -98,4 +98,4 @@ liner-desktop-rs\
 - **Бейджи и статусы (`badge.rs`):** `Badge::source(label, pill)`, `Badge::verified(size)`, `StatusDot::new(active, size)`.
 - **Инфоблоки и заголовки (`feedback.rs`):** `AlertBanner::error(msg)`, `StatusMessage::loading|muted|compact(msg)`, `SectionHeader::new(title).icon(..).size(Sm|Lg|Xl).right_opt(..)`.
 - **Полоса окна (`titlebar.rs`):** `Titlebar::render(app, drag_id, window, cx)` с областью перетаскивания и системными кнопками.
-- **Строки треков и обложки (`components.rs`):** `render_track_row`, `render_cover`, `render_cover_animated`.
+- **Строки треков, списки, обложки и заголовки (`components.rs`, `scroll_area.rs`):** `render_track_row`, `virtual_track_list` (`gpui::uniform_list` для «Медиатеки», плейлистов и `queue_drawer`), `CoverImage`, `BackHeader`, `smooth_scroll_container`.
