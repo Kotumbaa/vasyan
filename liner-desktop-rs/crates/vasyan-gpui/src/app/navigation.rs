@@ -134,6 +134,9 @@ impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.pressed_key.take().is_some() {
+            cx.notify();
+        }
         if self.dragging_seek {
             self.update_seek_preview_from_x(ev.position.x, cx);
         }
@@ -148,6 +151,9 @@ impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.pressed_key.take().is_some() {
+            cx.notify();
+        }
         if self.dragging_seek {
             self.dragging_seek = false;
             if let Some(target_ms) = self.seek_preview_ms.take() {

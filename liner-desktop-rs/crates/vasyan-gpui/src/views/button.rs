@@ -150,7 +150,7 @@ impl GlassButton {
                     0.16 + 0.08 * h,
                 ),
                 theme::rgb_f32(bottom_rgb, 0.30 + 0.08 * h),
-                0.13 + 0.07 * h,
+                0.06 + 0.04 * h,
                 theme::hex_alpha(0xFFFFFF, 0.14 + 0.09 * h),
                 theme::text_primary(),
             ),
@@ -158,7 +158,7 @@ impl GlassButton {
                 accent.opacity(0.32 + 0.10 * h),
                 accent.opacity(0.36 + 0.10 * h),
                 theme::rgb_f32(theme::blend_rgb(tint_rgb, app.accent_rgb, 0.38), 0.44),
-                0.24 + 0.06 * h,
+                0.11 + 0.04 * h,
                 theme::hex_alpha(0xFFFFFF, 0.24 + 0.08 * h),
                 theme::text_primary(),
             ),
@@ -166,7 +166,7 @@ impl GlassButton {
                 accent.opacity(0.78 + 0.08 * h),
                 accent.opacity(0.94 + 0.06 * h),
                 accent.opacity(0.80 + 0.08 * h),
-                0.30 + 0.10 * h,
+                0.14 + 0.06 * h,
                 theme::hex_alpha(0xFFFFFF, 0.30 + 0.10 * h),
                 theme::base_bg(),
             ),
@@ -196,10 +196,11 @@ impl GlassButton {
 
         let full_width = self.full_width;
         let frosted = self.frosted;
-        div()
+        let is_pressed = app.pressed_key == Some(hk);
+        let h_px = self.size.height();
+        let pill = div()
             .id(self.id)
-            .when(full_width, |el| el.w_full())
-            .h(px(self.size.height()))
+            .size_full()
             .px(px(self.size.padding_x()))
             .rounded_full()
             .relative()
@@ -212,13 +213,16 @@ impl GlassButton {
                 blur_radius: px(12.0),
                 spread_radius: px(0.0),
             }])
-            .active(|s| s.opacity(0.78))
             .cursor_pointer()
             .flex()
             .items_center()
             .justify_center()
             .on_hover(cx.listener(move |this, hovered, window, cx| {
                 this.set_hover(hk, *hovered, window, cx);
+            }))
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                this.pressed_key = Some(hk);
+                cx.notify();
             }))
             .on_click(on_click)
             .child(div().absolute().inset_0().rounded_full().bg(if frosted {
@@ -245,10 +249,19 @@ impl GlassButton {
                     .bg(linear_gradient(
                         180.0,
                         linear_color_stop(theme::hex_alpha(0xFFFFFF, specular), 0.0),
-                        linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 0.54),
+                        linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 0.40),
                     )),
             )
-            .child(content)
+            .child(content);
+
+        div()
+            .when(full_width, |el| el.w_full())
+            .h(px(h_px))
+            .p(px(if is_pressed { 1.5 } else { 0.0 }))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(pill)
             .into_any_element()
     }
 }

@@ -166,7 +166,9 @@ pub struct VasyanApp {
     pub ticker_wake: Arc<tokio::sync::Notify>,
     pub queue_spring: Spring1D,
     pub now_playing_spring: Spring1D,
+    pub play_ambient_spring: Spring1D,
     pub hover: HoverMap,
+    pub pressed_key: Option<u64>,
     last_frame_at: Instant,
     was_animating: bool,
     pub page_anim_gen: u64,
@@ -319,7 +321,9 @@ impl VasyanApp {
             ticker_wake: Arc::new(tokio::sync::Notify::new()),
             queue_spring: Spring1D::critically_damped(0.0, 0.26),
             now_playing_spring: Spring1D::critically_damped(0.0, 0.28),
+            play_ambient_spring: Spring1D::critically_damped(1.0, 0.34),
             hover: HoverMap::new(),
+            pressed_key: None,
             last_frame_at: Instant::now(),
             was_animating: false,
             page_anim_gen: 0,
@@ -399,6 +403,7 @@ impl VasyanApp {
         d_acc > 0.002
             || self.queue_spring.is_active()
             || self.now_playing_spring.is_active()
+            || self.play_ambient_spring.is_active()
             || self.hover.is_active()
             || self.home_scroll.is_animating()
             || self.search_scroll.is_animating()
@@ -449,6 +454,9 @@ impl VasyanApp {
         }
         if self.now_playing_spring.is_active() {
             self.now_playing_spring.step(dt, self.reduced_motion);
+        }
+        if self.play_ambient_spring.is_active() {
+            self.play_ambient_spring.step(dt, self.reduced_motion);
         }
 
         // Smooth hover highlights across all interactive elements
@@ -558,6 +566,15 @@ impl Focusable for VasyanApp {
 
 impl Render for VasyanApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let target_ambient = if self.is_playing || self.current_track().is_none() {
+            1.0
+        } else {
+            0.30
+        };
+        if (self.play_ambient_spring.target - target_ambient).abs() > 0.001 {
+            self.play_ambient_spring
+                .set_target(target_ambient, self.reduced_motion);
+        }
         self.step_frame_animations(window, cx);
 
         if !self.logged_in {
@@ -566,14 +583,17 @@ impl Render for VasyanApp {
 
         let viewport_w = f32::from(window.viewport_size().width);
         let blurred_bg = self.current_blurred_cover();
+        let ambient_p = self.play_ambient_spring.value.clamp(0.0, 1.0);
         let backdrop = theme::rgb_f32(
-            theme::blend_rgb(theme::BASE_BG_RGB, self.backdrop_rgb, 0.50),
+            theme::blend_rgb(theme::BASE_BG_RGB, self.backdrop_rgb, 0.50 * ambient_p),
             1.0,
         );
         let np_bg_top = theme::rgb_f32(
-            theme::blend_rgb(theme::BASE_BG_RGB, self.backdrop_rgb, 0.62),
+            theme::blend_rgb(theme::BASE_BG_RGB, self.backdrop_rgb, 0.62 * ambient_p),
             1.0,
         );
+        let grad_stop = 0.36 + 0.36 * ambient_p;
+        let blur_bg_opacity = 0.06 + 0.12 * ambient_p;
 
         let page_gen = self.page_anim_gen;
         let page_el = if let Some(entry) = self.detail_stack.last() {
@@ -642,7 +662,7 @@ impl Render for VasyanApp {
             .bg(linear_gradient(
                 145.0,
                 linear_color_stop(backdrop, 0.0),
-                linear_color_stop(theme::base_bg(), 0.72),
+                linear_color_stop(theme::base_bg(), grad_stop),
             ))
             .font_family(FONT_FAMILY)
             // Soft blurred ambient cover layer behind entire workspace
@@ -653,7 +673,7 @@ impl Render for VasyanApp {
                         .inset_0()
                         .size_full()
                         .object_fit(ObjectFit::Cover)
-                        .opacity(0.18),
+                        .opacity(blur_bg_opacity),
                 )
             })
             // Foreground app chrome

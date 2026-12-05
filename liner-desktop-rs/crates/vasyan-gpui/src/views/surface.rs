@@ -178,7 +178,7 @@ impl GlassSurface {
                 let top_rgb = theme::blend_rgb(tint_rgb, app.accent_rgb, 0.12);
                 let bottom_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.40);
                 let r = self.radius;
-                let rim_h = r * 2.0;
+                let rim_h = (r * 0.85).clamp(10.0, 20.0);
 
                 let base = div()
                     .when(self.full_width, |el| el.w_full())
@@ -238,8 +238,8 @@ impl GlassSurface {
                             .rounded_t(px(r))
                             .bg(linear_gradient(
                                 180.0,
-                                linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.13), 0.0),
-                                linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 0.55),
+                                linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.06), 0.0),
+                                linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 0.45),
                             )),
                     )
                     .when(self.bottom_reflection, |el| {
