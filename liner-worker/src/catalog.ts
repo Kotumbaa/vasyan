@@ -786,6 +786,39 @@ async function isTrackLiked(
   return Boolean(row?.found);
 }
 
+async function fetchSpotifyArtistCoverMap(
+  query: string,
+  limit = 6,
+): Promise<Map<string, Cover>> {
+  const map = new Map<string, Cover>();
+  try {
+    const spArtists = await searchSpotifyCatalog(query, "artist", limit);
+    for (const item of spArtists) {
+      if (item.type === "artist" && item.cover?.url) {
+        const key = item.name.trim().toLowerCase();
+        if (key && !map.has(key)) {
+          map.set(key, item.cover);
+        }
+      }
+    }
+  } catch {
+    // Non-fatal: keep YouTube artist cover
+  }
+  return map;
+}
+
+function applySpotifyArtistCovers(
+  items: SearchResult[],
+  spCoverMap: Map<string, Cover>,
+): SearchResult[] {
+  if (spCoverMap.size === 0) return items;
+  return items.map((item) => {
+    if (item.type !== "artist") return item;
+    const spCover = spCoverMap.get(item.name.trim().toLowerCase());
+    return spCover ? { ...item, cover: spCover } : item;
+  });
+}
+
 async function handleCatalogSearch(reqCtx: RequestContext): Promise<Response> {
   const query = reqCtx.url.searchParams.get("q")?.trim() ?? "";
   if (!query) {
@@ -817,16 +850,18 @@ async function handleCatalogSearch(reqCtx: RequestContext): Promise<Response> {
   }
 
   if (type === "all") {
-    const [mixedRes, tracksRes] = await Promise.allSettled([
+    const [mixedRes, tracksRes, spMapRes] = await Promise.allSettled([
       searchRaw(query),
       searchRaw(query, "track"),
+      fetchSpotifyArtistCoverMap(query, 6),
     ]);
     if (mixedRes.status === "rejected" && tracksRes.status === "rejected") {
       return errorResponse(502, "Catalog search upstream failed.", reqCtx.requestId, "UPSTREAM_ERROR");
     }
     const mixed = mixedRes.status === "fulfilled" ? mixedRes.value : [];
     const tracks = tracksRes.status === "fulfilled" ? tracksRes.value : [];
-    const items = dedupeResults([...mixed, ...tracks]);
+    const spMap = spMapRes.status === "fulfilled" ? spMapRes.value : new Map<string, Cover>();
+    const items = applySpotifyArtistCovers(dedupeResults([...mixed, ...tracks]), spMap);
     const payload: SearchResponse = { items };
     return jsonResponse(payload, reqCtx.requestId);
   }
@@ -842,19 +877,24 @@ async function handleCatalogSearch(reqCtx: RequestContext): Promise<Response> {
     }
   }
 
-  const [mixedRes, typedRes] = await Promise.allSettled([
+  const [mixedRes, typedRes, spMapRes] = await Promise.allSettled([
     searchRaw(query),
     searchRaw(query, type),
+    type === "artist" ? fetchSpotifyArtistCoverMap(query, 8) : Promise.resolve(new Map<string, Cover>()),
   ]);
   if (mixedRes.status === "rejected" && typedRes.status === "rejected") {
     return errorResponse(502, "Catalog search upstream failed.", reqCtx.requestId, "UPSTREAM_ERROR");
   }
   const mixed = mixedRes.status === "fulfilled" ? mixedRes.value : [];
   const typed = typedRes.status === "fulfilled" ? typedRes.value : [];
-  const items = dedupeResults([
-    ...(mixed[0]?.type === type ? [mixed[0]] : []),
-    ...typed.filter((item) => item.type === type),
-  ]);
+  const spMap = spMapRes.status === "fulfilled" ? spMapRes.value : new Map<string, Cover>();
+  const items = applySpotifyArtistCovers(
+    dedupeResults([
+      ...(mixed[0]?.type === type ? [mixed[0]] : []),
+      ...typed.filter((item) => item.type === type),
+    ]),
+    spMap,
+  );
   return jsonResponse<SearchResponse>({ items }, reqCtx.requestId);
 }
 
@@ -1320,6 +1360,8 @@ async function handleGetArtist(
     }
 
     const topSongsBrowse = getArtistTopSongsBrowse(body);
+    const spMapPromise = fetchSpotifyArtistCoverMap(details.name, 4);
+
     if (topSongsBrowse && details.tracks.length < 15) {
       try {
         const songsBody = await postInnertube("browse", {
@@ -1335,6 +1377,14 @@ async function handleGetArtist(
       } catch {
         // Keep initial shelf tracks
       }
+    }
+
+    const spMap = await spMapPromise;
+    const spCover =
+      spMap.get(details.name.trim().toLowerCase()) ??
+      spMap.values().next().value;
+    if (spCover) {
+      details.cover = spCover;
     }
 
     return jsonResponse(details, reqCtx.requestId);

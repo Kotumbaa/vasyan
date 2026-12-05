@@ -12,7 +12,7 @@ liner-worker\
 └── src\
     ├── index.ts                  # HTTP/SSE маршрутизатор, ленивая проверка auth и CORS
     ├── auth.ts                   # Challenge, register/login (PBKDF2 100k), refresh, /v1/me, /v1/users/me
-    ├── catalog.ts                # YouTube Music WEB_REMIX поиск, треки/артисты/альбомы/плейлисты, /v1/explore/popular
+    ├── catalog.ts                # YouTube Music WEB_REMIX поиск, треки/артисты/альбомы/плейлисты (аватарки артистов из Spotify), /v1/explore/popular
     ├── spotifyCatalog.ts         # Поиск и метаданные Spotify (Pathfinder + TOTP, авто-ретрай 401/403, sp:artist/album/playlist:*)
     ├── spotifyImport.ts          # Импорт плейлистов/библиотеки Spotify (до 2000 треков)
     ├── library.ts                # Лайки, пользовательские плейлисты, playback events & history
