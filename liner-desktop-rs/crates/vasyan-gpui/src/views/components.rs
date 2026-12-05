@@ -2,11 +2,10 @@ use crate::app::VasyanApp;
 use crate::icons;
 use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
-use crate::win32_window;
+use crate::views::icon_button::IconButton;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, BoxShadow, Context, Hsla, MouseButton, ObjectFit,
-    RenderImage, SharedString, Window, div, img, linear_color_stop, linear_gradient, point,
-    prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, Context, Hsla, MouseButton, ObjectFit, RenderImage,
+    SharedString, div, img, prelude::*, px,
 };
 use std::sync::Arc;
 use vasyan_core::models::Track;
@@ -19,92 +18,6 @@ pub enum TrackClickAction {
     PlaySearch(usize),
     PlayMix(usize, usize),
     PlayDetail(usize),
-}
-
-pub fn titlebar_controls(
-    app: &VasyanApp,
-    window: &Window,
-    cx: &Context<VasyanApp>,
-) -> AnyElement {
-    let is_max = window.is_maximized();
-    div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(window_btn(
-            app,
-            "win-min",
-            icons::WIN_MIN,
-            false,
-            cx,
-            |_, window, _| {
-                window.minimize_window();
-            },
-        ))
-        .child(window_btn(
-            app,
-            "win-max",
-            if is_max {
-                icons::WIN_RESTORE
-            } else {
-                icons::WIN_MAX
-            },
-            false,
-            cx,
-            |_, _, _| {
-                win32_window::toggle_maximize();
-            },
-        ))
-        .child(window_btn(
-            app,
-            "win-close",
-            icons::WIN_CLOSE,
-            true,
-            cx,
-            |_, window, _| {
-                window.remove_window();
-            },
-        ))
-        .into_any_element()
-}
-
-fn window_btn(
-    app: &VasyanApp,
-    id: &'static str,
-    icon_path: &'static str,
-    is_close: bool,
-    cx: &Context<VasyanApp>,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> impl IntoElement {
-    let hk = motion::hover_key(id);
-    let h = app.hover_val(hk);
-    let bg = if is_close {
-        theme::hex_alpha(0xD94848, 0.85 * h)
-    } else {
-        theme::hex_alpha(0xFFFFFF, 0.12 * h)
-    };
-    let icon_color = if h > 0.35 {
-        theme::text_primary()
-    } else {
-        theme::text_secondary()
-    };
-    div()
-        .id(id)
-        .w(px(36.0))
-        .h(px(28.0))
-        .rounded_lg()
-        .bg(bg)
-        .active(|s| s.opacity(0.72))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .on_hover(cx.listener(move |this, hovered, window, cx| {
-            this.set_hover(hk, *hovered, window, cx);
-        }))
-        .on_click(on_click)
-        .child(icons::icon(icon_path, 14.0, icon_color))
 }
 
 pub fn render_cover(
@@ -348,55 +261,32 @@ pub fn render_track_row(
                 .gap_2p5()
                 .flex_none()
                 .child(
-                    div()
-                        .id(SharedString::from(like_id))
-                        .w(px(30.0))
-                        .h(px(30.0))
-                        .rounded_full()
-                        .bg(theme::hex_alpha(0xFFFFFF, 0.11 * like_h))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .active(|s| s.opacity(0.70))
-                        .on_hover(cx.listener(move |this, hovered, window, cx| {
-                            this.set_hover(like_hk, *hovered, window, cx);
-                        }))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
+                    IconButton::new(
+                        like_id,
+                        if is_liked {
+                            icons::HEART_FILL
+                        } else {
+                            icons::HEART_LINE
+                        },
+                    )
+                    .size(30.0)
+                    .icon_size(15.0)
+                    .stop_propagation()
+                    .icon_color(if is_liked {
+                        accent
+                    } else if like_h > 0.3 {
+                        theme::text_primary()
+                    } else {
+                        theme::text_muted()
+                    })
+                    .pop_anim(if just_liked { Some(like_gen) } else { None })
+                    .render(
+                        app,
+                        cx,
+                        cx.listener(move |this, _, _, cx| {
                             this.toggle_like(track_id_for_like.clone(), cx);
-                        }))
-                        .child({
-                            let heart = icons::icon(
-                                if is_liked {
-                                    icons::HEART_FILL
-                                } else {
-                                    icons::HEART_LINE
-                                },
-                                15.0,
-                                if is_liked {
-                                    accent
-                                } else if like_h > 0.3 {
-                                    theme::text_primary()
-                                } else {
-                                    theme::text_muted()
-                                },
-                            );
-                            if just_liked {
-                                div()
-                                    .child(heart)
-                                    .with_animation(
-                                        ("row-like-pop", like_gen),
-                                        Animation::new(motion::DURATION_FAST)
-                                            .with_easing(motion::ease_out_strong),
-                                        |el, t| el.opacity(0.45 + 0.55 * t),
-                                    )
-                                    .into_any_element()
-                            } else {
-                                heart.into_any_element()
-                            }
                         }),
+                    ),
                 )
                 .when(!dur_text.is_empty(), |el| {
                     el.child(
@@ -410,66 +300,4 @@ pub fn render_track_row(
                 }),
         )
         .into_any_element()
-}
-
-/// Wraps `content` inside a frosted Liquid Glass panel tinted by the current artwork.
-pub fn liquid_glass_panel(app: &VasyanApp, radius: f32, content: impl IntoElement) -> gpui::Div {
-    let tint_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.56);
-    let top_rgb = theme::blend_rgb(tint_rgb, app.accent_rgb, 0.12);
-    let bottom_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.40);
-
-    div()
-        .w_full()
-        .rounded(px(radius))
-        .relative()
-        .overflow_hidden()
-        .border_1()
-        .border_color(theme::hex_alpha(0xFFFFFF, 0.14))
-        .shadow(vec![
-            BoxShadow {
-                color: theme::hex_alpha(0x000000, 0.36),
-                offset: point(px(0.0), px(12.0)),
-                blur_radius: px(28.0),
-                spread_radius: px(0.0),
-            },
-            BoxShadow {
-                color: theme::hex_alpha(0x000000, 0.20),
-                offset: point(px(0.0), px(2.0)),
-                blur_radius: px(8.0),
-                spread_radius: px(0.0),
-            },
-        ])
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(radius))
-                .bg(gpui::backdrop_blur(theme::rgb_f32(tint_rgb, 0.34), 26.0)),
-        )
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(radius))
-                .bg(linear_gradient(
-                    160.0,
-                    linear_color_stop(theme::rgb_f32(top_rgb, 0.18), 0.0),
-                    linear_color_stop(theme::rgb_f32(bottom_rgb, 0.32), 1.0),
-                )),
-        )
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .h(px(radius * 2.0))
-                .rounded_t(px(radius))
-                .bg(linear_gradient(
-                    180.0,
-                    linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.13), 0.0),
-                    linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 0.55),
-                )),
-        )
-        .child(div().relative().w_full().child(content))
 }

@@ -2,8 +2,10 @@ use crate::app::{LibraryTab, Page, VasyanApp};
 use crate::icons;
 use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
+use crate::views::icon_button::{IconButton, IconButtonVariant};
+use crate::views::surface::GlassSurface;
 use gpui::{
-    AnyElement, BoxShadow, Context, Hsla, MouseButton, ObjectFit, SharedString, div, img,
+    AnyElement, BoxShadow, Context, MouseButton, ObjectFit, SharedString, div, img,
     linear_color_stop, linear_gradient, point, prelude::*, px,
 };
 
@@ -54,88 +56,17 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let logout_y = 344.0 + (visible_playlists.len() as f32) * 46.0;
     track_tip(logout_y, "Выйти".to_string(), app.hover_val(motion::hover_key("nav-logout")));
 
-    let glass_tint_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.58);
-    let glass_top_rgb = theme::blend_rgb(glass_tint_rgb, app.accent_rgb, 0.14);
-    let glass_bottom_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.42);
-
     // Liquid Glass pill body
-    let glass_pill = div()
-        .id("sidebar-glass-pill")
-        .occlude()
-        .w(px(56.0))
-        .rounded(px(28.0))
-        .relative()
-        .overflow_hidden()
-        .border_1()
-        .border_color(theme::hex_alpha(0xFFFFFF, 0.16))
-        .shadow(vec![
-            BoxShadow {
-                color: theme::hex_alpha(0x000000, 0.48),
-                offset: point(px(0.0), px(14.0)),
-                blur_radius: px(32.0),
-                spread_radius: px(0.0),
-            },
-            BoxShadow {
-                color: theme::hex_alpha(0x000000, 0.25),
-                offset: point(px(0.0), px(2.0)),
-                blur_radius: px(8.0),
-                spread_radius: px(0.0),
-            },
-        ])
-        // Layer 1: Real-time GPU frosted backdrop blur of everything behind the pill
-        .child(
+    let glass_pill = GlassSurface::liquid(28.0)
+        .occlude("sidebar-glass-pill")
+        .w_px(56.0)
+        .blur_radius(28.0)
+        .tint_alpha(0.36)
+        .border_alpha(0.16)
+        .bottom_reflection()
+        .render(
+            app,
             div()
-                .absolute()
-                .inset_0()
-                .rounded(px(28.0))
-                .bg(gpui::backdrop_blur(theme::rgb_f32(glass_tint_rgb, 0.36), 28.0)),
-        )
-        // Layer 2: Subtle adaptive Liquid Glass sheen tinted by cover ambient colors
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(28.0))
-                .bg(linear_gradient(
-                    160.0,
-                    linear_color_stop(theme::rgb_f32(glass_top_rgb, 0.20), 0.0),
-                    linear_color_stop(theme::rgb_f32(glass_bottom_rgb, 0.34), 1.0),
-                )),
-        )
-        // Layer 3: Top specular light-catch rim + soft bottom reflection
-        // Height >= 2 * radius (56px) so GPUI clamp_radii_for_quad_size preserves the full 28px corner radius
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .h(px(56.0))
-                .rounded_t(px(28.0))
-                .bg(linear_gradient(
-                    180.0,
-                    linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.16), 0.0),
-                    linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 0.65),
-                )),
-        )
-        .child(
-            div()
-                .absolute()
-                .bottom_0()
-                .left_0()
-                .right_0()
-                .h(px(56.0))
-                .rounded_b(px(28.0))
-                .bg(linear_gradient(
-                    0.0,
-                    linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.07), 0.0),
-                    linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 0.45),
-                )),
-        )
-        // Layer 4: Foreground icons & mini covers (no text)
-        .child(
-            div()
-                .relative()
                 .w_full()
                 .py_3()
                 .flex()
@@ -173,7 +104,6 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                     icons::HOME,
                     20.0,
                     app.page == Page::Home && !app.now_playing_open,
-                    accent,
                     false,
                     cx,
                     cx.listener(|this, _, _, cx| {
@@ -186,7 +116,6 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                     icons::SEARCH,
                     20.0,
                     app.page == Page::Search && !app.now_playing_open,
-                    accent,
                     false,
                     cx,
                     cx.listener(|this, _, _, cx| {
@@ -199,7 +128,6 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                     icons::LIBRARY,
                     20.0,
                     app.page == Page::Library && !app.now_playing_open,
-                    accent,
                     false,
                     cx,
                     cx.listener(|this, _, _, cx| {
@@ -212,7 +140,6 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                     icons::QUEUE,
                     20.0,
                     app.queue_open,
-                    accent,
                     queue_len > 0,
                     cx,
                     cx.listener(|this, _, _, cx| {
@@ -225,7 +152,6 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                     icons::SETTINGS,
                     19.0,
                     app.page == Page::Settings && !app.now_playing_open,
-                    accent,
                     false,
                     cx,
                     cx.listener(|this, _, _, cx| {
@@ -335,7 +261,6 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             icons::LOGOUT,
                             17.0,
                             false,
-                            accent,
                             false,
                             cx,
                             cx.listener(|this, _, _, cx| {
@@ -381,67 +306,32 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
         .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn rail_icon(
     app: &VasyanApp,
     id: &'static str,
     icon_path: &'static str,
     icon_size: f32,
     active: bool,
-    accent: Hsla,
     show_badge_dot: bool,
     cx: &Context<VasyanApp>,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
-    let hk = motion::hover_key(id);
-    let h = app.hover_val(hk);
-    let bg = if active {
-        accent.opacity(0.26 + 0.08 * h)
+    let h = app.hover_val(motion::hover_key(id));
+    let fg = if active || h > 0.3 {
+        theme::text_primary()
     } else {
-        theme::hex_alpha(0xFFFFFF, 0.12 * h)
+        theme::text_secondary()
     };
-
-    div()
-        .id(id)
-        .w(px(38.0))
-        .h(px(38.0))
-        .rounded_full()
-        .relative()
-        .bg(bg)
-        .when(active, |el| {
-            el.border_1().border_color(theme::hex_alpha(0xFFFFFF, 0.18))
+    IconButton::new(id, icon_path)
+        .size(38.0)
+        .icon_size(icon_size)
+        .variant(if active {
+            IconButtonVariant::Tinted
+        } else {
+            IconButtonVariant::Ghost
         })
-        .active(|s| s.opacity(0.74))
-        .cursor_pointer()
-        .flex()
-        .items_center()
-        .justify_center()
-        .on_hover(cx.listener(move |this, hovered, window, cx| {
-            this.set_hover(hk, *hovered, window, cx);
-        }))
-        .on_click(on_click)
-        .child(icons::icon(
-            icon_path,
-            icon_size,
-            if active {
-                theme::text_primary()
-            } else if h > 0.3 {
-                theme::text_primary()
-            } else {
-                theme::text_secondary()
-            },
-        ))
-        .when(show_badge_dot, |el| {
-            el.child(
-                div()
-                    .absolute()
-                    .top(px(7.0))
-                    .right(px(7.0))
-                    .w(px(6.0))
-                    .h(px(6.0))
-                    .rounded_full()
-                    .bg(accent),
-            )
-        })
-        .into_any_element()
+        .icon_color(fg)
+        .active_border(active)
+        .corner_dot(show_badge_dot)
+        .render(app, cx, on_click)
 }

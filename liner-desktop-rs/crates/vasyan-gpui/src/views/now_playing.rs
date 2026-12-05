@@ -2,7 +2,9 @@ use crate::app::VasyanApp;
 use crate::icons;
 use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
+use crate::views::badge::Badge;
 use crate::views::components;
+use crate::views::icon_button::{IconButton, IconButtonVariant};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, BoxShadow, Context, SharedString, div, point,
     prelude::*, px,
@@ -52,8 +54,6 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
     let cover_size = if is_wide { 360.0 } else { 270.0 };
     let left_col_w = if is_wide { 390.0 } else { 290.0 };
 
-    let like_hk = motion::hover_key("np-like-btn");
-    let like_h = app.hover_val(like_hk);
     let title_hk = motion::hover_key("np-title-btn");
     let title_h = app.hover_val(title_hk);
     let artist_hk = motion::hover_key("np-artist-btn");
@@ -213,49 +213,32 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                                 .items_center()
                                 .gap_2p5()
                                 .when(!app.stream_source_label.is_empty(), |el| {
-                                    el.child(
-                                        div()
-                                            .px_2p5()
-                                            .py_1()
-                                            .rounded_full()
-                                            .bg(theme::hex_alpha(0xFFFFFF, 0.10))
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(theme::text_secondary())
-                                            .child(app.stream_source_label.clone()),
-                                    )
+                                    el.child(Badge::source(app.stream_source_label.clone(), true))
                                 })
                                 .child(
-                                    div()
-                                        .id("np-like-btn")
-                                        .w(px(36.0))
-                                        .h(px(36.0))
-                                        .rounded_full()
-                                        .bg(theme::hex_alpha(0xFFFFFF, 0.08 + 0.10 * like_h))
-                                        .active(|s| s.opacity(0.72))
-                                        .cursor_pointer()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .on_hover(cx.listener(move |this, hovered, window, cx| {
-                                            this.set_hover(like_hk, *hovered, window, cx);
-                                        }))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                    IconButton::new(
+                                        "np-like-btn",
+                                        if is_liked {
+                                            icons::HEART_FILL
+                                        } else {
+                                            icons::HEART_LINE
+                                        },
+                                    )
+                                    .size(36.0)
+                                    .icon_size(17.0)
+                                    .variant(IconButtonVariant::Subtle)
+                                    .icon_color(if is_liked {
+                                        accent
+                                    } else {
+                                        theme::text_secondary()
+                                    })
+                                    .render(
+                                        app,
+                                        cx,
+                                        cx.listener(move |this, _, _, cx| {
                                             this.toggle_like(track_id.clone(), cx);
-                                        }))
-                                        .child(icons::icon(
-                                            if is_liked {
-                                                icons::HEART_FILL
-                                            } else {
-                                                icons::HEART_LINE
-                                            },
-                                            17.0,
-                                            if is_liked {
-                                                accent
-                                            } else {
-                                                theme::text_secondary()
-                                            },
-                                        )),
+                                        }),
+                                    ),
                                 ),
                         ),
                 )

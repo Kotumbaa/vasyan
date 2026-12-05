@@ -4,6 +4,7 @@ use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::button::GlassButton;
 use crate::views::components::{self, TrackClickAction};
+use crate::views::feedback::StatusMessage;
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
@@ -54,22 +55,10 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
             .flex_col()
             .gap_1()
             .when(app.library_loading && app.liked_tracks.is_empty(), |el| {
-                el.child(
-                    div()
-                        .py_6()
-                        .text_sm()
-                        .text_color(theme::text_secondary())
-                        .child("Загрузка понравившихся треков..."),
-                )
+                el.child(StatusMessage::loading("Загрузка понравившихся треков..."))
             })
             .when(!app.library_loading && app.liked_tracks.is_empty(), |el| {
-                el.child(
-                    div()
-                        .py_8()
-                        .text_sm()
-                        .text_color(theme::text_muted())
-                        .child("Пока нет понравившихся треков"),
-                )
+                el.child(StatusMessage::muted("Пока нет понравившихся треков"))
             })
             .children(app.liked_tracks.iter().enumerate().map(|(idx, track)| {
                 components::render_track_row(
@@ -132,13 +121,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             .flex_col()
                             .gap_1()
                             .when(app.playlist_loading, |el| {
-                                el.child(
-                                    div()
-                                        .py_6()
-                                        .text_sm()
-                                        .text_color(theme::text_secondary())
-                                        .child("Загрузка треков плейлиста..."),
-                                )
+                                el.child(StatusMessage::loading("Загрузка треков плейлиста..."))
                             })
                             .children(app.playlist_tracks.iter().enumerate().map(|(idx, track)| {
                                 components::render_track_row(
@@ -170,13 +153,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                     .flex_col()
                     .gap_2()
                     .when(app.playlists.is_empty(), |el| {
-                        el.child(
-                            div()
-                                .py_8()
-                                .text_sm()
-                                .text_color(theme::text_muted())
-                                .child("Плейлисты не найдены"),
-                        )
+                        el.child(StatusMessage::muted("Плейлисты не найдены"))
                     })
                     .children(app.playlists.iter().enumerate().map(|(idx, pl)| {
                         let pl_clone = pl.clone();

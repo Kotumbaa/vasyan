@@ -5,16 +5,20 @@ use crate::playback;
 use crate::runtime;
 use crate::smooth_scroll::SmoothScroll;
 use crate::theme::{self, DEFAULT_ACCENT, DEFAULT_BACKDROP, FONT_FAMILY};
-use crate::views::components::{self, TrackClickAction};
+use crate::views::badge::StatusDot;
+use crate::views::button::{ButtonSize, GlassButton};
+use crate::views::components::TrackClickAction;
+use crate::views::icon_button::{IconButton, IconButtonVariant};
+use crate::views::surface::GlassSurface;
+use crate::views::titlebar::Titlebar;
 use crate::views::{
     album, artist, home, library, login, now_playing, player_bar, queue_drawer, search, settings,
     sidebar,
 };
-use crate::win32_window;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Bounds, Context, Entity, FocusHandle, Focusable,
     KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, RenderImage,
-    Window, WindowControlArea, div, img, linear_color_stop, linear_gradient, prelude::*, px,
+    Window, div, img, linear_color_stop, linear_gradient, prelude::*, px,
 };
 use std::cell::Cell;
 use std::collections::hash_map::DefaultHasher;
@@ -2325,16 +2329,6 @@ impl Render for VasyanApp {
         };
 
         let active_remote_for_render = self.active_lan_remote();
-        let lan_prev_hk = motion::hover_key("lan-prev");
-        let lan_prev_h = self.hover_val(lan_prev_hk);
-        let lan_toggle_hk = motion::hover_key("lan-toggle");
-        let lan_toggle_h = self.hover_val(lan_toggle_hk);
-        let lan_next_hk = motion::hover_key("lan-next");
-        let lan_next_h = self.hover_val(lan_next_hk);
-        let lan_handoff_hk = motion::hover_key("lan-handoff");
-        let lan_handoff_h = self.hover_val(lan_handoff_hk);
-        let lan_accent = theme::rgb_f32(self.accent_rgb, 1.0);
-        let lan_banner_tint = theme::blend_rgb(theme::BASE_BG_RGB, self.backdrop_rgb, 0.56);
 
         div()
             .id("vasyan-root")
@@ -2373,30 +2367,7 @@ impl Render for VasyanApp {
                     .flex_col()
                     .gap_2p5()
                     // Top window drag & controls bar flush with y=0 for reliable drag & double-click maximize
-                    .child(
-                        div()
-                            .w_full()
-                            .h(px(36.0))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .child(
-                                div()
-                                    .id("titlebar-drag")
-                                    .flex_1()
-                                    .h_full()
-                                    .window_control_area(WindowControlArea::Drag)
-                                    .on_mouse_down(MouseButton::Left, |ev, _, cx| {
-                                        cx.stop_propagation();
-                                        if ev.click_count >= 2 {
-                                            win32_window::toggle_maximize();
-                                        } else {
-                                            win32_window::start_drag();
-                                        }
-                                    }),
-                            )
-                            .child(components::titlebar_controls(self, window, cx)),
-                    )
+                    .child(Titlebar::render(self, "titlebar-drag", window, cx))
                     // Full-bleed center workspace: content sits directly on the ambient canvas,
                     // while the Liquid Glass navigation pill floats cleanly on top at left
                     .child(
@@ -2497,254 +2468,202 @@ impl Render for VasyanApp {
 
                                 el.child(
                                     div()
-                                        .id("lan-connect-banner")
-                                        .occlude()
                                         .absolute()
                                         .bottom(px(100.0))
                                         .left(px(76.0))
                                         .right(px(16.0))
-                                        .h(px(42.0))
-                                        .rounded(px(18.0))
-                                        .overflow_hidden()
-                                        .border_1()
-                                        .border_color(theme::hex_alpha(0xFFFFFF, 0.14))
-                                        .bg(gpui::backdrop_blur(
-                                            theme::rgb_f32(lan_banner_tint, 0.42),
-                                            24.0,
-                                        ))
-                                        .px_3p5()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_3()
                                         .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                             cx.stop_propagation()
                                         })
                                         .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap_2()
-                                                .min_w_0()
-                                                .flex_1()
-                                                .child(
+                                            GlassSurface::liquid(18.0)
+                                                .occlude("lan-connect-banner")
+                                                .w_full()
+                                                .h_px(42.0)
+                                                .blur_radius(24.0)
+                                                .tint_alpha(0.42)
+                                                .render(
+                                                    self,
                                                     div()
-                                                        .w(px(7.0))
-                                                        .h(px(7.0))
-                                                        .flex_none()
-                                                        .rounded_full()
-                                                        .bg(if is_playing {
-                                                            theme::hex_alpha(0x4ADE80, 1.0)
-                                                        } else {
-                                                            theme::text_muted()
-                                                        }),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .flex_none()
-                                                        .text_xs()
-                                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .text_color(theme::text_secondary())
-                                                        .child(format!(
-                                                            "{} {}",
-                                                            if is_playing {
-                                                                "Играет на"
-                                                            } else {
-                                                                "На паузе на"
-                                                            },
-                                                            remote.device_name
-                                                        )),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .flex_none()
-                                                        .text_xs()
-                                                        .text_color(theme::text_muted())
-                                                        .child("•"),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .min_w_0()
+                                                        .size_full()
+                                                        .px_3p5()
                                                         .flex()
                                                         .items_center()
-                                                        .gap_1()
-                                                        .overflow_hidden()
+                                                        .justify_between()
+                                                        .gap_3()
                                                         .child(
                                                             div()
-                                                                .text_xs()
-                                                                .font_weight(
-                                                                    gpui::FontWeight::MEDIUM,
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap_2()
+                                                                .min_w_0()
+                                                                .flex_1()
+                                                                .child(StatusDot::new(is_playing, 7.0))
+                                                                .child(
+                                                                    div()
+                                                                        .flex_none()
+                                                                        .text_xs()
+                                                                        .font_weight(
+                                                                            gpui::FontWeight::MEDIUM,
+                                                                        )
+                                                                        .text_color(
+                                                                            theme::text_secondary(),
+                                                                        )
+                                                                        .child(format!(
+                                                                            "{} {}",
+                                                                            if is_playing {
+                                                                                "Играет на"
+                                                                            } else {
+                                                                                "На паузе на"
+                                                                            },
+                                                                            remote.device_name
+                                                                        )),
                                                                 )
-                                                                .text_color(theme::text_primary())
-                                                                .child(track_title),
+                                                                .child(
+                                                                    div()
+                                                                        .flex_none()
+                                                                        .text_xs()
+                                                                        .text_color(theme::text_muted())
+                                                                        .child("•"),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .min_w_0()
+                                                                        .flex()
+                                                                        .items_center()
+                                                                        .gap_1()
+                                                                        .overflow_hidden()
+                                                                        .child(
+                                                                            div()
+                                                                                .text_xs()
+                                                                                .font_weight(
+                                                                                    gpui::FontWeight::MEDIUM,
+                                                                                )
+                                                                                .text_color(
+                                                                                    theme::text_primary(),
+                                                                                )
+                                                                                .child(track_title),
+                                                                        )
+                                                                        .when_some(
+                                                                            track_artist,
+                                                                            |row, artist| {
+                                                                                row.child(
+                                                                                    div()
+                                                                                        .text_xs()
+                                                                                        .text_color(
+                                                                                            theme::text_muted(),
+                                                                                        )
+                                                                                        .child(
+                                                                                            format!(
+                                                                                                "— {artist}"
+                                                                                            ),
+                                                                                        ),
+                                                                                )
+                                                                            },
+                                                                        ),
+                                                                ),
                                                         )
-                                                        .when_some(track_artist, |row, artist| {
-                                                            row.child(
-                                                                div()
-                                                                    .text_xs()
-                                                                    .text_color(
-                                                                        theme::text_muted(),
+                                                        .child(
+                                                            div()
+                                                                .flex()
+                                                                .flex_none()
+                                                                .items_center()
+                                                                .gap_1p5()
+                                                                .child(
+                                                                    IconButton::new(
+                                                                        "lan-prev-btn",
+                                                                        icons::PREV,
                                                                     )
-                                                                    .child(format!("— {artist}")),
-                                                            )
-                                                        }),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_none()
-                                                .items_center()
-                                                .gap_1p5()
-                                                .child(
-                                                    div()
-                                                        .id("lan-prev-btn")
-                                                        .w(px(26.0))
-                                                        .h(px(26.0))
-                                                        .rounded_full()
-                                                        .bg(theme::hex_alpha(
-                                                            0xFFFFFF,
-                                                            0.10 * lan_prev_h,
-                                                        ))
-                                                        .active(|s| s.opacity(0.75))
-                                                        .cursor_pointer()
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .on_hover(cx.listener(
-                                                            move |this, hovered, window, cx| {
-                                                                this.set_hover(
-                                                                    lan_prev_hk, *hovered, window,
-                                                                    cx,
-                                                                );
-                                                            },
-                                                        ))
-                                                        .on_click(cx.listener(
-                                                            move |this, _, _, _| {
-                                                                this.send_lan_command(
-                                                                    LanCommandAction::Prev,
-                                                                    dev_id_prev.clone(),
-                                                                );
-                                                            },
-                                                        ))
-                                                        .child(icons::icon(
-                                                            icons::PREV,
-                                                            13.0,
-                                                            theme::text_primary(),
-                                                        )),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .id("lan-toggle-btn")
-                                                        .w(px(26.0))
-                                                        .h(px(26.0))
-                                                        .rounded_full()
-                                                        .bg(lan_accent
-                                                            .opacity(0.88 + 0.12 * lan_toggle_h))
-                                                        .active(|s| s.opacity(0.8))
-                                                        .cursor_pointer()
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .on_hover(cx.listener(
-                                                            move |this, hovered, window, cx| {
-                                                                this.set_hover(
-                                                                    lan_toggle_hk, *hovered,
-                                                                    window, cx,
-                                                                );
-                                                            },
-                                                        ))
-                                                        .on_click(cx.listener(
-                                                            move |this, _, _, _| {
-                                                                this.send_lan_command(
-                                                                    LanCommandAction::Toggle,
-                                                                    dev_id_toggle.clone(),
-                                                                );
-                                                            },
-                                                        ))
-                                                        .child(icons::icon(
-                                                            if is_playing {
-                                                                icons::PAUSE
-                                                            } else {
-                                                                icons::PLAY
-                                                            },
-                                                            12.0,
-                                                            theme::base_bg(),
-                                                        )),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .id("lan-next-btn")
-                                                        .w(px(26.0))
-                                                        .h(px(26.0))
-                                                        .rounded_full()
-                                                        .bg(theme::hex_alpha(
-                                                            0xFFFFFF,
-                                                            0.10 * lan_next_h,
-                                                        ))
-                                                        .active(|s| s.opacity(0.75))
-                                                        .cursor_pointer()
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .on_hover(cx.listener(
-                                                            move |this, hovered, window, cx| {
-                                                                this.set_hover(
-                                                                    lan_next_hk, *hovered, window,
-                                                                    cx,
-                                                                );
-                                                            },
-                                                        ))
-                                                        .on_click(cx.listener(
-                                                            move |this, _, _, _| {
-                                                                this.send_lan_command(
-                                                                    LanCommandAction::Next,
-                                                                    dev_id_next.clone(),
-                                                                );
-                                                            },
-                                                        ))
-                                                        .child(icons::icon(
-                                                            icons::NEXT,
-                                                            13.0,
-                                                            theme::text_primary(),
-                                                        )),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .id("lan-handoff-btn")
-                                                        .ml_1()
-                                                        .px_3()
-                                                        .h(px(26.0))
-                                                        .rounded_full()
-                                                        .bg(theme::hex_alpha(
-                                                            0xFFFFFF,
-                                                            0.10 + 0.10 * lan_handoff_h,
-                                                        ))
-                                                        .active(|s| s.opacity(0.78))
-                                                        .cursor_pointer()
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .text_xs()
-                                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .text_color(theme::text_primary())
-                                                        .on_hover(cx.listener(
-                                                            move |this, hovered, window, cx| {
-                                                                this.set_hover(
-                                                                    lan_handoff_hk, *hovered,
-                                                                    window, cx,
-                                                                );
-                                                            },
-                                                        ))
-                                                        .on_click(cx.listener(
-                                                            move |this, _, _, cx| {
-                                                                this.handoff_lan_to_desktop(
-                                                                    remote_handoff.clone(),
-                                                                    cx,
-                                                                );
-                                                            },
-                                                        ))
-                                                        .child("Слушать на ПК"),
+                                                                    .size(26.0)
+                                                                    .icon_size(13.0)
+                                                                    .icon_color(theme::text_primary())
+                                                                    .render(
+                                                                        self,
+                                                                        cx,
+                                                                        cx.listener(
+                                                                            move |this, _, _, _| {
+                                                                                this.send_lan_command(
+                                                                                    LanCommandAction::Prev,
+                                                                                    dev_id_prev
+                                                                                        .clone(),
+                                                                                );
+                                                                            },
+                                                                        ),
+                                                                    ),
+                                                                )
+                                                                .child(
+                                                                    IconButton::new(
+                                                                        "lan-toggle-btn",
+                                                                        if is_playing {
+                                                                            icons::PAUSE
+                                                                        } else {
+                                                                            icons::PLAY
+                                                                        },
+                                                                    )
+                                                                    .size(26.0)
+                                                                    .icon_size(12.0)
+                                                                    .variant(
+                                                                        IconButtonVariant::SolidAccent,
+                                                                    )
+                                                                    .render(
+                                                                        self,
+                                                                        cx,
+                                                                        cx.listener(
+                                                                            move |this, _, _, _| {
+                                                                                this.send_lan_command(
+                                                                                    LanCommandAction::Toggle,
+                                                                                    dev_id_toggle
+                                                                                        .clone(),
+                                                                                );
+                                                                            },
+                                                                        ),
+                                                                    ),
+                                                                )
+                                                                .child(
+                                                                    IconButton::new(
+                                                                        "lan-next-btn",
+                                                                        icons::NEXT,
+                                                                    )
+                                                                    .size(26.0)
+                                                                    .icon_size(13.0)
+                                                                    .icon_color(theme::text_primary())
+                                                                    .render(
+                                                                        self,
+                                                                        cx,
+                                                                        cx.listener(
+                                                                            move |this, _, _, _| {
+                                                                                this.send_lan_command(
+                                                                                    LanCommandAction::Next,
+                                                                                    dev_id_next
+                                                                                        .clone(),
+                                                                                );
+                                                                            },
+                                                                        ),
+                                                                    ),
+                                                                )
+                                                                .child(
+                                                                    div().ml_1().child(
+                                                                        GlassButton::new(
+                                                                            "lan-handoff-btn",
+                                                                            "Слушать на ПК",
+                                                                        )
+                                                                        .size(ButtonSize::Xs)
+                                                                        .frosted(false)
+                                                                        .render(
+                                                                            self,
+                                                                            cx,
+                                                                            cx.listener(
+                                                                                move |this, _, _, cx| {
+                                                                                    this.handoff_lan_to_desktop(
+                                                                                        remote_handoff.clone(),
+                                                                                        cx,
+                                                                                    );
+                                                                                },
+                                                                            ),
+                                                                        ),
+                                                                    ),
+                                                                ),
+                                                        ),
                                                 ),
                                         ),
                                 )

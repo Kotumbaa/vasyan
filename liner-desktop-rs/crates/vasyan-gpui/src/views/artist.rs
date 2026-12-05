@@ -2,9 +2,13 @@ use crate::app::{DetailPageEntry, VasyanApp};
 use crate::icons;
 use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
+use crate::views::badge::Badge;
 use crate::views::button::{ButtonSize, ButtonVariant, GlassButton};
 use crate::views::components::{self, TrackClickAction};
-use gpui::{AnyElement, BoxShadow, Context, SharedString, div, point, prelude::*, px};
+use crate::views::feedback::{HeaderSize, SectionHeader};
+use crate::views::media_card::MediaCard;
+use crate::views::surface::GlassSurface;
+use gpui::{AnyElement, BoxShadow, Context, div, point, prelude::*, px};
 use vasyan_core::models::ArtistDetails;
 
 pub fn render(app: &VasyanApp, entry: &DetailPageEntry, cx: &Context<VasyanApp>) -> AnyElement {
@@ -159,16 +163,16 @@ fn render_loaded_artist(
         .flex_col()
         .gap_7()
         .child(
-            div()
-                .w_full()
-                .px_6()
-                .py_7()
-                .rounded_2xl()
-                .bg(theme::hex_alpha(0xFFFFFF, 0.04))
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_4()
+            GlassSurface::card(16.0).render(
+                app,
+                div()
+                    .w_full()
+                    .px_6()
+                    .py_7()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_4()
                 .child(
                     div()
                         .w(px(180.0))
@@ -204,35 +208,7 @@ fn render_loaded_artist(
                                         .text_color(theme::text_primary())
                                         .child(artist.name.clone()),
                                 )
-                                .when(artist.verified, |el| {
-                                    el.child(
-                                        div()
-                                            .w(px(22.0))
-                                            .h(px(22.0))
-                                            .relative()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(icons::icon(
-                                                icons::VERIFIED_SEAL,
-                                                22.0,
-                                                theme::hex_alpha(0x1D9BF0, 1.0),
-                                            ))
-                                            .child(
-                                                div()
-                                                    .absolute()
-                                                    .inset_0()
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .child(icons::icon(
-                                                        icons::CHECK,
-                                                        13.0,
-                                                        theme::hex_alpha(0xFFFFFF, 1.0),
-                                                    )),
-                                            ),
-                                    )
-                                }),
+                                .when(artist.verified, |el| el.child(Badge::verified(22.0))),
                         )
                         .when(!meta_text.is_empty(), |el| {
                             el.child(
@@ -328,6 +304,7 @@ fn render_loaded_artist(
                             )
                         }),
                 ),
+            ),
         )
         .child(
             div()
@@ -335,37 +312,27 @@ fn render_loaded_artist(
                 .flex_col()
                 .gap_3()
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_lg()
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(theme::text_primary())
-                                .child("Популярные треки"),
-                        )
-                        .when(artist.tracks.len() > 5, |el| {
-                            el.child(
-                                GlassButton::new(
-                                    "artist-show-all",
-                                    if show_all_tracks {
-                                        "Свернуть"
-                                    } else {
-                                        "Показать все"
-                                    },
-                                )
-                                .size(ButtonSize::Sm)
-                                .render(
-                                    app,
-                                    cx,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.toggle_detail_show_all_tracks(cx);
-                                    }),
-                                ),
+                    SectionHeader::new("Популярные треки")
+                        .size(HeaderSize::Lg)
+                        .right_opt((artist.tracks.len() > 5).then(|| {
+                            GlassButton::new(
+                                "artist-show-all",
+                                if show_all_tracks {
+                                    "Свернуть"
+                                } else {
+                                    "Показать все"
+                                },
                             )
-                        }),
+                            .size(ButtonSize::Sm)
+                            .render(
+                                app,
+                                cx,
+                                cx.listener(|this, _, _, cx| {
+                                    this.toggle_detail_show_all_tracks(cx);
+                                }),
+                            )
+                        }))
+                        .render(),
                 )
                 .when(artist.tracks.is_empty(), |el| {
                     el.child(
@@ -398,13 +365,7 @@ fn render_loaded_artist(
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(theme::text_primary())
-                            .child("Альбомы"),
-                    )
+                    .child(SectionHeader::new("Альбомы").size(HeaderSize::Lg).render())
                     .child(
                         div()
                             .flex()
@@ -437,13 +398,7 @@ fn render_loaded_artist(
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(theme::text_primary())
-                            .child("Синглы и EP"),
-                    )
+                    .child(SectionHeader::new("Синглы и EP").size(HeaderSize::Lg).render())
                     .child(
                         div()
                             .flex()
@@ -513,56 +468,24 @@ fn release_card(
     cx: &Context<VasyanApp>,
 ) -> AnyElement {
     let cover = cover_url.as_deref().and_then(|u| app.cover_for_url(u));
-    let hk = motion::hover_key(&card_id);
-    let h = app.hover_val(hk);
     let title_for_click = title.clone();
     let cover_for_click = cover_url;
 
-    div()
-        .id(SharedString::from(card_id))
-        .w(px(172.0))
-        .p_2p5()
-        .rounded_2xl()
-        .bg(theme::hex_alpha(0xFFFFFF, 0.03 + 0.07 * h))
-        .active(|s| s.opacity(0.84))
-        .cursor_pointer()
-        .flex()
-        .flex_col()
-        .gap_2p5()
-        .on_hover(cx.listener(move |this, hovered, window, cx| {
-            this.set_hover(hk, *hovered, window, cx);
-        }))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.open_album_by_id(
-                album_id.clone(),
-                title_for_click.clone(),
-                cover_for_click.clone(),
-                cx,
-            );
-        }))
-        .child(components::render_cover(cover, 152.0, 14.0))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme::text_primary())
-                        .line_clamp(2)
-                        .child(title),
-                )
-                .when(!subtitle.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .text_xs()
-                            .text_color(theme::text_muted())
-                            .line_clamp(1)
-                            .child(subtitle),
-                    )
-                }),
+    MediaCard::new(card_id, title)
+        .subtitle(subtitle)
+        .width(172.0)
+        .cover(cover, 152.0, 14.0)
+        .title_lines(2)
+        .render(
+            app,
+            cx,
+            cx.listener(move |this, _, _, cx| {
+                this.open_album_by_id(
+                    album_id.clone(),
+                    title_for_click.clone(),
+                    cover_for_click.clone(),
+                    cx,
+                );
+            }),
         )
-        .into_any_element()
 }

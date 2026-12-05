@@ -68,7 +68,7 @@ liner-desktop-rs\
 │       ├── smooth_scroll.rs      # Инерционный скролл колеса (VSync 180Hz+) + 1:1 тачпад + 3.5s cooldown автоскролла лирики
 │       ├── input.rs              # Лёгкий SimpleInput (кириллица, маска пароля, Ctrl+V)
 │       ├── app.rs                # VasyanApp: состояние, VSync 180Hz+ анимации, полноразмерный ambient-холст, парящий player_bar, навигация detail_stack (Artist/Album), приоритетная докачка обложек
-│       └── views\                # Модульные экраны (Liquid Glass sidebar и плавающий player_bar с GPU backdrop_blur, login, home, search с артистами/альбомами, artist, album, library, now_playing, queue_drawer, settings)
+│       └── views\                # Модульные экраны и UI-примитивы (см. секцию «UI-кит vasyan-gpui»)
 ├── vendor\gpui\                  # Патченный gpui 0.2.2 (`[patch.crates-io]`): `gpui::backdrop_blur(tint, radius)` с 4-проходным 1/4-res Gaussian blur в Windows DX11 (`directx_renderer.rs` + `shaders.hlsl`) и безопасным solid-tint fallback на macOS/Linux
 └── src\
     ├── main.rs                   # Состояние приложения, горячие клавиши, безрамочное окно
@@ -88,4 +88,14 @@ liner-desktop-rs\
 - **UI, анимации и кэш:** Дизайн «Atmospheric Monochrome Glass» (база `#0D0F14`, без рамок, плавно перетекающие акцент, фон и градиенты от обложки, SF Pro, кэшированные SVG-иконки, логотип `assets/logo.png`, бесшовное безрамочное окно с прозрачным `titlebar`, парящий узкий сайдбар `176px` и правая панель очереди поверх интерфейса, выровненная 4-колоночная сетка миксов с hover Play, экран «Сейчас играет» с плавным раскрытием, переключением треков, LRC-лирикой `/v1/me/lyrics/search`, плавным переходом и автоскроллом строк, сворачиваемый поверх всех окон мини-плеер `390×156`, GPU-рендер `wgpu` с fallback на `tiny-skia`; на Windows по умолчанию выставляются `WGPU_BACKEND=gl` и `WGPU_POWER_PREF=low`, чтобы не грузить дискретную GPU и избежать ~500 МБ аллокаций Intel DX12). Все hover-, градиент-, скролл- и цветовые переходы централизованы в `UiAnimations` (`src/ui/anim.rs`, vsync `iced::window::frames()` только пока есть активные анимации), а `PlaySource` избавляет `view()` от клонирования `Vec<Track>` на каждый кадр. Поддерживается локальный кэш аудио (лимит 512 MB), очередь с перемешиванием/повтором и измерение громкости.
 - Бинарник release-сборки: `liner-desktop-rs/target/release/vasyan.exe` (для быстрых итераций по UI настроен `[profile.dev]` с `debug = "line-tables-only"` и `opt-level = 2` для зависимостей: `cargo run` собирается за ~5 сек).
 
-- **Кнопки (asyan-gpui):** единый компонент iews/button.rs — GlassButton::new(id, label).icon(..).variant(Glass|Selected|Primary).size(Sm|Md|Lg).render(app, cx, on_click). Ключ ховера считается из id. Все кнопки/чипы/вкладки использовать только через него.
+### UI-кит `vasyan-gpui` (`crates/vasyan-gpui/src/views/`)
+Все экраны и оверлеи строятся только из единых UI-примитивов (новые элементы оформлять через них, не дублируя стили локально):
+- **Кнопки (`button.rs`):** `GlassButton::new(id, label).icon(..).when_icon(..).variant(Glass|Selected|Primary).size(Xs|Sm|Md|Lg).full_width().frosted(..).render(app, cx, on_click)`. Ключ ховера считается из `id`.
+- **Поверхности (`surface.rs`):** `GlassSurface::liquid(radius)` (`backdrop_blur`, градиент под цвет обложки, верхний блик, рамка, тень, `.occlude(id)`, `.bottom_reflection()`), `GlassSurface::card(radius)` (hero-карточки), `GlassSurface::settings_card(radius)` (настройки, вход).
+- **Иконочные кнопки (`icon_button.rs`):** `IconButton::new(id, icon).size(..).icon_size(..).variant(Ghost|Subtle|Tinted|SolidPrimary|SolidAccent)` с опциями `.stop_propagation()`, `.indicator_dot(..)`, `.corner_dot(..)`, `.pop_anim(..)`, `.render_with_icon(...)`.
+- **Ползунки (`slider.rs`):** `GlassSlider::new(id, value, bounds_cell).dragging(..).width(..).thumb_size(..)` для `seek-bar` и `volume-bar`.
+- **Медиа-карточки (`media_card.rs`):** `MediaCard::new(id, title).subtitle(..).cover(..).cover_full_w(..).width(..).center_text().overlay(..)` для миксов, альбомов, синглов и артистов.
+- **Бейджи и статусы (`badge.rs`):** `Badge::source(label, pill)`, `Badge::verified(size)`, `StatusDot::new(active, size)`.
+- **Инфоблоки и заголовки (`feedback.rs`):** `AlertBanner::error(msg)`, `StatusMessage::loading|muted|compact(msg)`, `SectionHeader::new(title).icon(..).size(Sm|Lg|Xl).right_opt(..)`.
+- **Полоса окна (`titlebar.rs`):** `Titlebar::render(app, drag_id, window, cx)` с областью перетаскивания и системными кнопками.
+- **Строки треков и обложки (`components.rs`):** `render_track_row`, `render_cover`, `render_cover_animated`.

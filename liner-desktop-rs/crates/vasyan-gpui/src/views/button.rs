@@ -33,17 +33,20 @@ pub enum ButtonVariant {
 /// Размер кнопки.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ButtonSize {
+    /// 26 px: компактная кнопка в баннерах (например «Слушать на ПК»).
+    Xs,
     /// 28 px: мелкие чипы («Показать все», артисты альбома).
     Sm,
     /// 34 px: «Назад», вкладки, вайбы.
     Md,
-    /// 38 px: «Слушать», «Перемешать», «Найти».
+    /// 38 px: «Слушать», «Перемешать», «Найти», «Войти».
     Lg,
 }
 
 impl ButtonSize {
     fn height(self) -> f32 {
         match self {
+            ButtonSize::Xs => 26.0,
             ButtonSize::Sm => 28.0,
             ButtonSize::Md => 34.0,
             ButtonSize::Lg => 38.0,
@@ -52,6 +55,7 @@ impl ButtonSize {
 
     fn padding_x(self) -> f32 {
         match self {
+            ButtonSize::Xs => 12.0,
             ButtonSize::Sm => 12.0,
             ButtonSize::Md => 14.0,
             ButtonSize::Lg => 18.0,
@@ -66,6 +70,8 @@ pub struct GlassButton {
     icon: Option<&'static str>,
     variant: ButtonVariant,
     size: ButtonSize,
+    full_width: bool,
+    frosted: bool,
 }
 
 impl GlassButton {
@@ -76,6 +82,8 @@ impl GlassButton {
             icon: None,
             variant: ButtonVariant::Glass,
             size: ButtonSize::Md,
+            full_width: false,
+            frosted: true,
         }
     }
 
@@ -107,6 +115,18 @@ impl GlassButton {
 
     pub fn size(mut self, size: ButtonSize) -> Self {
         self.size = size;
+        self
+    }
+
+    /// Растягивает кнопку на всю ширину родителя.
+    pub fn full_width(mut self) -> Self {
+        self.full_width = true;
+        self
+    }
+
+    /// Отключает внутренний `backdrop_blur`, если кнопка уже лежит внутри стеклянной панели.
+    pub fn frosted(mut self, frosted: bool) -> Self {
+        self.frosted = frosted;
         self
     }
 
@@ -174,8 +194,11 @@ impl GlassButton {
         }
         content = content.child(self.label);
 
+        let full_width = self.full_width;
+        let frosted = self.frosted;
         div()
             .id(self.id)
+            .when(full_width, |el| el.w_full())
             .h(px(self.size.height()))
             .px(px(self.size.padding_x()))
             .rounded_full()
@@ -198,13 +221,11 @@ impl GlassButton {
                 this.set_hover(hk, *hovered, window, cx);
             }))
             .on_click(on_click)
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded_full()
-                    .bg(gpui::backdrop_blur(blur_bg, 20.0)),
-            )
+            .child(div().absolute().inset_0().rounded_full().bg(if frosted {
+                gpui::backdrop_blur(blur_bg, 20.0)
+            } else {
+                blur_bg.into()
+            }))
             .child(
                 div()
                     .absolute()

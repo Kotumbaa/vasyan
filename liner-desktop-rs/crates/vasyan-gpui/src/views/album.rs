@@ -3,6 +3,8 @@ use crate::icons;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::button::{ButtonSize, ButtonVariant, GlassButton};
 use crate::views::components::{self, TrackClickAction};
+use crate::views::feedback::StatusMessage;
+use crate::views::surface::GlassSurface;
 use gpui::{AnyElement, BoxShadow, Context, SharedString, div, point, prelude::*, px};
 use vasyan_core::models::AlbumDetails;
 
@@ -145,14 +147,14 @@ fn render_loaded_album(
         .flex_col()
         .gap_6()
         .child(
-            div()
-                .w_full()
-                .p_6()
-                .rounded_2xl()
-                .bg(theme::hex_alpha(0xFFFFFF, 0.04))
-                .flex()
-                .items_center()
-                .gap_6()
+            GlassSurface::card(16.0).render(
+                app,
+                div()
+                    .w_full()
+                    .p_6()
+                    .flex()
+                    .items_center()
+                    .gap_6()
                 .child(
                     div()
                         .w(px(176.0))
@@ -266,14 +268,10 @@ fn render_loaded_album(
                             )
                         }),
                 ),
+            ),
         )
         .when(album.tracks.is_empty(), |el| {
-            el.child(
-                div()
-                    .text_sm()
-                    .text_color(theme::text_muted())
-                    .child("В альбоме нет доступных треков"),
-            )
+            el.child(StatusMessage::muted("В альбоме нет доступных треков"))
         })
         .child(
             div()

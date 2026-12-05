@@ -4,9 +4,11 @@ use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::button::{ButtonSize, ButtonVariant, GlassButton};
 use crate::views::components::{self, TrackClickAction};
+use crate::views::feedback::{AlertBanner, HeaderSize, SectionHeader, StatusMessage};
+use crate::views::media_card::MediaCard;
+use crate::views::surface::GlassSurface;
 use gpui::{
-    AnyElement, Context, ObjectFit, SharedString, div, img, linear_color_stop, linear_gradient,
-    prelude::*, px,
+    AnyElement, Context, div, img, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 const VIBES: [(&str, &str); 5] = [
@@ -125,13 +127,7 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
         .flex()
         .flex_col()
         .gap_3()
-        .child(
-            div()
-                .text_xl()
-                .font_weight(gpui::FontWeight::BOLD)
-                .text_color(theme::text_primary())
-                .child("Ваши миксы"),
-        )
+        .child(SectionHeader::new("Ваши миксы").size(HeaderSize::Lg).render())
         .child(
             div()
                 .w_full()
@@ -166,144 +162,84 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                     let h = app.hover_val(hk);
                     let mix_num = idx + 1;
 
-                    div()
-                        .id(SharedString::from(card_id))
-                        .p_2p5()
-                        .rounded_2xl()
-                        .bg(theme::hex_alpha(0xFFFFFF, 0.03 + 0.06 * h))
-                        .active(|s| s.opacity(0.84))
-                        .cursor_pointer()
-                        .flex()
-                        .flex_col()
-                        .gap_2p5()
-                        .on_hover(cx.listener(move |this, hovered, window, cx| {
-                            this.set_hover(hk, *hovered, window, cx);
-                        }))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.handle_track_click(TrackClickAction::PlayMix(idx, 0), cx);
-                        }))
-                        // Large full-bleed square mix cover with gradient + "МИКС N" + hover Play
+                    let overlay = div()
+                        .absolute()
+                        .inset_0()
+                        // Subtle bottom dark scrim for crisp white typography
                         .child(
                             div()
-                                .w_full()
-                                .h(px(210.0))
-                                .rounded_xl()
-                                .overflow_hidden()
-                                .relative()
-                                .bg(theme::surface_elevated(0.85))
-                                .child(match cover {
-                                    Some(render_img) => img(render_img)
-                                        .size_full()
-                                        .object_fit(ObjectFit::Cover)
-                                        .into_any_element(),
-                                    None => div()
-                                        .size_full()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(icons::icon(
-                                            icons::MUSIC_NOTE,
-                                            44.0,
-                                            theme::text_muted(),
-                                        ))
-                                        .into_any_element(),
-                                })
-                                // Subtle bottom dark scrim for crisp white typography
+                                .absolute()
+                                .inset_0()
+                                .bg(linear_gradient(
+                                    180.0,
+                                    linear_color_stop(theme::hex_alpha(0x0D0F14, 0.05), 0.20),
+                                    linear_color_stop(theme::hex_alpha(0x0D0F14, 0.78), 1.0),
+                                )),
+                        )
+                        // Top-left brand badge
+                        .when_some(app.logo_image.clone(), |el, logo| {
+                            el.child(
+                                div()
+                                    .absolute()
+                                    .top_2p5()
+                                    .left_2p5()
+                                    .child(img(logo).w(px(22.0)).h(px(22.0)).rounded_md()),
+                            )
+                        })
+                        // Bottom overlay: "МИКС N" + smooth hover Play circle
+                        .child(
+                            div()
+                                .absolute()
+                                .left_3()
+                                .right_3()
+                                .bottom_3()
+                                .flex()
+                                .items_end()
+                                .justify_between()
                                 .child(
                                     div()
-                                        .absolute()
-                                        .inset_0()
-                                        .bg(linear_gradient(
-                                            180.0,
-                                            linear_color_stop(
-                                                theme::hex_alpha(0x0D0F14, 0.05),
-                                                0.20,
-                                            ),
-                                            linear_color_stop(
-                                                theme::hex_alpha(0x0D0F14, 0.78),
-                                                1.0,
-                                            ),
-                                        )),
-                                )
-                                // Top-left brand badge
-                                .when_some(app.logo_image.clone(), |el, logo| {
-                                    el.child(
-                                        div()
-                                            .absolute()
-                                            .top_2p5()
-                                            .left_2p5()
-                                            .child(img(logo).w(px(22.0)).h(px(22.0)).rounded_md()),
-                                    )
-                                })
-                                // Bottom overlay: "МИКС N" + smooth hover Play circle
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .left_3()
-                                        .right_3()
-                                        .bottom_3()
                                         .flex()
-                                        .items_end()
-                                        .justify_between()
+                                        .items_baseline()
+                                        .gap_1p5()
                                         .child(
                                             div()
-                                                .flex()
-                                                .items_baseline()
-                                                .gap_1p5()
-                                                .child(
-                                                    div()
-                                                        .text_xl()
-                                                        .font_weight(gpui::FontWeight::BOLD)
-                                                        .text_color(theme::text_primary())
-                                                        .child("МИКС"),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_2xl()
-                                                        .font_weight(gpui::FontWeight::BOLD)
-                                                        .text_color(accent)
-                                                        .child(format!("{mix_num}")),
-                                                ),
+                                                .text_xl()
+                                                .font_weight(gpui::FontWeight::BOLD)
+                                                .text_color(theme::text_primary())
+                                                .child("МИКС"),
                                         )
                                         .child(
                                             div()
-                                                .w(px(38.0))
-                                                .h(px(38.0))
-                                                .rounded_full()
-                                                .bg(theme::text_primary())
-                                                .opacity(0.18 + 0.82 * h)
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .child(icons::icon(
-                                                    icons::PLAY,
-                                                    15.0,
-                                                    theme::base_bg(),
-                                                )),
+                                                .text_2xl()
+                                                .font_weight(gpui::FontWeight::BOLD)
+                                                .text_color(accent)
+                                                .child(format!("{mix_num}")),
                                         ),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .px_0p5()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.0))
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(theme::text_primary())
-                                        .line_clamp(1)
-                                        .child(mix.title.clone()),
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .text_color(theme::text_muted())
-                                        .line_clamp(1)
-                                        .child(artists_line),
+                                        .w(px(38.0))
+                                        .h(px(38.0))
+                                        .rounded_full()
+                                        .bg(theme::text_primary())
+                                        .opacity(0.18 + 0.82 * h)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(icons::icon(icons::PLAY, 15.0, theme::base_bg())),
                                 ),
+                        );
+
+                    MediaCard::new(card_id, mix.title.clone())
+                        .subtitle(artists_line)
+                        .cover_full_w(cover, 210.0, 12.0)
+                        .overlay(overlay)
+                        .render(
+                            app,
+                            cx,
+                            cx.listener(move |this, _, _, cx| {
+                                this.handle_track_click(TrackClickAction::PlayMix(idx, 0), cx);
+                            }),
                         )
                 })),
         );
@@ -352,45 +288,22 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
         .flex_col()
         .gap_3()
         .child(
-            div()
-                .px_1()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(icons::icon(icons::FIRE, 18.0, theme::text_primary()))
-                .child(
-                    div()
-                        .text_xl()
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(theme::text_primary())
-                        .child("Сейчас слушают"),
-                ),
+            div().px_1().child(
+                SectionHeader::new("Сейчас слушают")
+                    .icon(icons::FIRE)
+                    .size(HeaderSize::Xl)
+                    .render(),
+            ),
         )
         .when(app.home_loading && app.popular.is_empty(), |el| {
-            el.child(
-                div()
-                    .px_1()
-                    .py_6()
-                    .text_sm()
-                    .text_color(theme::text_secondary())
-                    .child("Загрузка рекомендаций..."),
-            )
+            el.child(div().px_1().child(StatusMessage::loading("Загрузка рекомендаций...")))
         })
         .when_some(app.home_error.as_ref(), |el, err| {
-            el.child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .rounded_xl()
-                    .bg(theme::hex_alpha(0xE05252, 0.16))
-                    .text_xs()
-                    .text_color(theme::hex_alpha(0xFF9A9A, 1.0))
-                    .child(err.clone()),
-            )
+            el.child(AlertBanner::error(err.clone()))
         })
         .when(!app.popular.is_empty(), |el| el.child(popular_list));
 
-    let popular_section = components::liquid_glass_panel(app, 28.0, popular_inner);
+    let popular_section = GlassSurface::liquid(28.0).w_full().render(app, popular_inner);
 
     div()
         .id("home-scroll")
