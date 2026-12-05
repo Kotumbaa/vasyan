@@ -1,13 +1,16 @@
 import { fetchYouTubeRadioTracks, searchYouTubeSong } from "./catalog";
+import { errorResponse, jsonResponse, readJsonObject } from "./http";
 import type {
   DailyMixItem,
   DailyMixesResponse,
   Env,
   MyWaveRequest,
   MyWaveResponse,
+  RequestContext,
   Track,
   WaveVibe,
 } from "./types";
+import { clampLimit, parseTrackSnapshot } from "./utils/track";
 
 const DAILY_MIX_CACHE_TTL_MS = 4 * 60 * 60 * 1000;
 const FALLBACK_POPULAR_SEEDS = ["dQw4w9WgXcQ", "kJQP7kiw5Fk", "fJ9rUzIMcZQ"];
@@ -59,32 +62,6 @@ interface SeedCluster {
 interface LastFmTrackRef {
   artist: string;
   title: string;
-}
-
-function parseTrackSnapshot(raw: string, fallbackId: string): Track {
-  try {
-    const parsed = JSON.parse(raw) as Partial<Track>;
-    return {
-      id: parsed.id || fallbackId,
-      title: parsed.title || fallbackId,
-      artists: Array.isArray(parsed.artists) ? parsed.artists : [],
-      album: parsed.album ?? null,
-      durationMs: typeof parsed.durationMs === "number" ? parsed.durationMs : 0,
-      cover: parsed.cover ?? null,
-      explicit: parsed.explicit ?? null,
-      audioVariant: parsed.audioVariant ?? null,
-      type: parsed.type ?? "track",
-      viewer: parsed.viewer ?? null,
-    };
-  } catch {
-    return {
-      id: fallbackId,
-      title: fallbackId,
-      artists: [],
-      durationMs: 0,
-      type: "track",
-    };
-  }
 }
 
 function formatTrackForEmbedding(track: Track, tags: string[] = []): string {
@@ -620,92 +597,93 @@ export async function buildOrGetDailyMixes(
     }),
   );
 
-  // Rerank candidates per cluster by Workers AI cosine similarity + artist diversity
-  const items: DailyMixItem[] = [];
-  for (let idx = 0; idx < expandedClusters.length; idx++) {
-    const { cluster, candidates } = expandedClusters[idx];
-    if (candidates.length < 3) continue;
+  // Rerank candidates per cluster in parallel (Workers AI cosine similarity + LLM title)
+  const rawItems = await Promise.all(
+    expandedClusters.map(async ({ cluster, candidates }, idx): Promise<DailyMixItem | null> => {
+      if (candidates.length < 3) return null;
 
-    let rankedCandidates = candidates.map((c) => ({
-      track: c.track,
-      score: c.sourceBoost,
-    }));
+      let rankedCandidates = candidates.map((c) => ({
+        track: c.track,
+        score: c.sourceBoost,
+      }));
 
-    if (cluster.centroid && env.AI) {
-      const candVecs = await embedTexts(
-        env.AI,
-        candidates.slice(0, 24).map((c) => formatTrackForEmbedding(c.track)),
-      );
-      if (candVecs) {
-        rankedCandidates = candidates.slice(0, 24).map((c, i) => ({
-          track: c.track,
-          score: 0.65 * cosineSim(candVecs[i], cluster.centroid!) + c.sourceBoost,
-        }));
-      }
-    }
-
-    rankedCandidates.sort((a, b) => b.score - a.score);
-
-    // Enforce artist diversity so one artist does not flood the mix
-    const chosen: Track[] = [];
-    const artistFreq = new Map<string, number>();
-    for (const c of rankedCandidates) {
-      const primaryArtist =
-        c.track.artists[0]?.name?.toLowerCase().trim() || "unknown";
-      const count = artistFreq.get(primaryArtist) ?? 0;
-      if (count >= 3) continue;
-      artistFreq.set(primaryArtist, count + 1);
-      chosen.push(c.track);
-      if (chosen.length >= 18) break;
-    }
-
-    if (chosen.length < 3) {
-      for (const c of rankedCandidates) {
-        if (!chosen.some((t) => t.id === c.track.id)) {
-          chosen.push(c.track);
-          if (chosen.length >= 18) break;
+      if (cluster.centroid && env.AI) {
+        const candVecs = await embedTexts(
+          env.AI,
+          candidates.slice(0, 24).map((c) => formatTrackForEmbedding(c.track)),
+        );
+        if (candVecs) {
+          rankedCandidates = candidates.slice(0, 24).map((c, i) => ({
+            track: c.track,
+            score: 0.65 * cosineSim(candVecs[i], cluster.centroid!) + c.sourceBoost,
+          }));
         }
       }
-    }
 
-    if (chosen.length < 3) continue;
+      rankedCandidates.sort((a, b) => b.score - a.score);
 
-    const artistCounts = new Map<string, number>();
-    for (const t of chosen) {
-      for (const a of t.artists) {
-        if (!a.name) continue;
-        artistCounts.set(a.name, (artistCounts.get(a.name) ?? 0) + 1);
+      // Enforce artist diversity so one artist does not flood the mix
+      const chosen: Track[] = [];
+      const artistFreq = new Map<string, number>();
+      for (const c of rankedCandidates) {
+        const primaryArtist =
+          c.track.artists[0]?.name?.toLowerCase().trim() || "unknown";
+        const count = artistFreq.get(primaryArtist) ?? 0;
+        if (count >= 3) continue;
+        artistFreq.set(primaryArtist, count + 1);
+        chosen.push(c.track);
+        if (chosen.length >= 18) break;
       }
-    }
-    const clusterArtists = Array.from(artistCounts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 4)
-      .map(([name]) => name);
 
-    const title = await generateMixTitle(
-      env.AI,
-      clusterArtists,
-      cluster.topTags,
-      items.length + 1,
-    );
-    const leadArtists = clusterArtists.slice(0, 3).join(", ");
-    const tagSummary =
-      cluster.topTags.length > 0 ? ` • ${cluster.topTags.slice(0, 2).join(", ")}` : "";
-    const description = leadArtists
-      ? `With ${leadArtists} and more${tagSummary}`
-      : "Personalized AI mix";
-    const leadCover = chosen.find((t) => t.cover?.url)?.cover ?? null;
+      if (chosen.length < 3) {
+        for (const c of rankedCandidates) {
+          if (!chosen.some((t) => t.id === c.track.id)) {
+            chosen.push(c.track);
+            if (chosen.length >= 18) break;
+          }
+        }
+      }
 
-    items.push({
-      id: `daily-mix-${idx + 1}`,
-      title,
-      description,
-      clusterArtists,
-      cover: leadCover,
-      trackCount: chosen.length,
-      tracks: chosen,
-    });
-  }
+      if (chosen.length < 3) return null;
+
+      const artistCounts = new Map<string, number>();
+      for (const t of chosen) {
+        for (const a of t.artists) {
+          if (!a.name) continue;
+          artistCounts.set(a.name, (artistCounts.get(a.name) ?? 0) + 1);
+        }
+      }
+      const clusterArtists = Array.from(artistCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 4)
+        .map(([name]) => name);
+
+      const title = await generateMixTitle(
+        env.AI,
+        clusterArtists,
+        cluster.topTags,
+        idx + 1,
+      );
+      const leadArtists = clusterArtists.slice(0, 3).join(", ");
+      const tagSummary =
+        cluster.topTags.length > 0 ? ` • ${cluster.topTags.slice(0, 2).join(", ")}` : "";
+      const description = leadArtists
+        ? `With ${leadArtists} and more${tagSummary}`
+        : "Personalized AI mix";
+      const leadCover = chosen.find((t) => t.cover?.url)?.cover ?? null;
+
+      return {
+        id: `daily-mix-${idx + 1}`,
+        title,
+        description,
+        clusterArtists,
+        cover: leadCover,
+        trackCount: chosen.length,
+        tracks: chosen,
+      };
+    }),
+  );
+  const items = rawItems.filter((item): item is DailyMixItem => item !== null);
 
   const response: DailyMixesResponse = {
     items,
@@ -961,4 +939,52 @@ export async function buildMyWaveBatch(
     seedLabel,
     generatedAt: new Date().toISOString(),
   };
+}
+
+export async function handleRecommendationsRequest(
+  reqCtx: RequestContext,
+): Promise<Response | null> {
+  const { pathname } = reqCtx.url;
+  const method = reqCtx.request.method;
+
+  if (pathname === "/v1/me/recommendations/daily-mixes" && method === "GET") {
+    if (!reqCtx.userId) {
+      return errorResponse(401, "Authentication required.", reqCtx.requestId, "UNAUTHORIZED");
+    }
+    const force = reqCtx.url.searchParams.get("refresh") === "1";
+    const mixes = await buildOrGetDailyMixes(reqCtx.env, reqCtx.userId, force);
+    return jsonResponse(mixes, reqCtx.requestId);
+  }
+
+  if (pathname === "/v1/me/recommendations/wave" && (method === "POST" || method === "GET")) {
+    if (!reqCtx.userId) {
+      return errorResponse(401, "Authentication required.", reqCtx.requestId, "UNAUTHORIZED");
+    }
+
+    let vibe: WaveVibe = normalizeWaveVibe(reqCtx.url.searchParams.get("vibe"));
+    let excludeIds: string[] = [];
+    let limit = clampLimit(reqCtx.url.searchParams.get("limit"), 24, 5, 50);
+
+    if (method === "POST") {
+      const body = await readJsonObject(reqCtx.request);
+      if (body) {
+        if (typeof body.vibe === "string") {
+          vibe = normalizeWaveVibe(body.vibe);
+        }
+        if (Array.isArray(body.excludeIds)) {
+          excludeIds = body.excludeIds
+            .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+            .slice(0, 300);
+        }
+        if (typeof body.limit === "number" && Number.isFinite(body.limit)) {
+          limit = Math.min(Math.max(Math.trunc(body.limit), 5), 50);
+        }
+      }
+    }
+
+    const wave = await buildMyWaveBatch(reqCtx.env, reqCtx.userId, { vibe, excludeIds, limit });
+    return jsonResponse(wave, reqCtx.requestId);
+  }
+
+  return null;
 }

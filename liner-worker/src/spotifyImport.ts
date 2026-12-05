@@ -28,6 +28,10 @@ const MAX_PAGES = 20;
 
 let cachedSession: SpotifySession | null = null;
 
+export function invalidateSpotifyGuestSession(): void {
+  cachedSession = null;
+}
+
 function asRecord(v: unknown): JsonRecord | undefined {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as JsonRecord) : undefined;
 }

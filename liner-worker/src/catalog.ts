@@ -6,6 +6,7 @@ import {
   searchSpotifyCatalog,
 } from "./spotifyCatalog";
 import { importSpotifyEntity } from "./spotifyImport";
+import { parseTrackSnapshot } from "./utils/track";
 import type {
   AlbumDetails,
   ArtistAlbum,
@@ -969,6 +970,33 @@ export async function fetchYouTubeRadioTracks(
   }
 }
 
+export async function fetchYouTubeTrackMeta(
+  videoId: string,
+): Promise<{ title: string; artists: TrackArtist[]; durationMs: number } | null> {
+  try {
+    const queueItems = getQueueItems(await postInnertube("next", { videoId }));
+    const primaryRaw =
+      queueItems.find(
+        (item) => asRecord(asRecord(item)?.playlistPanelVideoRenderer)?.selected === true,
+      ) ??
+      queueItems.find(
+        (item) => asRecord(asRecord(item)?.playlistPanelVideoRenderer)?.videoId === videoId,
+      );
+    const mapped = mapPanelTrack(primaryRaw);
+    if (!mapped?.title) return null;
+    return {
+      title: mapped.title,
+      artists:
+        mapped.artists.length > 0
+          ? mapped.artists
+          : [{ id: "unknown", name: "Unknown Artist" }],
+      durationMs: mapped.durationMs || 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function searchYouTubeSong(query: string): Promise<Track | null> {
   try {
     const results = await searchRaw(query, "track");
@@ -1048,20 +1076,16 @@ async function handleExplorePopular(reqCtx: RequestContext): Promise<Response> {
   const seenIds = new Set<string>();
 
   for (const row of results) {
-    try {
-      const track = JSON.parse(row.track_snapshot) as Track;
-      if (!track?.id) continue;
-      seenIds.add(track.id);
-      items.push({
-        rank: items.length + 1,
-        track,
-        playCount: Number(row.play_count) || 0,
-        uniqueListeners: Number(row.unique_listeners) || 0,
-        score: Number(row.play_count) || 0,
-      });
-    } catch {
-      // Skip malformed snapshot
-    }
+    const track = parseTrackSnapshot(row.track_snapshot, row.track_id);
+    if (!track.id || track.title === "Unknown track") continue;
+    seenIds.add(track.id);
+    items.push({
+      rank: items.length + 1,
+      track,
+      playCount: Number(row.play_count) || 0,
+      uniqueListeners: Number(row.unique_listeners) || 0,
+      score: Number(row.play_count) || 0,
+    });
   }
 
   if (items.length < Math.min(limit, 20)) {

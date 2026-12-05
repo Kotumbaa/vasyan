@@ -1,3 +1,4 @@
+import { fetchYouTubeTrackMeta } from "./catalog";
 import { baseHeaders, errorResponse, jsonResponse, safeDecodeURIComponent } from "./http";
 import type {
   LyricsCandidate,
@@ -201,79 +202,7 @@ async function lookupLrclib(
 async function resolveTrackMetadata(
   trackId: string,
 ): Promise<{ title: string; artists: TrackArtist[]; durationMs: number } | null> {
-  try {
-    const res = await fetch("https://music.youtube.com/youtubei/v1/next?prettyPrint=false", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json",
-        "x-youtube-client-name": "67",
-        "x-youtube-client-version": "1.20260911.08.00",
-        "x-origin": "https://music.youtube.com",
-      },
-      body: JSON.stringify({
-        videoId: trackId,
-        context: {
-          client: {
-            clientName: "WEB_REMIX",
-            clientVersion: "1.20260911.08.00",
-            hl: "en",
-            gl: "US",
-          },
-        },
-      }),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as Record<string, unknown>;
-    const contents = data?.contents as Record<string, unknown> | undefined;
-    const single = contents?.singleColumnMusicWatchNextResultsRenderer as Record<string, unknown> | undefined;
-    const tabbed = single?.tabbedRenderer as Record<string, unknown> | undefined;
-    const watchNext = tabbed?.watchNextTabbedResultsRenderer as Record<string, unknown> | undefined;
-    const tabs = Array.isArray(watchNext?.tabs) ? watchNext.tabs : [];
-
-    for (const tab of tabs) {
-      const queue = (tab as Record<string, unknown>)?.tabRenderer as Record<string, unknown> | undefined;
-      const content = queue?.content as Record<string, unknown> | undefined;
-      const musicQueue = content?.musicQueueRenderer as Record<string, unknown> | undefined;
-      const panel = (musicQueue?.content as Record<string, unknown> | undefined)
-        ?.playlistPanelRenderer as Record<string, unknown> | undefined;
-      const items = Array.isArray(panel?.contents) ? panel.contents : [];
-      for (const item of items) {
-        const renderer = (item as Record<string, unknown>)?.playlistPanelVideoRenderer as
-          | Record<string, unknown>
-          | undefined;
-        if (!renderer) continue;
-        if (renderer.selected === true || renderer.videoId === trackId) {
-          const titleRuns = (renderer.title as Record<string, unknown> | undefined)?.runs;
-          const title = Array.isArray(titleRuns)
-            ? titleRuns
-                .map((r) => (r as Record<string, unknown>)?.text)
-                .filter((t): t is string => typeof t === "string")
-                .join("")
-                .trim()
-            : "";
-          const byline = (renderer.longBylineText ?? renderer.shortBylineText) as
-            | Record<string, unknown>
-            | undefined;
-          const bylineRuns = Array.isArray(byline?.runs) ? byline.runs : [];
-          const artistText = bylineRuns
-            .map((r) => (r as Record<string, unknown>)?.text)
-            .find((t): t is string => typeof t === "string" && t.trim().length > 0 && t.trim() !== "\u2022");
-          if (title) {
-            return {
-              title,
-              artists: [{ id: "unknown", name: artistText?.trim() || "Unknown Artist" }],
-              durationMs: 0,
-            };
-          }
-        }
-      }
-    }
-    return null;
-  } catch {
-    return null;
-  }
+  return fetchYouTubeTrackMeta(trackId);
 }
 
 async function handleLyricsSearch(reqCtx: RequestContext): Promise<Response> {

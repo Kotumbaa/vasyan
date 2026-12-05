@@ -1,4 +1,8 @@
-import { getSpotifyGuestSession, importSpotifyEntity } from "./spotifyImport";
+import {
+  getSpotifyGuestSession,
+  importSpotifyEntity,
+  invalidateSpotifyGuestSession,
+} from "./spotifyImport";
 import type {
   AlbumDetails,
   ArtistAlbum,
@@ -11,8 +15,7 @@ import type {
   TrackAlbum,
   TrackArtist,
 } from "./types";
-
-type JsonRecord = Record<string, unknown>;
+import { asArray, asRecord, recordAt as recAt, type JsonRecord } from "./utils/json";
 
 const HASH_SEARCH_DESKTOP =
   "d9f785900f0710b31c07818d617f4f7600c1e21217e80f5b043d1e78d74e6026";
@@ -20,22 +23,6 @@ const HASH_GET_ALBUM =
   "0b6ce3511e1b02e4a40fa95440f992acbe85080eb308af9194322d708fc1914f";
 const HASH_ARTIST_OVERVIEW =
   "eafb1620d783ece118e72fbfede2b0064483e029d3c1aafafa1c2de0e25a89e7";
-
-function asRecord(v: unknown): JsonRecord | undefined {
-  return v && typeof v === "object" && !Array.isArray(v)
-    ? (v as JsonRecord)
-    : undefined;
-}
-
-function asArray(v: unknown): unknown[] {
-  return Array.isArray(v) ? v : [];
-}
-
-function recAt(v: unknown, ...keys: string[]): JsonRecord | undefined {
-  let cur: unknown = v;
-  for (const k of keys) cur = asRecord(cur)?.[k];
-  return asRecord(cur);
-}
 
 function idFromUri(uri: unknown): string {
   if (typeof uri !== "string") return "";
@@ -131,6 +118,7 @@ async function pathfinderQuery(
   operationName: string,
   sha256Hash: string,
   variables: Record<string, unknown>,
+  attempt = 0,
 ): Promise<JsonRecord> {
   const session = await getSpotifyGuestSession();
   const res = await fetch("https://api-partner.spotify.com/pathfinder/v2/query", {
@@ -151,6 +139,10 @@ async function pathfinderQuery(
     }),
     signal: AbortSignal.timeout(10_000),
   });
+  if ((res.status === 401 || res.status === 403) && attempt === 0) {
+    invalidateSpotifyGuestSession();
+    return pathfinderQuery(operationName, sha256Hash, variables, 1);
+  }
   if (!res.ok) {
     throw new Error(`Spotify Pathfinder HTTP ${res.status}`);
   }
@@ -319,46 +311,33 @@ export async function getSpotifyArtist(spotifyArtistId: string): Promise<ArtistD
     .map((entry) => mapPathfinderTrack(asRecord(entry)?.track))
     .filter((t): t is Track => Boolean(t));
 
-  const albums: ArtistAlbum[] = [];
-  for (const group of asArray(recAt(union, "discography", "albums")?.items)) {
-    for (const rel of asArray(recAt(group, "releases")?.items)) {
-      const r = asRecord(rel);
-      const id = (typeof r?.id === "string" && r.id) || idFromUri(r?.uri);
-      const title = typeof r?.name === "string" ? r.name.trim() : "";
-      if (!id || !title) continue;
-      const year = Number(recAt(r, "date")?.year);
-      const total = Number(recAt(r, "tracks")?.totalCount);
-      albums.push({
-        id: `sp:album:${id}`,
-        title,
-        year: Number.isFinite(year) && year > 0 ? year : null,
-        cover: pickCoverFromSources(recAt(r, "coverArt")?.sources),
-        totalTracks: Number.isFinite(total) && total > 0 ? total : null,
-        trackCount: Number.isFinite(total) && total > 0 ? total : null,
-      });
+  const mapArtistReleases = (rawGroups: unknown): ArtistAlbum[] => {
+    const out: ArtistAlbum[] = [];
+    for (const group of asArray(rawGroups)) {
+      for (const rel of asArray(recAt(group, "releases")?.items)) {
+        const r = asRecord(rel);
+        const id = (typeof r?.id === "string" && r.id) || idFromUri(r?.uri);
+        const title = typeof r?.name === "string" ? r.name.trim() : "";
+        if (!id || !title) continue;
+        const year = Number(recAt(r, "date")?.year);
+        const total = Number(recAt(r, "tracks")?.totalCount);
+        out.push({
+          id: `sp:album:${id}`,
+          title,
+          year: Number.isFinite(year) && year > 0 ? year : null,
+          cover: pickCoverFromSources(recAt(r, "coverArt")?.sources),
+          totalTracks: Number.isFinite(total) && total > 0 ? total : null,
+          trackCount: Number.isFinite(total) && total > 0 ? total : null,
+        });
+      }
     }
-  }
+    return out;
+  };
 
-  const singles: ArtistRelease[] = [];
-  for (const group of asArray(recAt(union, "discography", "singles")?.items)) {
-    for (const rel of asArray(recAt(group, "releases")?.items)) {
-      const r = asRecord(rel);
-      const id = (typeof r?.id === "string" && r.id) || idFromUri(r?.uri);
-      const title = typeof r?.name === "string" ? r.name.trim() : "";
-      if (!id || !title) continue;
-      const year = Number(recAt(r, "date")?.year);
-      const total = Number(recAt(r, "tracks")?.totalCount);
-      singles.push({
-        id: `sp:album:${id}`,
-        title,
-        year: Number.isFinite(year) && year > 0 ? year : null,
-        cover: pickCoverFromSources(recAt(r, "coverArt")?.sources),
-        totalTracks: Number.isFinite(total) && total > 0 ? total : null,
-        trackCount: Number.isFinite(total) && total > 0 ? total : null,
-        releaseType: "single",
-      });
-    }
-  }
+  const albums: ArtistAlbum[] = mapArtistReleases(recAt(union, "discography", "albums")?.items);
+  const singles: ArtistRelease[] = mapArtistReleases(
+    recAt(union, "discography", "singles")?.items,
+  ).map((item) => ({ ...item, releaseType: "single" }));
 
   return {
     type: "artist",

@@ -10,7 +10,6 @@
   readOptionalString,
   safeDecodeURIComponent,
 } from "./http";
-import { buildMyWaveBatch, buildOrGetDailyMixes } from "./recommendations";
 import type {
   AuthUser,
   LikedTrackItem,
@@ -24,6 +23,7 @@ import type {
   UserPlaylistDetails,
   UserPlaylistItem,
 } from "./types";
+import { extractTrackFromBody, parseTrackSnapshot } from "./utils/track";
 
 interface LikedTrackRow {
   user_id: string;
@@ -69,44 +69,6 @@ interface PlaybackHistoryRow {
   context_type: string | null;
   context_id: string | null;
   listened_at: string;
-}
-
-function fallbackTrack(trackId: string): Track {
-  return {
-    id: trackId,
-    title: trackId,
-    artists: [],
-    durationMs: 0,
-  };
-}
-
-function parseTrackSnapshot(raw: string | null | undefined, trackId: string): Track {
-  if (!raw) return fallbackTrack(trackId);
-  try {
-    const parsed = JSON.parse(raw) as Track;
-    return {
-      ...parsed,
-      id: parsed.id || trackId,
-      artists: Array.isArray(parsed.artists) ? parsed.artists : [],
-      durationMs: typeof parsed.durationMs === "number" ? parsed.durationMs : 0,
-    };
-  } catch {
-    return fallbackTrack(trackId);
-  }
-}
-
-function extractTrackFromBody(
-  body: { track?: Track | null; trackSnapshot?: Track | null } | null,
-  trackId: string,
-): Track {
-  const candidate = body?.trackSnapshot ?? body?.track;
-  if (!candidate) return fallbackTrack(trackId);
-  return {
-    ...candidate,
-    id: candidate.id || trackId,
-    artists: Array.isArray(candidate.artists) ? candidate.artists : [],
-    durationMs: typeof candidate.durationMs === "number" ? candidate.durationMs : 0,
-  };
 }
 
 function mapPlaylistRow(
@@ -486,18 +448,15 @@ export async function handleLibraryRequest(reqCtx: RequestContext): Promise<Resp
     const itemId = crypto.randomUUID();
     const nowIso = new Date().toISOString();
 
-    await env.DB.prepare(
-      `INSERT INTO playlist_items (id, playlist_id, track_id, track_snapshot, position, added_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    )
-      .bind(itemId, playlistId, trackId, JSON.stringify(track), nextPosition, nowIso)
-      .run();
-
-    await env.DB.prepare(
-      "UPDATE playlists SET revision = revision + 1, updated_at = ? WHERE id = ?",
-    )
-      .bind(nowIso, playlistId)
-      .run();
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO playlist_items (id, playlist_id, track_id, track_snapshot, position, added_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      ).bind(itemId, playlistId, trackId, JSON.stringify(track), nextPosition, nowIso),
+      env.DB.prepare(
+        "UPDATE playlists SET revision = revision + 1, updated_at = ? WHERE id = ?",
+      ).bind(nowIso, playlistId),
+    ]);
 
     const item: UserPlaylistItem = {
       id: itemId,
@@ -605,17 +564,14 @@ export async function handleLibraryRequest(reqCtx: RequestContext): Promise<Resp
       return errorResponse(404, "Playlist not found.", requestId, "PLAYLIST_NOT_FOUND");
     }
 
-    await env.DB.prepare(
-      "DELETE FROM playlist_items WHERE id = ? AND playlist_id = ?",
-    )
-      .bind(itemId, playlistId)
-      .run();
-
-    await env.DB.prepare(
-      "UPDATE playlists SET revision = revision + 1, updated_at = ? WHERE id = ?",
-    )
-      .bind(new Date().toISOString(), playlistId)
-      .run();
+    await env.DB.batch([
+      env.DB.prepare(
+        "DELETE FROM playlist_items WHERE id = ? AND playlist_id = ?",
+      ).bind(itemId, playlistId),
+      env.DB.prepare(
+        "UPDATE playlists SET revision = revision + 1, updated_at = ? WHERE id = ?",
+      ).bind(new Date().toISOString(), playlistId),
+    ]);
 
     return noContentResponse(requestId);
   }
@@ -726,51 +682,6 @@ export async function handleLibraryRequest(reqCtx: RequestContext): Promise<Resp
       items,
       nextCursor: hasMore ? encodeCursor(offset + limit) : null,
     };
-    return jsonResponse(response, requestId);
-  }
-
-  // ---- Recommendations ----
-
-  // GET /v1/me/recommendations/daily-mixes
-  if (method === "GET" && path === "/v1/me/recommendations/daily-mixes") {
-    if (!reqCtx.userId) {
-      return errorResponse(401, "Unauthorized", reqCtx.requestId, "UNAUTHORIZED");
-    }
-    const forceRefresh = reqCtx.url.searchParams.get("refresh") === "1";
-    const response = await buildOrGetDailyMixes(reqCtx.env, reqCtx.userId, forceRefresh);
-    return jsonResponse(response, requestId);
-  }
-
-  // POST/GET /v1/me/recommendations/wave
-  if (
-    (method === "POST" || method === "GET") &&
-    path === "/v1/me/recommendations/wave"
-  ) {
-    if (!reqCtx.userId) {
-      return errorResponse(401, "Unauthorized", reqCtx.requestId, "UNAUTHORIZED");
-    }
-    let vibe = reqCtx.url.searchParams.get("vibe") ?? undefined;
-    let excludeIds: string[] = [];
-    let limit = Number(reqCtx.url.searchParams.get("limit") ?? "20") || 20;
-
-    if (method === "POST") {
-      const body = await readJsonObject(request);
-      if (body) {
-        if (typeof body.vibe === "string") vibe = body.vibe;
-        if (Array.isArray(body.excludeIds)) {
-          excludeIds = body.excludeIds.filter((id): id is string => typeof id === "string");
-        }
-        if (typeof body.limit === "number" && Number.isFinite(body.limit)) {
-          limit = body.limit;
-        }
-      }
-    }
-
-    const response = await buildMyWaveBatch(reqCtx.env, reqCtx.userId, {
-      vibe: vibe as import("./types").WaveVibe | undefined,
-      excludeIds,
-      limit,
-    });
     return jsonResponse(response, requestId);
   }
 

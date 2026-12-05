@@ -278,39 +278,8 @@ async function resolveSoundCloudOnEdge(
       .map((entry) => entry.item);
 
     for (const item of playableTracks) {
-
-      const candidates = (item.media?.transcodings ?? [])
-        .filter(isPlayableTranscoding)
-        .sort((a, b) => rankTranscoding(a) - rankTranscoding(b));
-
-      for (const transcoding of candidates) {
-        if (!transcoding.url) continue;
-        const sep = transcoding.url.includes("?") ? "&" : "?";
-        const resolveRes = await fetch(
-          `${transcoding.url}${sep}client_id=${encodeURIComponent(clientId)}`,
-          {
-            headers: { "User-Agent": BROWSER_UA, Accept: "application/json" },
-            signal: AbortSignal.timeout(SC_API_TIMEOUT_MS),
-          },
-        );
-        if (!resolveRes.ok) continue;
-        const resolved = (await resolveRes.json()) as { url?: string };
-        if (!resolved.url) continue;
-
-        const isHls = transcoding.format?.protocol === "hls";
-        const mimeType = isHls
-          ? "application/vnd.apple.mpegurl"
-          : transcoding.format?.mime_type?.split(";")[0]?.trim() || "audio/mpeg";
-
-        return {
-          url: resolved.url,
-          mimeType,
-          userAgent: BROWSER_UA,
-          source: "soundcloud",
-          isHls,
-          expiresAtMs: Date.now() + 15 * 60 * 1000,
-        };
-      }
+      const resolved = await resolvePlayableTranscodings(item.media?.transcodings, clientId);
+      if (resolved) return resolved;
     }
     diag.push(`sc:no-playable-in-${tracks.length}`);
   } catch (e) {
@@ -318,6 +287,55 @@ async function resolveSoundCloudOnEdge(
     return null;
   }
   return null;
+}
+
+async function resolvePlayableTranscodings(
+  transcodings: ScTranscoding[] | undefined,
+  clientId: string,
+): Promise<CachedStream | null> {
+  const candidates = (transcodings ?? [])
+    .filter(isPlayableTranscoding)
+    .sort((a, b) => rankTranscoding(a) - rankTranscoding(b));
+
+  for (const transcoding of candidates) {
+    if (!transcoding.url) continue;
+    const sep = transcoding.url.includes("?") ? "&" : "?";
+    const resolveRes = await fetch(
+      `${transcoding.url}${sep}client_id=${encodeURIComponent(clientId)}`,
+      {
+        headers: { "User-Agent": BROWSER_UA, Accept: "application/json" },
+        signal: AbortSignal.timeout(SC_API_TIMEOUT_MS),
+      },
+    );
+    if (!resolveRes.ok) continue;
+    const resolved = (await resolveRes.json()) as { url?: string };
+    if (!resolved.url) continue;
+
+    const isHls = transcoding.format?.protocol === "hls";
+    const mimeType = isHls
+      ? "application/vnd.apple.mpegurl"
+      : transcoding.format?.mime_type?.split(";")[0]?.trim() || "audio/mpeg";
+
+    return {
+      url: resolved.url,
+      mimeType,
+      userAgent: BROWSER_UA,
+      source: "soundcloud",
+      isHls,
+      expiresAtMs: Date.now() + 15 * 60 * 1000,
+    };
+  }
+  return null;
+}
+
+function parseStreamQueryParams(url: URL) {
+  const rawVideoId = url.searchParams.get("videoId") ?? "";
+  const title = url.searchParams.get("title") ?? "";
+  const artist = url.searchParams.get("artist") ?? "";
+  const durationMs = Math.max(0, Number(url.searchParams.get("durationMs") ?? "0") || 0);
+  const scTrackId = normalizeSoundCloudTrackId(rawVideoId);
+  const videoId = normalizeVideoId(rawVideoId);
+  return { rawVideoId, title, artist, durationMs, scTrackId, videoId };
 }
 
 async function resolveSoundCloudTrackById(
@@ -346,35 +364,8 @@ async function resolveSoundCloudTrackById(
       streamable?: boolean;
       media?: { transcodings?: ScTranscoding[] };
     };
-    const candidates = (item.media?.transcodings ?? [])
-      .filter(isPlayableTranscoding)
-      .sort((a, b) => rankTranscoding(a) - rankTranscoding(b));
-
-    for (const transcoding of candidates) {
-      if (!transcoding.url) continue;
-      const sep = transcoding.url.includes("?") ? "&" : "?";
-      const resolveRes = await fetch(
-        `${transcoding.url}${sep}client_id=${encodeURIComponent(clientId)}`,
-        {
-          headers: { "User-Agent": BROWSER_UA, Accept: "application/json" },
-          signal: AbortSignal.timeout(SC_API_TIMEOUT_MS),
-        },
-      );
-      if (!resolveRes.ok) continue;
-      const resolved = (await resolveRes.json()) as { url?: string };
-      if (!resolved.url) continue;
-      const isHls = transcoding.format?.protocol === "hls";
-      return {
-        url: resolved.url,
-        mimeType: isHls
-          ? "application/vnd.apple.mpegurl"
-          : transcoding.format?.mime_type?.split(";")[0]?.trim() || "audio/mpeg",
-        userAgent: BROWSER_UA,
-        source: "soundcloud",
-        isHls,
-        expiresAtMs: Date.now() + 15 * 60 * 1000,
-      };
-    }
+    const resolved = await resolvePlayableTranscodings(item.media?.transcodings, clientId);
+    if (resolved) return resolved;
     diag.push("sc:id-no-playable");
   } catch (e) {
     diag.push(`sc:id-err=${e instanceof Error ? e.message : String(e)}`);
@@ -477,16 +468,22 @@ export const handleStreamProxyRequest: SubRouterHandler = async (
     const rangeHeader = ctx.request.headers.get("range");
     if (rangeHeader) upstreamHeaders.set("Range", rangeHeader);
 
-    const segRes = await fetch(targetUrl, {
-      method,
-      headers: upstreamHeaders,
-      signal: AbortSignal.timeout(SC_STREAM_TIMEOUT_MS),
-    });
+    let segRes: Response;
+    try {
+      segRes = await fetch(targetUrl, {
+        method,
+        headers: upstreamHeaders,
+        signal: AbortSignal.timeout(SC_STREAM_TIMEOUT_MS),
+      });
+    } catch {
+      return errorResponse(502, "Upstream segment fetch failed.", ctx.requestId, "UPSTREAM_ERROR");
+    }
     if (!segRes.ok && segRes.status !== 206) {
       return errorResponse(502, `Segment HTTP ${segRes.status}`, ctx.requestId, "UPSTREAM_ERROR");
     }
     const headers = baseHeaders(ctx.requestId);
     headers.set("Content-Type", segRes.headers.get("content-type") || "audio/mpeg");
+    headers.set("Accept-Ranges", "bytes");
     headers.set("Cache-Control", "public, max-age=300");
     const cl = segRes.headers.get("content-length");
     if (cl) headers.set("Content-Length", cl);
@@ -500,12 +497,8 @@ export const handleStreamProxyRequest: SubRouterHandler = async (
 
   // 2. Metadata resolution endpoint: tells Android whether relay stream is HLS or progressive
   if (method === "GET" && path === "/v1/stream/resolve") {
-    const rawVideoId = ctx.url.searchParams.get("videoId") ?? "";
-    const title = ctx.url.searchParams.get("title") ?? "";
-    const artist = ctx.url.searchParams.get("artist") ?? "";
-    const durationMs = Math.max(0, Number(ctx.url.searchParams.get("durationMs") ?? "0") || 0);
-    const scTrackId = normalizeSoundCloudTrackId(rawVideoId);
-    const videoId = normalizeVideoId(rawVideoId);
+    const { rawVideoId, title, artist, durationMs, scTrackId, videoId } =
+      parseStreamQueryParams(ctx.url);
 
     if (!videoId && !scTrackId && !title.trim()) {
       return errorResponse(400, "Missing videoId or title.", ctx.requestId, "BAD_REQUEST");
@@ -593,12 +586,8 @@ export const handleStreamProxyRequest: SubRouterHandler = async (
     (method === "GET" || method === "HEAD") &&
     (path === "/v1/stream/play" || path === "/v1/stream/play.m3u8")
   ) {
-    const rawVideoId = ctx.url.searchParams.get("videoId") ?? "";
-    const title = ctx.url.searchParams.get("title") ?? "";
-    const artist = ctx.url.searchParams.get("artist") ?? "";
-    const durationMs = Math.max(0, Number(ctx.url.searchParams.get("durationMs") ?? "0") || 0);
-    const scTrackId = normalizeSoundCloudTrackId(rawVideoId);
-    const videoId = normalizeVideoId(rawVideoId);
+    const { rawVideoId, title, artist, durationMs, scTrackId, videoId } =
+      parseStreamQueryParams(ctx.url);
 
     if (!videoId && !scTrackId && !title.trim()) {
       return errorResponse(400, "Missing videoId or title.", ctx.requestId, "BAD_REQUEST");
@@ -616,10 +605,16 @@ export const handleStreamProxyRequest: SubRouterHandler = async (
     }
 
     if (stream.isHls) {
-      const m3u8Res = await fetch(stream.url, {
-        headers: { "User-Agent": stream.userAgent },
-        signal: AbortSignal.timeout(SC_API_TIMEOUT_MS),
-      });
+      let m3u8Res: Response;
+      try {
+        m3u8Res = await fetch(stream.url, {
+          headers: { "User-Agent": stream.userAgent },
+          signal: AbortSignal.timeout(SC_API_TIMEOUT_MS),
+        });
+      } catch {
+        STREAM_CACHE.delete(buildStreamCacheKey(scTrackId, videoId, artist, title));
+        return errorResponse(502, "Upstream HLS playlist fetch failed.", ctx.requestId, "UPSTREAM_ERROR");
+      }
       if (!m3u8Res.ok) {
         STREAM_CACHE.delete(buildStreamCacheKey(scTrackId, videoId, artist, title));
         return errorResponse(502, `HLS playlist HTTP ${m3u8Res.status}`, ctx.requestId, "UPSTREAM_ERROR");
@@ -639,11 +634,17 @@ export const handleStreamProxyRequest: SubRouterHandler = async (
     const rangeHeader = ctx.request.headers.get("range");
     if (rangeHeader) upstreamHeaders.set("Range", rangeHeader);
 
-    const upstreamRes = await fetch(stream.url, {
-      method,
-      headers: upstreamHeaders,
-      signal: AbortSignal.timeout(SC_STREAM_TIMEOUT_MS),
-    });
+    let upstreamRes: Response;
+    try {
+      upstreamRes = await fetch(stream.url, {
+        method,
+        headers: upstreamHeaders,
+        signal: AbortSignal.timeout(SC_STREAM_TIMEOUT_MS),
+      });
+    } catch {
+      STREAM_CACHE.delete(buildStreamCacheKey(scTrackId, videoId, artist, title));
+      return errorResponse(502, "Upstream audio fetch failed.", ctx.requestId, "UPSTREAM_ERROR");
+    }
     if (!upstreamRes.ok && upstreamRes.status !== 206) {
       STREAM_CACHE.delete(buildStreamCacheKey(scTrackId, videoId, artist, title));
       return errorResponse(

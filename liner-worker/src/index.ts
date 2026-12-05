@@ -1,33 +1,39 @@
 import { authenticateRequest, handleAuthRequest } from "./auth";
 import { handleCatalogRequest } from "./catalog";
-import { baseHeaders, errorResponse, jsonResponse } from "./http";
+import { errorResponse, jsonResponse, noContentResponse } from "./http";
 import { handleLibraryRequest } from "./library";
 import { handleLyricsRequest } from "./lyrics";
+import { handleRecommendationsRequest } from "./recommendations";
 import { handleStreamProxyRequest } from "./streamProxy";
 import type { Env, RequestContext } from "./types";
+
+function routeNeedsAuth(method: string, pathname: string): boolean {
+  if (pathname.startsWith("/v1/me/")) return true;
+  if (pathname === "/v1/auth/me" || pathname === "/v1/users/me") return true;
+  if (method === "POST" && pathname === "/v1/stream/loudness") return true;
+  if (method === "GET" && pathname.startsWith("/v1/catalog/tracks/")) return true;
+  return false;
+}
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const requestId =
       request.headers.get("x-request-id")?.trim() || crypto.randomUUID();
+    const method = request.method.toUpperCase();
 
-    if (request.method.toUpperCase() === "OPTIONS") {
-      return new Response(null, {
-        status: 204,
-        headers: baseHeaders(requestId),
-      });
+    if (method === "OPTIONS") {
+      return noContentResponse(requestId);
     }
 
     try {
       const url = new URL(request.url);
-      if (
-        request.method.toUpperCase() === "GET" &&
-        (url.pathname === "/" || url.pathname === "/health")
-      ) {
+      if (method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
         return jsonResponse({ ok: true, service: "liner-worker" }, requestId);
       }
 
-      const user = await authenticateRequest(request, env);
+      const user = routeNeedsAuth(method, url.pathname)
+        ? await authenticateRequest(request, env)
+        : null;
       const reqCtx: RequestContext = {
         request,
         env,
@@ -40,6 +46,7 @@ export default {
 
       const handlers = [
         handleAuthRequest,
+        handleRecommendationsRequest,
         handleLibraryRequest,
         handleCatalogRequest,
         handleLyricsRequest,
@@ -51,22 +58,23 @@ export default {
         if (res) return res;
       }
 
-      const method = request.method.toUpperCase();
       if (method === "GET" && url.pathname === "/v1/me/library/artists") {
+        if (!reqCtx.userId) {
+          return errorResponse(401, "Unauthorized.", requestId, "UNAUTHORIZED");
+        }
         return jsonResponse({ items: [], nextCursor: null }, requestId);
       }
       if (method === "GET" && /^\/v1\/tracks\/[^/]+\/ambient$/.test(url.pathname)) {
         return jsonResponse({ ambient: null }, requestId);
       }
       if (method === "POST" && url.pathname === "/v1/presence/heartbeat") {
-        return new Response(null, { status: 204, headers: baseHeaders(requestId) });
+        return noContentResponse(requestId);
       }
 
       return errorResponse(404, "Endpoint not found.", requestId, "NOT_FOUND");
     } catch (err) {
-      const message =
-        err instanceof Error && err.message ? err.message : "Internal server error.";
-      return errorResponse(500, message, requestId, "INTERNAL_ERROR");
+      console.error("[liner-worker] unhandled error", requestId, err);
+      return errorResponse(500, "Internal server error.", requestId, "INTERNAL_ERROR");
     }
   },
 };
