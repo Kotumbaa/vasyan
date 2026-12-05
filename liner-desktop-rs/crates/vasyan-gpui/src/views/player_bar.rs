@@ -315,6 +315,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 .w(px(38.0))
                                 .text_right()
                                 .text_xs()
+                                .font_family(theme::FONT_META)
                                 .text_color(if app.dragging_seek {
                                     theme::text_primary()
                                 } else {
@@ -340,6 +341,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             div()
                                 .w(px(38.0))
                                 .text_xs()
+                                .font_family(theme::FONT_META)
                                 .text_color(theme::text_muted())
                                 .child(theme::format_duration(app.duration_ms)),
                         ),

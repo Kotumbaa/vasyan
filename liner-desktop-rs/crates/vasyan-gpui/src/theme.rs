@@ -3,7 +3,8 @@ use image::{Frame, RgbaImage};
 use smallvec::smallvec;
 use std::sync::Arc;
 
-pub const FONT_FAMILY: &str = "SF Pro Display";
+pub const FONT_FAMILY: &str = "Geist";
+pub const FONT_META: &str = "IBM Plex Sans";
 
 pub const BASE_BG_HEX: u32 = 0x0D0F14;
 pub const BASE_BG_RGB: [f32; 3] = [13.0 / 255.0, 15.0 / 255.0, 20.0 / 255.0];

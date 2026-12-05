@@ -17,6 +17,7 @@ impl Badge {
                     .bg(theme::surface_elevated(0.85))
             })
             .text_xs()
+            .font_family(theme::FONT_META)
             .font_weight(if pill {
                 gpui::FontWeight::SEMIBOLD
             } else {

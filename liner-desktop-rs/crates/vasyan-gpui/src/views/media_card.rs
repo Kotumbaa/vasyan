@@ -151,6 +151,7 @@ impl MediaCard {
                     div()
                         .when(self.center_text, |s| s.w_full().text_center())
                         .text_xs()
+                        .font_family(theme::FONT_META)
                         .text_color(theme::text_muted())
                         .line_clamp(1)
                         .child(sub),

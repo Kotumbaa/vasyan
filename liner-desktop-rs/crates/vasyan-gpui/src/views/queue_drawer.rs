@@ -1,7 +1,7 @@
 use crate::app::VasyanApp;
 use crate::icons;
 use crate::motion;
-use crate::theme::{self, FONT_FAMILY};
+use crate::theme::{self, FONT_FAMILY, FONT_META};
 use crate::views::components;
 use crate::views::feedback::StatusMessage;
 use crate::views::icon_button::{IconButton, IconButtonVariant};
@@ -169,6 +169,7 @@ fn render_queue_row(
                 .child(
                     div()
                         .text_xs()
+                        .font_family(FONT_META)
                         .text_color(theme::text_secondary())
                         .line_clamp(1)
                         .child(track.artist_names()),
@@ -213,6 +214,7 @@ fn render_queue_row(
                             .w(px(34.0))
                             .text_right()
                             .text_xs()
+                            .font_family(FONT_META)
                             .text_color(theme::text_muted())
                             .child(dur_text),
                     )

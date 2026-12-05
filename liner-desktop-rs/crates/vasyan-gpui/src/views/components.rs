@@ -2,7 +2,7 @@ use crate::app::VasyanApp;
 use crate::icons;
 use crate::motion;
 use crate::smooth_scroll::SmoothScroll;
-use crate::theme::{self, FONT_FAMILY};
+use crate::theme::{self, FONT_FAMILY, FONT_META};
 use crate::views::button::GlassButton;
 use crate::views::icon_button::IconButton;
 use gpui::{
@@ -281,6 +281,7 @@ pub fn render_track_row(
                         .items_center()
                         .gap_1p5()
                         .overflow_hidden()
+                        .font_family(FONT_META)
                         .child(if artist_clickable {
                             let a = primary_artist.unwrap();
                             let a_id = a.id;
@@ -410,6 +411,7 @@ pub fn render_track_row(
                             .w(px(40.0))
                             .text_right()
                             .text_xs()
+                            .font_family(FONT_META)
                             .text_color(theme::text_muted())
                             .child(dur_text),
                     )

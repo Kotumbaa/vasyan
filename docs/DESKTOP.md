@@ -44,7 +44,7 @@ liner-desktop\
 ```text
 liner-desktop-rs\
 ├── Cargo.toml                    # Cargo workspace: vasyan (iced 0.13 UI), crates/vasyan-core, crates/vasyan-gpui
-├── assets\                       # Встроенные шрифты sf_pro_*.ttf и logo.png
+├── assets\                       # Встроенные шрифты sf_pro_*.ttf (iced), geist_*.ttf и ibm_plex_sans_*.ttf (vasyan-gpui), logo.png
 ├── crates\vasyan-core\           # UI-независимое ядро (общее для iced и GPUI фронтендов)
 │   └── src\
 │       ├── lib.rs                # Экспорт модулей ядра (без зависимости от iced/wgpu/gpui)
@@ -58,10 +58,10 @@ liner-desktop-rs\
 │       └── logger.rs             # Логирование в %APPDATA%\vasyan-rs\debug.log и секцию «Дебаг-лог» в Настройках
 ├── crates\vasyan-gpui\           # Фронтенд на GPUI 0.2.2 поверх vasyan-core (с патчем vendor/gpui для DX11 backdrop_blur)
 │   └── src\
-│       ├── main.rs               # Точка входа, регистрация шрифтов SF Pro, окно с прозрачным titlebar
+│       ├── main.rs               # Точка входа, регистрация шрифтов Geist + IBM Plex Sans, окно с прозрачным titlebar
 │       ├── runtime.rs            # Мост к Tokio-рантайму для async-вызовов vasyan-core
 │       ├── playback.rs           # Резолв и воспроизведение треков (кэш, YouTube, SoundCloud relay)
-│       ├── theme.rs              # Палитра «Atmospheric Monochrome Glass» и конвертация RGBA → RenderImage
+│       ├── theme.rs              # Палитра «Atmospheric Monochrome Glass», шрифты (FONT_FAMILY=Geist, FONT_META=IBM Plex Sans) и конвертация RGBA → RenderImage
 │       ├── icons.rs              # Встроенные векторные SVG-иконки (AssetSource)
 │       ├── motion.rs             # Единые motion-токены (LinerMotion), Spring1D, HoverMap (180Hz+ VSync), cubic-bezier(0.23,1,0.32,1), reduced_motion
 │       ├── win32_window.rs       # Win32 FFI: перетаскивание окна (WM_NCLBUTTONDOWN/HTCAPTION) и toggle maximize/restore (IsZoomed/SW_RESTORE)
