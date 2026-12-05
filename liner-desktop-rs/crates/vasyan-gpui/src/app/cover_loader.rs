@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 use vasyan_core::cover::{process_cover_bytes, COVER_SIZE, SAMPLE_SIZE};
 use vasyan_core::models::Track;
 
-const MAX_COVER_CACHE: usize = 120;
+const MAX_COVER_CACHE: usize = 1000;
+const BG_PRELOAD_LIMIT: usize = MAX_COVER_CACHE - 64;
+const ACTIVE_LIST_COVER_LIMIT: usize = MAX_COVER_CACHE - 32;
 
 impl VasyanApp {    pub fn cover_for_track(&self, track: &Track) -> Option<Arc<RenderImage>> {
         track
@@ -253,7 +255,7 @@ impl VasyanApp {    pub fn cover_for_track(&self, track: &Track) -> Option<Arc<R
                     } else {
                         &self.liked_tracks
                     };
-                    for t in tracks {
+                    for t in tracks.iter().take(ACTIVE_LIST_COVER_LIMIT) {
                         if !self.push_candidate_url(
                             t.cover.as_ref().and_then(|c| c.url.as_deref()),
                             &mut seen,
@@ -282,8 +284,10 @@ impl VasyanApp {    pub fn cover_for_track(&self, track: &Track) -> Option<Arc<R
             }
         }
 
-        // 5. All remaining track lists until every missing cover is loaded.
-        if urls.len() < cap {
+        // 5. All remaining track lists until background preload budget is reached.
+        if urls.len() < cap
+            && self.cover_cache.len() + self.cover_loading.len() + urls.len() < BG_PRELOAD_LIMIT
+        {
             let start = self.current_index.unwrap_or(0).min(self.queue.len());
             for t in self.queue[start..]
                 .iter()
@@ -294,6 +298,9 @@ impl VasyanApp {    pub fn cover_for_track(&self, track: &Track) -> Option<Arc<R
                 .chain(self.search_results.iter())
                 .chain(self.mixes.iter().flat_map(|m| m.tracks.iter()))
             {
+                if self.cover_cache.len() + self.cover_loading.len() + urls.len() >= BG_PRELOAD_LIMIT {
+                    break;
+                }
                 if !self.push_candidate_url(
                     t.cover.as_ref().and_then(|c| c.url.as_deref()),
                     &mut seen,
