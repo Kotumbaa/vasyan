@@ -168,6 +168,7 @@ pub struct VasyanApp {
     pub now_playing_spring: Spring1D,
     pub play_ambient_spring: Spring1D,
     pub hover: HoverMap,
+    pub press: HoverMap,
     pub pressed_key: Option<u64>,
     last_frame_at: Instant,
     was_animating: bool,
@@ -323,6 +324,7 @@ impl VasyanApp {
             now_playing_spring: Spring1D::critically_damped(0.0, 0.28),
             play_ambient_spring: Spring1D::critically_damped(1.0, 0.34),
             hover: HoverMap::new(),
+            press: HoverMap::new(),
             pressed_key: None,
             last_frame_at: Instant::now(),
             was_animating: false,
@@ -396,6 +398,10 @@ impl VasyanApp {
         self.hover.get(key)
     }
 
+    pub fn press_val(&self, key: u64) -> f32 {
+        self.press.get(key)
+    }
+
     fn has_active_animations(&self) -> bool {
         let d_acc = (self.accent_rgb[0] - self.target_accent_rgb[0]).abs()
             + (self.accent_rgb[1] - self.target_accent_rgb[1]).abs()
@@ -405,6 +411,7 @@ impl VasyanApp {
             || self.now_playing_spring.is_active()
             || self.play_ambient_spring.is_active()
             || self.hover.is_active()
+            || self.press.is_active()
             || self.home_scroll.is_animating()
             || self.search_scroll.is_animating()
             || self.library_scroll.is_animating()
@@ -459,8 +466,9 @@ impl VasyanApp {
             self.play_ambient_spring.step(dt, self.reduced_motion);
         }
 
-        // Smooth hover highlights across all interactive elements
+        // Smooth hover & press highlights across all interactive elements
         self.hover.step(dt, self.reduced_motion);
+        self.press.step(dt, self.reduced_motion);
 
         // Native-refresh inertia scrolling
         self.home_scroll.tick(dt);

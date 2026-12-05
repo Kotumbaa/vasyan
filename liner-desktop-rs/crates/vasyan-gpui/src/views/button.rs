@@ -196,7 +196,11 @@ impl GlassButton {
 
         let full_width = self.full_width;
         let frosted = self.frosted;
-        let is_pressed = app.pressed_key == Some(hk);
+        let p = if app.reduced_motion {
+            0.0
+        } else {
+            app.press_val(hk)
+        };
         let h_px = self.size.height();
         let pill = div()
             .id(self.id)
@@ -222,6 +226,8 @@ impl GlassButton {
             }))
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 this.pressed_key = Some(hk);
+                this.press.set(hk, true, this.reduced_motion);
+                this.wake_ticker();
                 cx.notify();
             }))
             .on_click(on_click)
@@ -257,7 +263,7 @@ impl GlassButton {
         div()
             .when(full_width, |el| el.w_full())
             .h(px(h_px))
-            .p(px(if is_pressed { 1.5 } else { 0.0 }))
+            .p(px(2.0 * p))
             .flex()
             .items_center()
             .justify_center()
