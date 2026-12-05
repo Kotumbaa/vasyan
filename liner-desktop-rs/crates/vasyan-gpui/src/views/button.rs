@@ -15,8 +15,8 @@ use crate::icons;
 use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
 use gpui::{
-    AnyElement, BoxShadow, ClickEvent, Context, SharedString, Window, div, linear_color_stop,
-    linear_gradient, point, prelude::*, px,
+    AnyElement, ClickEvent, Context, SharedString, Window, div, linear_color_stop,
+    linear_gradient, prelude::*, px,
 };
 
 /// Внешний вид кнопки.
@@ -202,35 +202,19 @@ impl GlassButton {
             app.press_val(hk)
         };
         let h_px = self.size.height();
-        let pill = div()
-            .id(self.id)
-            .size_full()
-            .px(px(self.size.padding_x()))
+        let inset_x = px(2.0 * p);
+        let inset_y = px(1.5 * p);
+
+        let visual_pill = div()
+            .absolute()
+            .top(inset_y)
+            .bottom(inset_y)
+            .left(inset_x)
+            .right(inset_x)
             .rounded_full()
-            .relative()
             .overflow_hidden()
             .border_1()
             .border_color(border)
-            .shadow(vec![BoxShadow {
-                color: theme::hex_alpha(0x000000, 0.22),
-                offset: point(px(0.0), px(4.0)),
-                blur_radius: px(12.0),
-                spread_radius: px(0.0),
-            }])
-            .cursor_pointer()
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_hover(cx.listener(move |this, hovered, window, cx| {
-                this.set_hover(hk, *hovered, window, cx);
-            }))
-            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                this.pressed_key = Some(hk);
-                this.press.set(hk, true, this.reduced_motion);
-                this.wake_ticker();
-                cx.notify();
-            }))
-            .on_click(on_click)
             .child(div().absolute().inset_0().rounded_full().bg(if frosted {
                 gpui::backdrop_blur(blur_bg, 20.0)
             } else {
@@ -257,17 +241,30 @@ impl GlassButton {
                         linear_color_stop(theme::hex_alpha(0xFFFFFF, specular), 0.0),
                         linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 0.40),
                     )),
-            )
-            .child(content);
+            );
 
         div()
+            .id(self.id)
             .when(full_width, |el| el.w_full())
             .h(px(h_px))
-            .p(px(2.0 * p))
+            .px(px(self.size.padding_x()))
+            .relative()
+            .cursor_pointer()
             .flex()
             .items_center()
             .justify_center()
-            .child(pill)
+            .on_hover(cx.listener(move |this, hovered, window, cx| {
+                this.set_hover(hk, *hovered, window, cx);
+            }))
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                this.pressed_key = Some(hk);
+                this.press.set(hk, true, this.reduced_motion);
+                this.wake_ticker();
+                cx.notify();
+            }))
+            .on_click(on_click)
+            .child(visual_pill)
+            .child(content)
             .into_any_element()
     }
 }
