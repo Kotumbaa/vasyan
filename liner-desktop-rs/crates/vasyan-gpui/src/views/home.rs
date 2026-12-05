@@ -304,7 +304,10 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
         })
         .when(!app.popular.is_empty(), |el| el.child(popular_list));
 
-    let popular_section = GlassSurface::liquid(28.0).w_full().render(app, popular_inner);
+    let popular_section = GlassSurface::liquid(28.0)
+        .w_full()
+        .no_shadow()
+        .render(app, popular_inner);
 
     smooth_scroll_container("home-scroll", &app.home_scroll, |this| &mut this.home_scroll, cx)
         .size_full()

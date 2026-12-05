@@ -25,6 +25,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .w_full()
                 .h_px(52.0)
                 .border_alpha(0.15)
+                .no_shadow()
                 .render(
                     app,
                     div()

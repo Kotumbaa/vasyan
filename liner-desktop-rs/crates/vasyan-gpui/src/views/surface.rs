@@ -24,6 +24,7 @@ pub struct GlassSurface {
     tint_alpha: f32,
     border_alpha: f32,
     bottom_reflection: bool,
+    shadow_enabled: bool,
     shadow_offset_x: f32,
     width: Option<f32>,
     height: Option<f32>,
@@ -43,6 +44,7 @@ impl GlassSurface {
             tint_alpha: 0.34,
             border_alpha: 0.14,
             bottom_reflection: false,
+            shadow_enabled: true,
             shadow_offset_x: 0.0,
             width: None,
             height: None,
@@ -62,6 +64,7 @@ impl GlassSurface {
             tint_alpha: 0.04,
             border_alpha: 0.0,
             bottom_reflection: false,
+            shadow_enabled: true,
             shadow_offset_x: 0.0,
             width: None,
             height: None,
@@ -81,6 +84,7 @@ impl GlassSurface {
             tint_alpha: 0.68,
             border_alpha: 0.0,
             bottom_reflection: false,
+            shadow_enabled: true,
             shadow_offset_x: 0.0,
             width: None,
             height: None,
@@ -113,6 +117,11 @@ impl GlassSurface {
 
     pub fn shadow_offset_x(mut self, dx: f32) -> Self {
         self.shadow_offset_x = dx;
+        self
+    }
+
+    pub fn no_shadow(mut self) -> Self {
+        self.shadow_enabled = false;
         self
     }
 
@@ -182,20 +191,22 @@ impl GlassSurface {
                     .overflow_hidden()
                     .border_1()
                     .border_color(theme::hex_alpha(0xFFFFFF, self.border_alpha))
-                    .shadow(vec![
-                        BoxShadow {
-                            color: theme::hex_alpha(0x000000, 0.42),
-                            offset: point(px(self.shadow_offset_x), px(12.0)),
-                            blur_radius: px(28.0),
-                            spread_radius: px(0.0),
-                        },
-                        BoxShadow {
-                            color: theme::hex_alpha(0x000000, 0.22),
-                            offset: point(px(0.0), px(2.0)),
-                            blur_radius: px(8.0),
-                            spread_radius: px(0.0),
-                        },
-                    ])
+                    .when(self.shadow_enabled, |el| {
+                        el.shadow(vec![
+                            BoxShadow {
+                                color: theme::hex_alpha(0x000000, 0.34),
+                                offset: point(px(self.shadow_offset_x), px(8.0)),
+                                blur_radius: px(20.0),
+                                spread_radius: px(0.0),
+                            },
+                            BoxShadow {
+                                color: theme::hex_alpha(0x000000, 0.18),
+                                offset: point(px(0.0), px(2.0)),
+                                blur_radius: px(6.0),
+                                spread_radius: px(0.0),
+                            },
+                        ])
+                    })
                     .child(
                         div()
                             .absolute()

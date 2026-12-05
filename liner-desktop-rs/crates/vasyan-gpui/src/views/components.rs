@@ -237,7 +237,7 @@ pub fn render_track_row(
         .id(SharedString::from(row_id.clone()))
         .w_full()
         .min_w_0()
-        .overflow_hidden()
+        .min_h(px(62.0))
         .px_3()
         .py_2()
         .rounded_xl()

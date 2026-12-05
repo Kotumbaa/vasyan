@@ -675,52 +675,57 @@ impl Render for VasyanApp {
                             .min_h_0()
                             .w_full()
                             .relative()
-                            .overflow_hidden()
-                            .child(base_page)
-                            .when(show_now_playing, |el| {
-                                el.child(
-                                    div()
-                                        .id("now-playing-overlay")
-                                        .occlude()
-                                        .absolute()
-                                        .left_0()
-                                        .right_0()
-                                        .top(px(np_top))
-                                        .h_full()
-                                        .rounded_2xl()
-                                        .overflow_hidden()
-                                        .bg(linear_gradient(
-                                            145.0,
-                                            linear_color_stop(np_bg_top, 0.0),
-                                            linear_color_stop(theme::base_bg(), 0.78),
-                                        ))
-                                        .when_some(blurred_bg.clone(), |ov, blur_img| {
-                                            ov.child(
-                                                img(blur_img)
-                                                    .absolute()
-                                                    .inset_0()
-                                                    .size_full()
-                                                    .object_fit(ObjectFit::Cover)
-                                                    .opacity(0.22),
-                                            )
-                                        })
-                                        .pl(px(88.0))
-                                        .pr_6()
-                                        .pt_6()
-                                        .pb(px(108.0))
-                                        .opacity(np_p)
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                            cx.stop_propagation()
-                                        })
-                                        .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-                                        .child(
+                            .child(
+                                div()
+                                    .size_full()
+                                    .relative()
+                                    .overflow_hidden()
+                                    .child(base_page)
+                                    .when(show_now_playing, |el| {
+                                        el.child(
                                             div()
-                                                .relative()
-                                                .size_full()
-                                                .child(now_playing::render(self, viewport_w, cx)),
-                                        ),
-                                )
-                            })
+                                                .id("now-playing-overlay")
+                                                .occlude()
+                                                .absolute()
+                                                .left_0()
+                                                .right_0()
+                                                .top(px(np_top))
+                                                .h_full()
+                                                .rounded_2xl()
+                                                .overflow_hidden()
+                                                .bg(linear_gradient(
+                                                    145.0,
+                                                    linear_color_stop(np_bg_top, 0.0),
+                                                    linear_color_stop(theme::base_bg(), 0.78),
+                                                ))
+                                                .when_some(blurred_bg.clone(), |ov, blur_img| {
+                                                    ov.child(
+                                                        img(blur_img)
+                                                            .absolute()
+                                                            .inset_0()
+                                                            .size_full()
+                                                            .object_fit(ObjectFit::Cover)
+                                                            .opacity(0.22),
+                                                    )
+                                                })
+                                                .pl(px(88.0))
+                                                .pr_6()
+                                                .pt_6()
+                                                .pb(px(108.0))
+                                                .opacity(np_p)
+                                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                    cx.stop_propagation()
+                                                })
+                                                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                                                .child(
+                                                    div()
+                                                        .relative()
+                                                        .size_full()
+                                                        .child(now_playing::render(self, viewport_w, cx)),
+                                                ),
+                                        )
+                                    }),
+                            )
                             // Floating Liquid Glass navigation pill on top of canvas & overlays
                             .child(
                                 div()
