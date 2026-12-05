@@ -78,6 +78,10 @@ class InnertubeClient(
     private var visitorDataExpiresAtMs: Long = 0L
 
     private val visitorDataMutex = Mutex()
+    private val quickHttpClient: OkHttpClient = httpClient.newBuilder()
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(3, TimeUnit.SECONDS)
+        .build()
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
@@ -86,6 +90,9 @@ class InnertubeClient(
         private const val VISITOR_SESSION_TTL_MS = 5L * 60L * 60L * 1000L
         private val ARTWORK_HOST_REGEX =
             Regex("(?:[a-zA-Z0-9_-]+\\.googleusercontent\\.com|yt3\\.ggpht\\.com)", RegexOption.IGNORE_CASE)
+        private val ARTWORK_WH_REGEX = Regex("=w\\d+-h\\d+(?:-[a-zA-Z0-9_-]+)*")
+        private val ARTWORK_S_REGEX = Regex("=s\\d+(?:-[a-zA-Z0-9_-]+)*")
+        private val DURATION_PART_REGEX = Regex("^\\d{1,3}$")
         private val YEAR_REGEX = Regex("^\\d{4}$")
 
         private val SEARCH_PARAMS = mapOf(
@@ -323,11 +330,7 @@ class InnertubeClient(
                     )
                     .get()
                     .build()
-                val quickClient = httpClient.newBuilder()
-                    .connectTimeout(3, TimeUnit.SECONDS)
-                    .readTimeout(3, TimeUnit.SECONDS)
-                    .build()
-                quickClient.newCall(req).await().use { res ->
+                quickHttpClient.newCall(req).await().use { res ->
                     if (!res.isSuccessful) return
                     val text = res.body?.string().orEmpty()
                     val parsed = VISITOR_DATA_REGEX.find(text)?.value
@@ -384,12 +387,8 @@ class InnertubeClient(
             .setQueryParameter("range", "$offset-$offset")
             .build()
         val req = Request.Builder().url(probeUrl).get().build()
-        val probeClient = httpClient.newBuilder()
-            .connectTimeout(3, TimeUnit.SECONDS)
-            .readTimeout(3, TimeUnit.SECONDS)
-            .build()
         val res = try {
-            probeClient.newCall(req).await()
+            quickHttpClient.newCall(req).await()
         } catch (e: IOException) {
             throw InnertubeException("stream url unreachable: ${e.message}", 0)
         }
@@ -784,11 +783,9 @@ class InnertubeClient(
 
     private fun toSquareArtworkUrl(url: String, size: Int): String {
         val suffix = "=w$size-h$size-l90-rj"
-        val whRegex = Regex("=w\\d+-h\\d+(?:-[a-zA-Z0-9_-]+)*")
-        val sRegex = Regex("=s\\d+(?:-[a-zA-Z0-9_-]+)*")
         return when {
-            whRegex.containsMatchIn(url) -> whRegex.replace(url, suffix)
-            sRegex.containsMatchIn(url) -> sRegex.replace(url, suffix)
+            ARTWORK_WH_REGEX.containsMatchIn(url) -> ARTWORK_WH_REGEX.replace(url, suffix)
+            ARTWORK_S_REGEX.containsMatchIn(url) -> ARTWORK_S_REGEX.replace(url, suffix)
             else -> "$url$suffix"
         }
     }
@@ -804,7 +801,7 @@ class InnertubeClient(
 
     private fun parseDurationMs(value: String): Long? {
         val parts = value.trim().split(':')
-        if (parts.size !in 2..3 || parts.any { !it.matches(Regex("^\\d{1,3}$")) }) return null
+        if (parts.size !in 2..3 || parts.any { !it.matches(DURATION_PART_REGEX) }) return null
         val nums = parts.map { it.toLong() }
         val seconds = nums.last()
         val minutes = nums[nums.size - 2]

@@ -9,7 +9,7 @@ use reqwest::Client;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 use std::sync::Arc;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 pub const DEFAULT_API_BASE_URL: &str = "https://liner-worker.vasyan.workers.dev";
 
@@ -18,6 +18,7 @@ pub struct LinerApi {
     client: Client,
     base_url: String,
     session: Arc<RwLock<Option<AuthSession>>>,
+    refresh_lock: Arc<Mutex<()>>,
 }
 
 impl LinerApi {
@@ -31,7 +32,15 @@ impl LinerApi {
             client,
             base_url: DEFAULT_API_BASE_URL.to_string(),
             session: Arc::new(RwLock::new(initial_session)),
+            refresh_lock: Arc::new(Mutex::new(())),
         }
+    }
+
+    async fn save_session_async(sess: Option<AuthSession>) {
+        let _ = tokio::task::spawn_blocking(move || {
+            storage::save_session(sess.as_ref());
+        })
+        .await;
     }
 
     pub fn http(&self) -> &Client {
@@ -59,7 +68,7 @@ impl LinerApi {
             .await
             .map_err(|e| format!("Ошибка разбора ответа: {e}"))?;
         *self.session.write().await = Some(sess.clone());
-        storage::save_session(Some(&sess));
+        Self::save_session_async(Some(sess.clone())).await;
         Ok(sess)
     }
 
@@ -80,17 +89,24 @@ impl LinerApi {
                 .await;
         }
         *self.session.write().await = None;
-        storage::save_session(None);
+        Self::save_session_async(None).await;
     }
 
-    async fn refresh_access_token(&self) -> Result<String, String> {
-        let refresh_token = self
-            .session
-            .read()
-            .await
-            .as_ref()
-            .map(|s| s.refresh_token.clone())
-            .ok_or_else(|| "Нет refresh-токена".to_string())?;
+    async fn refresh_access_token(&self, failed_token: Option<&str>) -> Result<String, String> {
+        let _guard = self.refresh_lock.lock().await;
+
+        let refresh_token = {
+            let guard = self.session.read().await;
+            let Some(sess) = guard.as_ref() else {
+                return Err("Нет refresh-токена".to_string());
+            };
+            // Another concurrent 401 handler already rotated the access token while we waited.
+            if failed_token.is_some_and(|ft| !sess.access_token.is_empty() && sess.access_token != ft)
+            {
+                return Ok(sess.access_token.clone());
+            }
+            sess.refresh_token.clone()
+        };
 
         let url = format!("{}/v1/auth/refresh", self.base_url);
         let res = self
@@ -111,7 +127,7 @@ impl LinerApi {
             .map_err(|e| format!("Ошибка парсинга refresh: {e}"))?;
         let token = updated.access_token.clone();
         *self.session.write().await = Some(updated.clone());
-        storage::save_session(Some(&updated));
+        Self::save_session_async(Some(updated)).await;
         Ok(token)
     }
 
@@ -146,7 +162,7 @@ impl LinerApi {
             .map_err(|e| format!("Ошибка сети: {e}"))?;
 
         if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-            if let Ok(new_tok) = self.refresh_access_token().await {
+            if let Ok(new_tok) = self.refresh_access_token(token.as_deref()).await {
                 res = build(Some(new_tok.as_str()))
                     .send()
                     .await

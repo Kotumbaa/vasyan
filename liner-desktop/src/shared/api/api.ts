@@ -341,47 +341,56 @@ async function executeRequest<T>(
     correlationHeaders["x-session-id"] = activeSessionId;
   }
 
-  let res: Response;
-  try {
-    res = await fetchWithTimeout(
-      getApiBaseUrl() + path,
-      {
-        ...init,
-        headers: {
-          ...(hasBody ? { "Content-Type": "application/json" } : {}),
-          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-          ...correlationHeaders,
-          ...signedHeaders,
-          ...restHeaders,
+  const sendAttempt = async (
+    token: string | null | undefined,
+    attemptSignedHeaders: typeof signedHeaders,
+    skipAbortTelemetry: boolean,
+  ): Promise<Response> => {
+    try {
+      const response = await fetchWithTimeout(
+        getApiBaseUrl() + path,
+        {
+          ...init,
+          headers: {
+            ...(hasBody ? { "Content-Type": "application/json" } : {}),
+            ...correlationHeaders,
+            ...restHeaders,
+            ...attemptSignedHeaders,
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
         },
-      },
-      timeoutMs,
-    );
-  } catch (err: any) {
-    if (init?.signal?.aborted || err?.name === "AbortError") {
+        timeoutMs,
+      );
+      const dateHeader = response.headers?.get?.("date");
+      if (dateHeader) {
+        syncServerTime(dateHeader);
+      }
+      return response;
+    } catch (err: any) {
+      if (
+        skipAbortTelemetry &&
+        (init?.signal?.aborted || err?.name === "AbortError")
+      ) {
+        throw err;
+      }
+      const durationMs = Math.round(performance.now() - startTime);
+      telemetry.trackNetwork(method, path, 0, durationMs, requestId);
+      if (
+        apiRuntime.isConnectivityFailure(err) &&
+        !apiRuntime.isPlaybackPath(path)
+      ) {
+        apiRuntime.recordConnectivityFailure({
+          method,
+          path: apiRuntime.stripQuery(path),
+          status: apiRuntime.statusOf(err),
+          latencyMs: durationMs,
+        });
+      }
       throw err;
     }
-    const durationMs = Math.round(performance.now() - startTime);
-    telemetry.trackNetwork(method, path, 0, durationMs, requestId);
-    if (
-      apiRuntime.isConnectivityFailure(err) &&
-      !apiRuntime.isPlaybackPath(path)
-    ) {
-      apiRuntime.recordConnectivityFailure({
-        method,
-        path: apiRuntime.stripQuery(path),
-        status: apiRuntime.statusOf(err),
-        latencyMs: durationMs,
-      });
-    }
-    throw err;
-  }
+  };
 
-  // sync server time offset from response Date header
-  const dateHeader = res.headers?.get?.("date");
-  if (dateHeader) {
-    syncServerTime(dateHeader);
-  }
+  let res = await sendAttempt(accessToken, signedHeaders, true);
 
   if (res.status === 401 && allowRefresh && !path.startsWith("/v1/auth/")) {
     const currentSession = getAuthSession();
@@ -423,41 +432,7 @@ async function executeRequest<T>(
 
     // Retry request with newly signed headers (synced server clock + fresh token if available)
     const refreshedSignedHeaders = await signApiRequest(method, path, rawBody);
-    try {
-      res = await fetchWithTimeout(
-        getApiBaseUrl() + path,
-        {
-          ...init,
-          headers: {
-            ...(hasBody ? { "Content-Type": "application/json" } : {}),
-            ...correlationHeaders,
-            ...restHeaders,
-            ...refreshedSignedHeaders,
-            ...(nextToken ? { Authorization: `Bearer ${nextToken}` } : {}),
-          },
-        },
-        timeoutMs,
-      );
-      const retryDateHeader = res.headers?.get?.("date");
-      if (retryDateHeader) {
-        syncServerTime(retryDateHeader);
-      }
-    } catch (err) {
-      const durationMs = Math.round(performance.now() - startTime);
-      telemetry.trackNetwork(method, path, 0, durationMs, requestId);
-      if (
-        apiRuntime.isConnectivityFailure(err) &&
-        !apiRuntime.isPlaybackPath(path)
-      ) {
-        apiRuntime.recordConnectivityFailure({
-          method,
-          path: apiRuntime.stripQuery(path),
-          status: apiRuntime.statusOf(err),
-          latencyMs: durationMs,
-        });
-      }
-      throw err;
-    }
+    res = await sendAttempt(nextToken, refreshedSignedHeaders, false);
   }
 
   const refusal = edgeRetry ? edgeRefusal(res) : null;

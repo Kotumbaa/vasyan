@@ -58,7 +58,7 @@ enum AudioCmd {
         volume: f32,
         base_pos_ms: u64,
         all_loaded: bool,
-        reply: mpsc::Sender<Result<(), String>>,
+        reply: tokio::sync::oneshot::Sender<Result<(), String>>,
     },
     AppendChunk {
         epoch: u64,
@@ -1121,7 +1121,7 @@ impl AudioEngine {
         self.epoch.load(Ordering::SeqCst)
     }
 
-    pub fn start_with_decoded(
+    pub async fn start_with_decoded(
         &self,
         epoch: u64,
         decoded: SymphoniaSource,
@@ -1129,7 +1129,7 @@ impl AudioEngine {
         base_pos_ms: u64,
         all_loaded: bool,
     ) -> Result<(), String> {
-        let (reply_tx, reply_rx) = mpsc::channel();
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
         self.tx
             .send(AudioCmd::StartTrack {
                 epoch,
@@ -1140,9 +1140,10 @@ impl AudioEngine {
                 reply: reply_tx,
             })
             .map_err(|_| "Аудиопоток остановлен".to_string())?;
-        reply_rx
-            .recv_timeout(Duration::from_secs(5))
+        tokio::time::timeout(Duration::from_secs(5), reply_rx)
+            .await
             .map_err(|_| "Таймаут запуска аудиопотока".to_string())?
+            .map_err(|_| "Аудиопоток остановлен".to_string())?
     }
 
     pub fn append_decoded(&self, epoch: u64, decoded: SymphoniaSource) {
@@ -1216,7 +1217,9 @@ pub async fn play_cached_bytes(
     } else {
         fallback_duration_ms
     };
-    engine.start_with_decoded(epoch, source_stream, effective_volume, 0, true)?;
+    engine
+        .start_with_decoded(epoch, source_stream, effective_volume, 0, true)
+        .await?;
     let source = ActiveStreamSource::Progressive {
         bytes: arc_bytes,
         duration_ms: dur,
@@ -1539,7 +1542,9 @@ async fn play_from_source_inner(
             if engine.current_epoch() != epoch {
                 return Ok((None, 0));
             }
-            engine.start_with_decoded(epoch, source_stream, effective_volume, target_ms, true)?;
+            engine
+                .start_with_decoded(epoch, source_stream, effective_volume, target_ms, true)
+                .await?;
             Ok((measured, dur))
         }
         ActiveStreamSource::Hls {
@@ -1609,13 +1614,15 @@ async fn play_from_source_inner(
                 return Ok((None, 0));
             }
             let all_loaded = start_idx + 1 >= segments.len();
-            engine.start_with_decoded(
-                epoch,
-                source_stream,
-                effective_volume,
-                target_ms,
-                all_loaded,
-            )?;
+            engine
+                .start_with_decoded(
+                    epoch,
+                    source_stream,
+                    effective_volume,
+                    target_ms,
+                    all_loaded,
+                )
+                .await?;
 
             if !all_loaded {
                 let rest: Vec<String> = segments[start_idx + 1..]

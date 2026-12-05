@@ -15,7 +15,7 @@ const VIBES: [(&str, &str); 5] = [
     ("all", "Для меня"),
     ("favorite", "Любимое"),
     ("discover", "Незнакомое"),
-    ("energetic", "Бодрое"),
+    ("energy", "Бодрое"),
     ("calm", "Спокойное"),
 ];
 

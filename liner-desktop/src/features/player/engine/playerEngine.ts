@@ -418,7 +418,6 @@ class PlayerEngine {
             this.telemetry.onPausedOrStopped();
           }
           prevStatus = state.status;
-          void this.syncDiscordPresence(state, newTrack);
           newTrack = false;
         }
       });
@@ -1681,11 +1680,6 @@ class PlayerEngine {
     this.preloadNextTrack(state);
   }
 
-  private async syncDiscordPresence(
-    _state: PlayerState,
-    _trackChanged: boolean = false,
-  ): Promise<void> {}
-
   private preloadNextTrack(state: PlayerState): void {
     const queue = state.queue;
     const currentIndex = state.currentIndex;
@@ -1813,31 +1807,6 @@ class PlayerEngine {
 
     this.inFlightLyricsPrefetches.set(trackId, prefetchPromise);
     return prefetchPromise;
-  }
-
-  private showLyricsCandidate(
-    trackId: string,
-    candidate: LyricsCandidate,
-    availableProviders: CachedLyricsItem["availableProviders"],
-  ): void {
-    const parsed = parseRawLyrics(
-      candidate.lyrics.content,
-      candidate.lyrics.format,
-    );
-    useLyricsStore.getState().setLyricsState({
-      lyricsLoading: false,
-      lyricsError: null,
-      rawLyrics: candidate.lyrics.content,
-      rawFormat: candidate.lyrics.format,
-      braccatoLyrics: parsed.braccatoLyrics,
-      syncedLines: parsed.syncedLines,
-      plainLyrics: parsed.plainLyrics,
-      instrumental: false,
-      lyricsQuality: candidate.quality.total,
-      currentLyricsTrackId: trackId,
-      activeProvider: candidate.provider,
-      availableProviders,
-    });
   }
 
   private showNoLyrics(trackId: string, lyricsError: string | null): void {

@@ -36,7 +36,6 @@ export class PlayerRuntime {
   private stallStartTime: number | null = null;
   private loadStartTime = 0;
   private ttfbMs = 0;
-  private activePlayPromise: Promise<void> | null = null;
   private activeBlobUrl: string | null = null;
   private releaseActiveStream: (() => void) | null = null;
   // track whose audio is attached to the element right now. During a skip the old
@@ -887,9 +886,7 @@ export class PlayerRuntime {
 
         if (epoch !== this.loadEpoch || controller.signal.aborted) return;
 
-        const playPromise = this.audio.play();
-        this.activePlayPromise = playPromise;
-        await playPromise;
+        await this.audio.play();
 
         const audioStartLatencyMs = Math.round(
           performance.now() - this.loadStartTime,
@@ -963,9 +960,7 @@ export class PlayerRuntime {
 
       if (epoch !== this.loadEpoch || controller.signal.aborted) return;
 
-      const playPromise = this.audio.play();
-      this.activePlayPromise = playPromise;
-      await playPromise;
+      await this.audio.play();
 
       const audioStartLatencyMs = Math.round(
         performance.now() - this.loadStartTime,
@@ -1063,10 +1058,6 @@ export class PlayerRuntime {
         .catch(() => {});
 
       this.onError?.({ trackId: track.id, message });
-    } finally {
-      if (epoch === this.loadEpoch) {
-        this.activePlayPromise = null;
-      }
     }
   }
 
@@ -1131,9 +1122,8 @@ export class PlayerRuntime {
 
     if (this.audio.paused) {
       this.audio.volume = 0;
-      const playPromise = this.audio.play();
-      this.activePlayPromise = playPromise;
-      playPromise
+      this.audio
+        .play()
         .then(() => {
           if (epoch !== this.loadEpoch) return;
           this.fadeVolume(targetVolume, 180);
@@ -1161,9 +1151,6 @@ export class PlayerRuntime {
             }
             usePlayerStore.getState().setStatus("paused");
           }
-        })
-        .finally(() => {
-          if (epoch === this.loadEpoch) this.activePlayPromise = null;
         });
     } else {
       this.fadeVolume(targetVolume, 180);

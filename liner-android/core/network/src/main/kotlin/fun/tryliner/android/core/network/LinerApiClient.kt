@@ -192,6 +192,7 @@ class LinerApiClient(
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val DEAD_REFRESH_CODES = setOf("INVALID_REFRESH_TOKEN", "REFRESH_SESSION_EXPIRED")
         private val RETRYABLE_POW_CODES = setOf("POW_EXPIRED", "POW_REUSED")
+        private val JWT_SUB_REGEX = Regex(""""sub"\s*:\s*"([^"]+)"""")
         private const val PROACTIVE_REFRESH_WINDOW_MS = 120_000L
 
         fun defaultJson(): Json = Json {
@@ -701,16 +702,16 @@ class LinerApiClient(
         var accessToken = if (allowRefresh && !isAuthPath) getValidAccessToken() else null
         var response = executeRaw(method, path, body, accessToken, requestId, extraHeaders)
 
-        if (response.code == 401 && allowRefresh && !isAuthPath) {
-            response.close()
+        suspend fun retryIfUnauthorized(current: Response): Response {
+            if (current.code != 401 || !allowRefresh || isAuthPath) return current
+            current.close()
             val nextToken = refreshAccessTokenIfNeeded(failedToken = accessToken)
-            if (nextToken != null) {
-                accessToken = nextToken
-                response = executeRaw(method, path, body, accessToken, requestId, extraHeaders)
-            } else {
-                throw ApiError(401, "Unauthorized", requestId = requestId)
-            }
+                ?: throw ApiError(401, "Unauthorized", requestId = requestId)
+            accessToken = nextToken
+            return executeRaw(method, path, body, accessToken, requestId, extraHeaders)
         }
+
+        response = retryIfUnauthorized(response)
 
         if (edgeRetry && response.code == 403) {
             val cfMitigated = response.header("cf-mitigated") == "challenge"
@@ -728,17 +729,9 @@ class LinerApiClient(
                 }
 
                 if (recovered) {
-                    response = executeRaw(method, path, body, accessToken, requestId, extraHeaders)
-                    if (response.code == 401 && allowRefresh && !isAuthPath) {
-                        response.close()
-                        val nextToken = refreshAccessTokenIfNeeded(failedToken = accessToken)
-                        if (nextToken != null) {
-                            accessToken = nextToken
-                            response = executeRaw(method, path, body, accessToken, requestId, extraHeaders)
-                        } else {
-                            throw ApiError(401, "Unauthorized", requestId = requestId)
-                        }
-                    }
+                    response = retryIfUnauthorized(
+                        executeRaw(method, path, body, accessToken, requestId, extraHeaders)
+                    )
                 } else {
                     throw snapshotError
                 }
@@ -940,8 +933,7 @@ class LinerApiClient(
         if (parts.size < 2) return null
         return runCatching {
             val decoded = String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8)
-            val subRegex = Regex(""""sub"\s*:\s*"([^"]+)"""")
-            subRegex.find(decoded)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+            JWT_SUB_REGEX.find(decoded)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
         }.getOrNull()
     }
 
