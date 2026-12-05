@@ -178,7 +178,6 @@ impl GlassSurface {
                 let top_rgb = theme::blend_rgb(tint_rgb, app.accent_rgb, 0.12);
                 let bottom_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.40);
                 let r = self.radius;
-                let rim_h = (r * 0.85).clamp(10.0, 20.0);
 
                 let base = div()
                     .when(self.full_width, |el| el.w_full())
@@ -231,30 +230,24 @@ impl GlassSurface {
                     .child(
                         div()
                             .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(rim_h))
-                            .rounded_t(px(r))
+                            .inset_0()
+                            .rounded(px(r))
                             .bg(linear_gradient(
                                 180.0,
                                 linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.06), 0.0),
-                                linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 0.45),
+                                linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 0.14),
                             )),
                     )
                     .when(self.bottom_reflection, |el| {
                         el.child(
                             div()
                                 .absolute()
-                                .bottom_0()
-                                .left_0()
-                                .right_0()
-                                .h(px(rim_h))
-                                .rounded_b(px(r))
+                                .inset_0()
+                                .rounded(px(r))
                                 .bg(linear_gradient(
                                     0.0,
-                                    linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.07), 0.0),
-                                    linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 0.45),
+                                    linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.05), 0.0),
+                                    linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 0.12),
                                 )),
                         )
                     })
