@@ -236,6 +236,8 @@ pub fn render_track_row(
     div()
         .id(SharedString::from(row_id.clone()))
         .w_full()
+        .min_w_0()
+        .overflow_hidden()
         .px_3()
         .py_2()
         .rounded_xl()
@@ -262,26 +264,32 @@ pub fn render_track_row(
                 .gap(px(2.0))
                 .child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .text_sm()
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(title_color)
                         .line_clamp(1)
                         .child(track.title.clone()),
                 )
-                .child(
+                .child({
+                    let has_album = album_info.is_some();
                     div()
+                        .w_full()
+                        .min_w_0()
                         .flex()
                         .items_center()
                         .gap_1p5()
-                        .min_w_0()
                         .overflow_hidden()
                         .child(if artist_clickable {
                             let a = primary_artist.unwrap();
                             let a_id = a.id;
                             let a_name = a.name;
-                            div()
+                            let base = div()
                                 .id(SharedString::from(artist_link_id))
                                 .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
                                 .cursor_pointer()
                                 .text_xs()
                                 .text_color(if artist_h > 0.35 {
@@ -289,7 +297,6 @@ pub fn render_track_row(
                                 } else {
                                     theme::text_secondary()
                                 })
-                                .line_clamp(1)
                                 .on_hover(cx.listener(move |this, hovered, window, cx| {
                                     this.set_hover(artist_hk, *hovered, window, cx);
                                 }))
@@ -298,16 +305,25 @@ pub fn render_track_row(
                                     cx.stop_propagation();
                                     this.open_artist_for_ref(a_id.clone(), a_name.clone(), cx);
                                 }))
-                                .child(artist_display)
-                                .into_any_element()
+                                .child(artist_display);
+                            if has_album {
+                                base.flex_none().max_w(px(220.0)).into_any_element()
+                            } else {
+                                base.flex_1().into_any_element()
+                            }
                         } else {
-                            div()
+                            let base = div()
                                 .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
                                 .text_xs()
                                 .text_color(theme::text_secondary())
-                                .line_clamp(1)
-                                .child(artist_display)
-                                .into_any_element()
+                                .child(artist_display);
+                            if has_album {
+                                base.flex_none().max_w(px(220.0)).into_any_element()
+                            } else {
+                                base.flex_1().into_any_element()
+                            }
                         })
                         .when_some(album_info, |row, alb| {
                             let alb_id = alb.id;
@@ -323,7 +339,10 @@ pub fn render_track_row(
                             .child(
                                 div()
                                     .id(SharedString::from(album_link_id))
+                                    .flex_1()
                                     .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
                                     .cursor_pointer()
                                     .text_xs()
                                     .text_color(if album_h > 0.35 {
@@ -331,7 +350,6 @@ pub fn render_track_row(
                                     } else {
                                         theme::text_muted()
                                     })
-                                    .line_clamp(1)
                                     .on_hover(cx.listener(move |this, hovered, window, cx| {
                                         this.set_hover(album_hk, *hovered, window, cx);
                                     }))
@@ -349,8 +367,8 @@ pub fn render_track_row(
                                     }))
                                     .child(alb.title),
                             )
-                        }),
-                ),
+                        })
+                }),
         )
         .child(
             div()

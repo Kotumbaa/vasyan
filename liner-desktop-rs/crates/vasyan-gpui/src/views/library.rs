@@ -1,5 +1,4 @@
 use crate::app::{LibraryTab, VasyanApp};
-use crate::icons;
 use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::button::GlassButton;

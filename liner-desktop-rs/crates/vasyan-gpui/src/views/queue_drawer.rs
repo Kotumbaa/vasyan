@@ -11,7 +11,6 @@ use std::ops::Range;
 use vasyan_core::models::Track;
 
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
-    let accent = theme::rgb_f32(app.accent_rgb, 1.0);
     GlassSurface::liquid(22.0)
         .occlude("queue-drawer")
         .w_px(320.0)
