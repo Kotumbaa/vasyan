@@ -332,7 +332,7 @@ pub fn render_track_row(
                             if has_album {
                                 base.flex_none().max_w(px(220.0)).into_any_element()
                             } else {
-                                base.flex_1().into_any_element()
+                                base.into_any_element()
                             }
                         } else {
                             let base = div()
@@ -345,7 +345,7 @@ pub fn render_track_row(
                             if has_album {
                                 base.flex_none().max_w(px(220.0)).into_any_element()
                             } else {
-                                base.flex_1().into_any_element()
+                                base.into_any_element()
                             }
                         })
                         .when_some(album_info, |row, alb| {
@@ -362,7 +362,6 @@ pub fn render_track_row(
                             .child(
                                 div()
                                     .id(SharedString::from(album_link_id))
-                                    .flex_1()
                                     .min_w_0()
                                     .overflow_hidden()
                                     .whitespace_nowrap()
