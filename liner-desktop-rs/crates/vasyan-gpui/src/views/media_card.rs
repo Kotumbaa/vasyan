@@ -104,10 +104,14 @@ impl MediaCard {
 
         let cover_img: AnyElement = match self.cover {
             Some(render_img) => img(render_img)
+                .absolute()
+                .inset_0()
                 .size_full()
                 .object_fit(ObjectFit::Cover)
                 .into_any_element(),
             None => div()
+                .absolute()
+                .inset_0()
                 .size_full()
                 .flex()
                 .items_center()

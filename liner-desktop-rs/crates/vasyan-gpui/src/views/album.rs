@@ -1,4 +1,4 @@
-use crate::app::{DetailPageEntry, VasyanApp};
+use crate::app::{DetailKind, DetailPageEntry, VasyanApp};
 use crate::icons;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::button::{ButtonSize, ButtonVariant, GlassButton};
@@ -11,7 +11,12 @@ use vasyan_core::models::AlbumDetails;
 
 pub fn render(app: &VasyanApp, entry: &DetailPageEntry, cx: &Context<VasyanApp>) -> AnyElement {
     let accent = theme::rgb_f32(app.accent_rgb, 1.0);
-    let header = BackHeader::new("album-back-btn", "Альбом").render(
+    let is_mix = entry.kind == DetailKind::Mix;
+    let header = BackHeader::new(
+        "album-back-btn",
+        if is_mix { "Плейлист" } else { "Альбом" },
+    )
+    .render(
         app,
         cx,
         cx.listener(|this, _, _, cx| {
@@ -45,7 +50,7 @@ pub fn render(app: &VasyanApp, entry: &DetailPageEntry, cx: &Context<VasyanApp>)
             .child(err.clone())
             .into_any_element()
     } else if let Some(album) = &entry.album {
-        render_loaded_album(app, album, accent, cx)
+        render_loaded_album(app, album, is_mix, accent, cx)
     } else {
         div()
             .py_8()
@@ -96,6 +101,7 @@ fn format_total_duration(ms: u64) -> String {
 fn render_loaded_album(
     app: &VasyanApp,
     album: &AlbumDetails,
+    is_mix: bool,
     accent: gpui::Hsla,
     cx: &Context<VasyanApp>,
 ) -> AnyElement {
@@ -164,7 +170,7 @@ fn render_loaded_album(
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme::text_muted())
-                                .child("АЛЬБОМ"),
+                                .child(if is_mix { "МИКС" } else { "АЛЬБОМ" }),
                         )
                         .child(
                             div()
@@ -254,7 +260,11 @@ fn render_loaded_album(
             ),
         )
         .when(album.tracks.is_empty(), |el| {
-            el.child(StatusMessage::muted("В альбоме нет доступных треков"))
+            el.child(StatusMessage::muted(if is_mix {
+                "В миксе нет доступных треков"
+            } else {
+                "В альбоме нет доступных треков"
+            }))
         })
         .child(
             div()

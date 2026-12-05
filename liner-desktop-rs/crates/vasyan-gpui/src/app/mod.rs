@@ -66,6 +66,7 @@ pub enum RepeatMode {
 pub enum DetailKind {
     Artist,
     Album,
+    Mix,
 }
 
 #[derive(Clone)]
@@ -578,7 +579,7 @@ impl Render for VasyanApp {
         let page_el = if let Some(entry) = self.detail_stack.last() {
             match entry.kind {
                 DetailKind::Artist => artist::render(self, entry, cx),
-                DetailKind::Album => album::render(self, entry, cx),
+                DetailKind::Album | DetailKind::Mix => album::render(self, entry, cx),
             }
         } else {
             match self.page {

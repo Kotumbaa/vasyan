@@ -103,7 +103,9 @@ impl VasyanApp {    pub fn set_wave_vibe(&mut self, vibe: String, cx: &mut Conte
                     .last()
                     .and_then(|entry| match entry.kind {
                         DetailKind::Artist => entry.artist.as_ref().map(|a| a.tracks.clone()),
-                        DetailKind::Album => entry.album.as_ref().map(|a| a.tracks.clone()),
+                        DetailKind::Album | DetailKind::Mix => {
+                            entry.album.as_ref().map(|a| a.tracks.clone())
+                        }
                     })
                     .unwrap_or_default();
                 if !tracks.is_empty() {

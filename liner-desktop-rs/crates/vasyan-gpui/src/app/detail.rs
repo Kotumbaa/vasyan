@@ -1,7 +1,7 @@
 use super::{DetailKind, DetailPageEntry, VasyanApp};
 use crate::runtime;
 use gpui::Context;
-use vasyan_core::models::Track;
+use vasyan_core::models::{AlbumDetails, Track, TrackArtist};
 
 impl VasyanApp {    fn collapse_now_playing_for_detail(&mut self) {
         if self.now_playing_open {
@@ -275,7 +275,7 @@ impl VasyanApp {    fn collapse_now_playing_for_detail(&mut self) {
                 .as_ref()
                 .map(|a| a.tracks.clone())
                 .unwrap_or_default(),
-            DetailKind::Album => entry
+            DetailKind::Album | DetailKind::Mix => entry
                 .album
                 .as_ref()
                 .map(|a| a.tracks.clone())
@@ -288,6 +288,59 @@ impl VasyanApp {    fn collapse_now_playing_for_detail(&mut self) {
         if shuffle && !self.is_shuffled {
             self.toggle_shuffle(cx);
         }
+    }
+
+    pub fn open_mix_detail(&mut self, mix_index: usize, cx: &mut Context<Self>) {
+        let Some(mix) = self.mixes.get(mix_index).cloned() else {
+            return;
+        };
+        self.collapse_now_playing_for_detail();
+        self.detail_scroll.reset();
+        self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
+
+        let mut artists: Vec<TrackArtist> = Vec::new();
+        for t in &mix.tracks {
+            for a in &t.artists {
+                if !a.name.trim().is_empty() && !artists.iter().any(|x| x.name == a.name) {
+                    artists.push(a.clone());
+                }
+                if artists.len() >= 4 {
+                    break;
+                }
+            }
+            if artists.len() >= 4 {
+                break;
+            }
+        }
+
+        let cover = mix.tracks.first().and_then(|t| t.cover.clone());
+        let cover_hint = cover.as_ref().and_then(|c| c.url.clone());
+        let duration_ms: u64 = mix.tracks.iter().map(|t| t.duration_ms).sum();
+        let details = AlbumDetails {
+            id: mix.id.clone(),
+            title: mix.title.clone(),
+            artists,
+            year: None,
+            cover,
+            track_count: Some(mix.tracks.len()),
+            duration_ms: Some(duration_ms),
+            tracks: mix.tracks,
+        };
+
+        self.detail_stack.push(DetailPageEntry {
+            kind: DetailKind::Mix,
+            id: details.id.clone(),
+            title_hint: details.title.clone(),
+            cover_hint,
+            loading: false,
+            error: None,
+            artist: None,
+            album: Some(details),
+            show_all_tracks: false,
+            bio_expanded: false,
+        });
+        self.enqueue_missing_covers(cx);
+        cx.notify();
     }
 
 }

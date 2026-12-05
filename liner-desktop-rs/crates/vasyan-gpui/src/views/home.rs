@@ -219,6 +219,7 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                                 )
                                 .child(
                                     div()
+                                        .id(gpui::SharedString::from(format!("mix-play-{idx}")))
                                         .w(px(38.0))
                                         .h(px(38.0))
                                         .rounded_full()
@@ -227,19 +228,29 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                                         .flex()
                                         .items_center()
                                         .justify_center()
+                                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation();
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.handle_track_click(
+                                                TrackClickAction::PlayMix(idx, 0),
+                                                cx,
+                                            );
+                                        }))
                                         .child(icons::icon(icons::PLAY, 15.0, theme::base_bg())),
                                 ),
                         );
 
                     MediaCard::new(card_id, mix.title.clone())
                         .subtitle(artists_line)
-                        .cover_full_w(cover, 210.0, 12.0)
+                        .cover_full_w(cover, 260.0, 12.0)
                         .overlay(overlay)
                         .render(
                             app,
                             cx,
                             cx.listener(move |this, _, _, cx| {
-                                this.handle_track_click(TrackClickAction::PlayMix(idx, 0), cx);
+                                this.open_mix_detail(idx, cx);
                             }),
                         )
                 })),
