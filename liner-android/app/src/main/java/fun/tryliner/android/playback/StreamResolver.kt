@@ -1,0 +1,209 @@
+package `fun`.tryliner.android.playback
+
+import android.net.Uri
+import android.util.Log
+import `fun`.tryliner.android.core.model.Track
+import `fun`.tryliner.android.core.network.InnertubeClient
+import `fun`.tryliner.android.core.network.LinerApiClient
+import java.time.Instant
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+
+internal data class CachedResolvedStream(
+    val url: String,
+    val isHls: Boolean,
+    val sourceLabel: String,
+    val expiresAtMs: Long,
+    val loudnessDb: Float? = null,
+)
+
+internal class StreamResolver(
+    private val apiClient: LinerApiClient,
+    private val innertubeClient: InnertubeClient,
+    private val playbackPreferencesStore: PlaybackPreferencesStore?,
+) {
+    private val streamCache = object : LinkedHashMap<String, CachedResolvedStream>(64, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, CachedResolvedStream>?,
+        ): Boolean = size > MAX_STREAM_CACHE_ENTRIES
+    }
+    private val streamCacheLock = Any()
+
+    @Volatile
+    private var preferRelayUntilMs: Long = 0L
+
+    fun getCached(trackId: String, nowMs: Long = System.currentTimeMillis()): CachedResolvedStream? {
+        return synchronized(streamCacheLock) {
+            streamCache[trackId]?.takeIf { it.expiresAtMs - CACHE_EXPIRY_MARGIN_MS > nowMs }
+        }
+    }
+
+    fun putCached(trackId: String, stream: CachedResolvedStream) {
+        synchronized(streamCacheLock) {
+            streamCache[trackId] = stream
+        }
+    }
+
+    fun invalidate(trackId: String) {
+        synchronized(streamCacheLock) {
+            streamCache.remove(trackId)
+        }
+    }
+
+    fun clearCache() {
+        synchronized(streamCacheLock) {
+            streamCache.clear()
+        }
+        preferRelayUntilMs = 0L
+    }
+
+    fun markPreferRelay(durationMs: Long = RELAY_PREFERENCE_TTL_MS) {
+        preferRelayUntilMs = System.currentTimeMillis() + durationMs
+    }
+
+    suspend fun resolveDirectOrRelay(track: Track, now: Long): CachedResolvedStream {
+        Log.i(TAG, "Resolving stream for ${track.id} (${track.title})")
+        if (track.id.startsWith("sc:", ignoreCase = true) ||
+            track.id.startsWith("sp:", ignoreCase = true)
+        ) {
+            return resolveViaWorkerRelay(track, now)
+        }
+
+        val prefs = playbackPreferencesStore?.preferences?.value ?: PlaybackPreferences()
+        if (prefs.hasPlatformPriority) {
+            return when (prefs.preferredPlatform) {
+                PreferredPlatform.SOUNDCLOUD -> {
+                    runCatching { resolveViaWorkerRelay(track, now) }
+                        .getOrElse { relayErr ->
+                            Log.w(TAG, "Preferred SC relay failed for ${track.id}, trying YT: ${relayErr.message}")
+                            resolveDirectInnertube(track, now)
+                        }
+                }
+                PreferredPlatform.YOUTUBE -> {
+                    try {
+                        withTimeout(2_500L) {
+                            resolveDirectInnertube(track, now)
+                        }
+                    } catch (directErr: Exception) {
+                        if (directErr is CancellationException && directErr !is TimeoutCancellationException) {
+                            throw directErr
+                        }
+                        Log.w(TAG, "Preferred YT failed for ${track.id} (${directErr.message}), falling back to relay")
+                        resolveViaWorkerRelay(track, System.currentTimeMillis())
+                    }
+                }
+            }
+        }
+
+        if (now < preferRelayUntilMs) {
+            return runCatching { resolveViaWorkerRelay(track, now) }
+                .getOrElse { relayErr ->
+                    Log.w(TAG, "Worker relay failed for ${track.id}, trying direct: ${relayErr.message}")
+                    resolveDirectInnertube(track, now)
+                }
+        }
+        return coroutineScope {
+            val directDeferred = async {
+                runCatching {
+                    withTimeout(2_400L) {
+                        resolveDirectInnertube(track, now)
+                    }
+                }
+            }
+            val firstTry = withTimeoutOrNull(600L) { directDeferred.await() }
+            if (firstTry != null) {
+                if (firstTry.isSuccess) {
+                    return@coroutineScope firstTry.getOrThrow()
+                }
+                val directErr = firstTry.exceptionOrNull()
+                if (directErr is CancellationException && directErr !is TimeoutCancellationException) {
+                    throw directErr
+                }
+                Log.w(TAG, "Direct stream failed for ${track.id} (${directErr?.message}), falling back to worker relay")
+                val msg = directErr?.message.orEmpty()
+                if (directErr is TimeoutCancellationException ||
+                    msg.contains("unreachable", ignoreCase = true) ||
+                    msg.contains("timed out", ignoreCase = true) ||
+                    msg.contains("timeout", ignoreCase = true)
+                ) {
+                    markPreferRelay()
+                }
+                return@coroutineScope resolveViaWorkerRelay(track, System.currentTimeMillis())
+            }
+
+            // Direct resolution is taking >600ms: hedge with worker relay in parallel and take the first winner.
+            Log.i(TAG, "Direct stream slow for ${track.id} (>600ms), racing worker relay")
+            val relayDeferred = async {
+                runCatching { resolveViaWorkerRelay(track, System.currentTimeMillis()) }
+            }
+            val winner: Pair<Boolean, Result<CachedResolvedStream>> = select {
+                directDeferred.onAwait { res -> false to res }
+                relayDeferred.onAwait { res -> true to res }
+            }
+            val (winnerIsRelay, winnerRes) = winner
+            if (winnerRes.isSuccess) {
+                if (winnerIsRelay) {
+                    directDeferred.cancel()
+                    markPreferRelay()
+                } else {
+                    relayDeferred.cancel()
+                }
+                return@coroutineScope winnerRes.getOrThrow()
+            }
+
+            val secondRes = if (winnerIsRelay) directDeferred.await() else relayDeferred.await()
+            if (secondRes.isSuccess) {
+                if (!winnerIsRelay) {
+                    markPreferRelay()
+                }
+                return@coroutineScope secondRes.getOrThrow()
+            }
+            throw (secondRes.exceptionOrNull() ?: winnerRes.exceptionOrNull()
+                ?: IllegalStateException("Failed to resolve stream"))
+        }
+    }
+
+    private suspend fun resolveDirectInnertube(track: Track, now: Long): CachedResolvedStream {
+        val fresh = innertubeClient.resolveAudioStream(track.id, verifyReachable = false)
+        Log.i(TAG, "Resolved direct stream for ${track.id}: host=${Uri.parse(fresh.url).host}")
+        val expMs = fresh.expiresAt
+            ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
+            ?: (now + 5L * 60L * 60L * 1000L)
+        return CachedResolvedStream(
+            url = fresh.url,
+            isHls = false,
+            sourceLabel = "YT",
+            expiresAtMs = expMs,
+            loudnessDb = fresh.loudnessDb
+        )
+    }
+
+    private suspend fun resolveViaWorkerRelay(track: Track, now: Long): CachedResolvedStream {
+        val resolved = apiClient.resolveStream(
+            videoId = track.id,
+            title = track.title,
+            artist = track.artistNames,
+            durationMs = track.durationMs,
+        )
+        Log.i(TAG, "Resolved relay stream for ${track.id}: source=${resolved.source} hls=${resolved.isHls}")
+        return CachedResolvedStream(
+            url = resolved.url,
+            isHls = resolved.isHls,
+            sourceLabel = if (resolved.source == "soundcloud") "SC" else "YT",
+            expiresAtMs = now + 12L * 60L * 1000L,
+            loudnessDb = resolved.loudnessDb
+        )
+    }
+
+    private companion object {
+        const val TAG = "StreamResolver"
+        const val MAX_STREAM_CACHE_ENTRIES = 50
+        const val CACHE_EXPIRY_MARGIN_MS = 60_000L
+        const val RELAY_PREFERENCE_TTL_MS = 5L * 60L * 1000L
+    }
+}

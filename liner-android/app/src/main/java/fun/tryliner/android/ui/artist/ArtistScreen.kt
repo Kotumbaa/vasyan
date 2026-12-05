@@ -90,7 +90,7 @@ import `fun`.tryliner.android.ui.theme.LinerMotion
 import `fun`.tryliner.android.ui.theme.LinerShapes
 import `fun`.tryliner.android.ui.theme.pressScale
 
-private val ArtistBackdropTarget = Color(0xFF0D0F14)
+private val ArtistBackdropTarget = LinerColors.BgCanvas
 
 @Composable
 fun ArtistScreen(
@@ -430,8 +430,8 @@ fun ArtistScreen(
                         .hazeEffect(
                             state = appHazeState,
                             style = HazeStyle(
-                                backgroundColor = Color(0xFF0D0F14),
-                                tint = HazeTint(Color(0xFF0D0F14).copy(alpha = 0.56f)),
+                                backgroundColor = LinerColors.BgCanvas,
+                                tint = HazeTint(LinerColors.BgCanvas.copy(alpha = 0.56f)),
                                 blurRadius = 24.dp
                             )
                         )

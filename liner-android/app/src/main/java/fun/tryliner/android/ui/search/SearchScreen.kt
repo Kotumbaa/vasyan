@@ -522,7 +522,7 @@ fun SearchScreen(
                             label = "searchSourceBg"
                         )
                         val pillText by animateColorAsState(
-                            targetValue = if (active) Color(0xFF0D0F14) else LinerColors.TextSecondary,
+                            targetValue = if (active) LinerColors.BgCanvas else LinerColors.TextSecondary,
                             animationSpec = LinerMotion.easeOutTween(fastDuration),
                             label = "searchSourceText"
                         )
@@ -619,7 +619,7 @@ fun SearchScreen(
                         label = "searchFilterBg"
                     )
                     val chipText by animateColorAsState(
-                        targetValue = if (isSelected) Color(0xFF0D0F14) else Color.White.copy(alpha = 0.65f),
+                        targetValue = if (isSelected) LinerColors.BgCanvas else Color.White.copy(alpha = 0.65f),
                         animationSpec = LinerMotion.easeOutTween(fastDuration),
                         label = "searchFilterText"
                     )

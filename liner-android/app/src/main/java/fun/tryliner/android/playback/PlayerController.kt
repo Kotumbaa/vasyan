@@ -107,33 +107,21 @@ class PlayerController(
 
     private var mediaController: MediaController? = null
     private var resolveJob: Job? = null
-    private var lyricsJob: Job? = null
+    private var prefetchJob: Job? = null
+    private val streamResolver = StreamResolver(apiClient, innertubeClient, playbackPreferencesStore)
+    private val lyricsController = LyricsController(apiClient, scope) { lyrics, loading ->
+        _state.update { it.copy(lyrics = lyrics, isLyricsLoading = loading) }
+    }
     private var positionTickerJob: Job? = null
     private var waveJob: Job? = null
     private var waveRefillJob: Job? = null
     private val waveSeenIds = ArrayDeque<String>(160)
-    private val streamCache = object : LinkedHashMap<String, CachedResolvedStream>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedResolvedStream>?): Boolean {
-            return size > MAX_STREAM_CACHE_ENTRIES
-        }
-    }
-    private val streamCacheLock = Any()
-    @Volatile
-    private var preferRelayUntilMs: Long = 0L
     @Volatile
     private var lastRelayFallbackTrackId: String? = null
     @Volatile
     private var consecutiveErrorRetries: Int = 0
     @Volatile
     private var isUiForeground: Boolean = true
-
-    private data class CachedResolvedStream(
-        val url: String,
-        val isHls: Boolean,
-        val sourceLabel: String,
-        val expiresAtMs: Long,
-        val loudnessDb: Float? = null,
-    )
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -208,10 +196,8 @@ class PlayerController(
                 lastRelayFallbackTrackId != failedTrack.id
             ) {
                 lastRelayFallbackTrackId = failedTrack.id
-                synchronized(streamCacheLock) {
-                    streamCache.remove(failedTrack.id)
-                }
-                preferRelayUntilMs = System.currentTimeMillis() + 5L * 60L * 1000L
+                streamResolver.invalidate(failedTrack.id)
+                streamResolver.markPreferRelay()
                 Log.w("PlayerController", "Direct YT playback failed for ${failedTrack.id}, retrying via worker relay")
                 playIndex(current.currentIndex, initialPositionMs = current.positionMs, isAutoRetry = true)
                 return
@@ -219,9 +205,7 @@ class PlayerController(
             if (failedTrack != null && consecutiveErrorRetries < 3) {
                 consecutiveErrorRetries += 1
                 val attempt = consecutiveErrorRetries
-                synchronized(streamCacheLock) {
-                    streamCache.remove(failedTrack.id)
-                }
+                streamResolver.invalidate(failedTrack.id)
                 val backoffMs = attempt * 1_500L
                 Log.w(
                     "PlayerController",
@@ -584,10 +568,7 @@ class PlayerController(
     }
 
     fun clearStreamCache() {
-        synchronized(streamCacheLock) {
-            streamCache.clear()
-        }
-        preferRelayUntilMs = 0L
+        streamResolver.clearCache()
         lastRelayFallbackTrackId = null
         onClearAudioCache?.invoke()
     }
@@ -621,8 +602,7 @@ class PlayerController(
             if (isUiForeground) {
                 loadLyrics(track)
             } else {
-                lyricsJob?.cancel()
-                _state.update { it.copy(lyrics = null, isLyricsLoading = false) }
+                lyricsController.cancel(resetLyrics = true)
             }
             maybeRefillWave(index)
         }
@@ -635,10 +615,7 @@ class PlayerController(
             }
             runCatching {
                 val localUri = downloadManager?.localUriFor(track.id)
-                val now = System.currentTimeMillis()
-                val cached = synchronized(streamCacheLock) {
-                    streamCache[track.id]?.takeIf { it.expiresAtMs - 60_000L > now }
-                }
+                val cached = streamResolver.getCached(track.id)
 
                 val resolvedPlayable: CachedResolvedStream = when {
                     localUri != null -> {
@@ -674,7 +651,7 @@ class PlayerController(
                         var resolved: CachedResolvedStream? = null
                         for (attempt in 1..3) {
                             try {
-                                resolved = resolveDirectOrRelay(track, System.currentTimeMillis())
+                                resolved = streamResolver.resolveDirectOrRelay(track, System.currentTimeMillis())
                                 break
                             } catch (e: CancellationException) {
                                 throw e
@@ -696,9 +673,7 @@ class PlayerController(
                             fresh.copy(loudnessDb = loudnessStore?.get(track.id))
                         }
                     }.also { fresh ->
-                        synchronized(streamCacheLock) {
-                            streamCache[track.id] = fresh
-                        }
+                        streamResolver.putCached(track.id, fresh)
                     }
                 }
                 _state.update { it.copy(activeStreamSource = resolvedPlayable.sourceLabel) }
@@ -768,230 +743,19 @@ class PlayerController(
     private fun prefetchNextTrack(currentIndex: Int) {
         val nextTrack = _state.value.queue.getOrNull(currentIndex + 1) ?: return
         if (downloadManager?.localUriFor(nextTrack.id) != null) return
-        val now = System.currentTimeMillis()
-        val alreadyCached = synchronized(streamCacheLock) {
-            streamCache[nextTrack.id]?.takeIf { it.expiresAtMs - 60_000L > now } != null
-        }
-        if (alreadyCached) return
-        scope.launch(Dispatchers.IO) {
+        if (streamResolver.getCached(nextTrack.id) != null) return
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch(Dispatchers.IO) {
             delay(1_000L)
             runCatching {
-                val resolved = resolveDirectOrRelay(nextTrack, System.currentTimeMillis())
-                synchronized(streamCacheLock) {
-                    streamCache[nextTrack.id] = resolved
-                }
+                val resolved = streamResolver.resolveDirectOrRelay(nextTrack, System.currentTimeMillis())
+                streamResolver.putCached(nextTrack.id, resolved)
             }
         }
-    }
-
-    private suspend fun resolveDirectOrRelay(track: Track, now: Long): CachedResolvedStream {
-        Log.i("PlayerController", "Resolving stream for ${track.id} (${track.title})")
-        if (track.id.startsWith("sc:", ignoreCase = true) ||
-            track.id.startsWith("sp:", ignoreCase = true)
-        ) {
-            return resolveViaWorkerRelay(track, now)
-        }
-
-        val prefs = playbackPreferencesStore?.preferences?.value ?: PlaybackPreferences()
-        if (prefs.hasPlatformPriority) {
-            return when (prefs.preferredPlatform) {
-                PreferredPlatform.SOUNDCLOUD -> {
-                    runCatching { resolveViaWorkerRelay(track, now) }
-                        .getOrElse { relayErr ->
-                            Log.w("PlayerController", "Preferred SC relay failed for ${track.id}, trying YT: ${relayErr.message}")
-                            resolveDirectInnertube(track, now)
-                        }
-                }
-                PreferredPlatform.YOUTUBE -> {
-                    try {
-                        withTimeout(2_500L) {
-                            resolveDirectInnertube(track, now)
-                        }
-                    } catch (directErr: Exception) {
-                        if (directErr is CancellationException && directErr !is TimeoutCancellationException) {
-                            throw directErr
-                        }
-                        Log.w("PlayerController", "Preferred YT failed for ${track.id} (${directErr.message}), falling back to relay")
-                        resolveViaWorkerRelay(track, System.currentTimeMillis())
-                    }
-                }
-            }
-        }
-
-        if (now < preferRelayUntilMs) {
-            return runCatching { resolveViaWorkerRelay(track, now) }
-                .getOrElse { relayErr ->
-                    Log.w("PlayerController", "Worker relay failed for ${track.id}, trying direct: ${relayErr.message}")
-                    resolveDirectInnertube(track, now)
-                }
-        }
-        return coroutineScope {
-            val directDeferred = async {
-                runCatching {
-                    withTimeout(2_400L) {
-                        resolveDirectInnertube(track, now)
-                    }
-                }
-            }
-            val firstTry = withTimeoutOrNull(600L) { directDeferred.await() }
-            if (firstTry != null) {
-                if (firstTry.isSuccess) {
-                    return@coroutineScope firstTry.getOrThrow()
-                }
-                val directErr = firstTry.exceptionOrNull()
-                if (directErr is CancellationException && directErr !is TimeoutCancellationException) {
-                    throw directErr
-                }
-                Log.w("PlayerController", "Direct stream failed for ${track.id} (${directErr?.message}), falling back to worker relay")
-                val msg = directErr?.message.orEmpty()
-                if (directErr is TimeoutCancellationException ||
-                    msg.contains("unreachable", ignoreCase = true) ||
-                    msg.contains("timed out", ignoreCase = true) ||
-                    msg.contains("timeout", ignoreCase = true)
-                ) {
-                    preferRelayUntilMs = System.currentTimeMillis() + 5L * 60L * 1000L
-                }
-                return@coroutineScope resolveViaWorkerRelay(track, System.currentTimeMillis())
-            }
-
-            // Direct resolution is taking >600ms: hedge with worker relay in parallel and take the first winner.
-            Log.i("PlayerController", "Direct stream slow for ${track.id} (>600ms), racing worker relay")
-            val relayDeferred = async {
-                runCatching { resolveViaWorkerRelay(track, System.currentTimeMillis()) }
-            }
-            val winner: Pair<Boolean, Result<CachedResolvedStream>> = select {
-                directDeferred.onAwait { res -> false to res }
-                relayDeferred.onAwait { res -> true to res }
-            }
-            val (winnerIsRelay, winnerRes) = winner
-            if (winnerRes.isSuccess) {
-                if (winnerIsRelay) {
-                    directDeferred.cancel()
-                    preferRelayUntilMs = System.currentTimeMillis() + 5L * 60L * 1000L
-                } else {
-                    relayDeferred.cancel()
-                }
-                return@coroutineScope winnerRes.getOrThrow()
-            }
-
-            val secondRes = if (winnerIsRelay) directDeferred.await() else relayDeferred.await()
-            if (secondRes.isSuccess) {
-                if (!winnerIsRelay) {
-                    preferRelayUntilMs = System.currentTimeMillis() + 5L * 60L * 1000L
-                }
-                return@coroutineScope secondRes.getOrThrow()
-            }
-            throw (secondRes.exceptionOrNull() ?: winnerRes.exceptionOrNull()
-                ?: IllegalStateException("Failed to resolve stream"))
-        }
-    }
-
-    private suspend fun resolveDirectInnertube(track: Track, now: Long): CachedResolvedStream {
-        val fresh = innertubeClient.resolveAudioStream(track.id, verifyReachable = false)
-        Log.i("PlayerController", "Resolved direct stream for ${track.id}: host=${Uri.parse(fresh.url).host}")
-        val expMs = fresh.expiresAt
-            ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
-            ?: (now + 5L * 60L * 60L * 1000L)
-        return CachedResolvedStream(
-            url = fresh.url,
-            isHls = false,
-            sourceLabel = "YT",
-            expiresAtMs = expMs,
-            loudnessDb = fresh.loudnessDb
-        )
-    }
-
-    private suspend fun resolveViaWorkerRelay(track: Track, now: Long): CachedResolvedStream {
-        val resolved = apiClient.resolveStream(
-            videoId = track.id,
-            title = track.title,
-            artist = track.artistNames,
-            durationMs = track.durationMs,
-        )
-        Log.i("PlayerController", "Resolved relay stream for ${track.id}: source=${resolved.source} hls=${resolved.isHls}")
-        return CachedResolvedStream(
-            url = resolved.url,
-            isHls = resolved.isHls,
-            sourceLabel = if (resolved.source == "soundcloud") "SC" else "YT",
-            expiresAtMs = now + 12L * 60L * 1000L,
-            loudnessDb = resolved.loudnessDb
-        )
     }
 
     private fun loadLyrics(track: Track) {
-        lyricsJob?.cancel()
-        _state.update { it.copy(lyrics = null, isLyricsLoading = true) }
-
-        lyricsJob = scope.launch {
-            var bestSynced: SyncedLyrics? = null
-            try {
-                withContext(Dispatchers.IO) {
-                    apiClient.streamLyrics(
-                        trackId = track.id,
-                        title = track.title,
-                        artist = track.artistNames.takeIf { it.isNotBlank() },
-                        durationMs = track.durationMs.takeIf { it > 0L }
-                    ).collect { event ->
-                        when (event) {
-                            is LyricsStreamEvent.ProviderFound -> {
-                                val parsed = LyricsParser.parse(
-                                    raw = event.candidate.lyrics.content,
-                                    format = LyricsFormat.fromString(event.candidate.lyrics.format),
-                                    songDurationMs = track.durationMs.takeIf { it > 0L },
-                                    provider = event.provider
-                                )
-                                if (bestSynced == null || (!bestSynced!!.isSynced && parsed.isSynced)) {
-                                    bestSynced = parsed
-                                    _state.update { it.copy(lyrics = parsed) }
-                                }
-                            }
-                            is LyricsStreamEvent.Done -> {
-                                if (event.instrumental && bestSynced == null) {
-                                    bestSynced = SyncedLyrics.empty(isInstrumental = true)
-                                    _state.update { it.copy(lyrics = bestSynced) }
-                                }
-                            }
-                            else -> Unit
-                        }
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                // Fall back to searchLyrics below
-            }
-
-            ensureActive()
-
-            if (bestSynced == null && track.title.isNotBlank()) {
-                val searchResult = try {
-                    withContext(Dispatchers.IO) {
-                        apiClient.searchLyrics(
-                            title = track.title,
-                            artist = track.artistNames,
-                            durationMs = track.durationMs.takeIf { it > 0L }
-                        )
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    null
-                }
-                searchResult?.let { result ->
-                    val parsed = LyricsParser.parse(
-                        raw = result.candidate.lyrics.content,
-                        format = LyricsFormat.fromString(result.candidate.lyrics.format),
-                        songDurationMs = track.durationMs.takeIf { it > 0L },
-                        provider = result.provider ?: result.candidate.provider
-                    )
-                    bestSynced = parsed
-                    _state.update { it.copy(lyrics = parsed) }
-                }
-            }
-
-            ensureActive()
-            _state.update { it.copy(isLyricsLoading = false) }
-        }
+        lyricsController.load(track)
     }
 
     fun setUiForeground(foreground: Boolean) {
@@ -1009,7 +773,7 @@ class PlayerController(
         } else {
             stopPositionTicker()
             if (_state.value.isLyricsLoading) {
-                lyricsJob?.cancel()
+                lyricsController.cancel(resetLyrics = false)
                 _state.update { it.copy(isLyricsLoading = false) }
             }
         }
@@ -1042,13 +806,10 @@ class PlayerController(
     fun release() {
         stopPositionTicker()
         resolveJob?.cancel()
-        lyricsJob?.cancel()
+        lyricsController.cancel()
+        prefetchJob?.cancel()
         mediaController?.removeListener(playerListener)
         mediaController?.release()
         mediaController = null
-    }
-
-    private companion object {
-        const val MAX_STREAM_CACHE_ENTRIES = 50
     }
 }

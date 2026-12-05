@@ -849,13 +849,13 @@ private fun LikedTracksHeroCard(
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = "Слушать понравившиеся",
-                        tint = Color(0xFF0D0F14),
+                        tint = LinerColors.BgCanvas,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = "Слушать",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color(0xFF0D0F14)
+                        color = LinerColors.BgCanvas
                     )
                 }
             }

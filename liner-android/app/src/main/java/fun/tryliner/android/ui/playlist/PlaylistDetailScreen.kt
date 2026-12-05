@@ -112,7 +112,7 @@ import `fun`.tryliner.android.ui.theme.LinerMotion
 import `fun`.tryliner.android.ui.theme.LinerShapes
 import kotlin.math.abs
 
-private val PlaylistBackdropTarget = Color(0xFF0D0F14)
+private val PlaylistBackdropTarget = LinerColors.BgCanvas
 
 private val PlaylistHeaderTints = listOf(
     Color(0xFF27304D),
@@ -445,8 +445,8 @@ fun PlaylistDetailScreen(
                         .hazeEffect(
                             state = appHazeState,
                             style = HazeStyle(
-                                backgroundColor = Color(0xFF0D0F14),
-                                tint = HazeTint(Color(0xFF0D0F14).copy(alpha = 0.56f)),
+                                backgroundColor = LinerColors.BgCanvas,
+                                tint = HazeTint(LinerColors.BgCanvas.copy(alpha = 0.56f)),
                                 blurRadius = 24.dp
                             )
                         )

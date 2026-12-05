@@ -18,7 +18,9 @@ liner-android\
     ├── data\EncryptedSessionStorage.kt
     ├── playback\
     │   ├── LinerPlaybackService.kt          # Foreground MediaSessionService (Media3)
-    │   ├── PlayerController.kt              # Очередь, RepeatMode, воспроизведение, Local/Remote, Моя волна
+    │   ├── PlayerController.kt              # Очередь, RepeatMode, воспроизведение, Local/Remote, Моя волна (оркестратор)
+    │   ├── StreamResolver.kt                # Резолв стрима: гонка YT vs Relay 600 ms, LRU-кэш (50), preferRelay на 5 мин
+    │   ├── LyricsController.kt              # SSE-лирика + fallback searchLyrics, отмена при уходе в фон
     │   ├── LanConnectManager.kt             # UDP discovery (45788) + WS клиент (45789)
     │   ├── RemoteMediaPlayer.kt             # Прокси Media3 Player для уведомления/громкости в LAN Remote режиме
     │   ├── LocalFirstDataSource.kt          # Чтение из SimpleCache (512 MB) / офлайн-загрузок с fallback в сеть
@@ -36,12 +38,12 @@ liner-android\
         ├── library\                         # LibraryScreen.kt, LibraryViewModel.kt (+ настройки источника)
         ├── playlist\                        # PlaylistDetailScreen.kt, PlaylistDetailViewModel.kt
         ├── artist\                          # ArtistScreen.kt, ArtistViewModel.kt
-        ├── player\                          # NowPlayingScreen.kt, MiniPlayerBar.kt
+        ├── player\                          # NowPlayingScreen.kt, NowPlayingLyrics.kt, NowPlayingWidgets.kt (MinimalScrubber, LanConnectPill, sheetDismissDrag), MiniPlayerBar.kt
         └── login\                           # LoginScreen.kt, LoginViewModel.kt (вход + регистрация + импорт токена)
 ```
 
 ## Стриминг, кэш, громкость и фон
-- **Быстрый fallback и гонка (`PlayerController.kt` + `InnertubeClient.kt`):**
+- **Быстрый fallback и гонка (`StreamResolver.kt` + `InnertubeClient.kt`):**
   - `InnertubeClient.resolveAudioStream` не блокируется на `sw.js_data` (запрашивает её только при `LOGIN_REQUIRED` или с таймаутом `3s`, синхронизировано через `visitorDataMutex`) и не делает лишний `assertStreamReachable`.
   - Приоритет источника задаётся в `PlaybackPreferencesStore` (диалог в `LibraryScreen`): при выключенном приоритете работает гонка `600 ms` + `select` между YouTube и Worker relay (`apiClient.resolveStream()`), с запоминанием `preferRelayUntilMs` на 5 минут.
   - Следующий трек очереди предзагружается в LRU `streamCache` (`MAX_STREAM_CACHE_ENTRIES = 50`) через `1s` после старта текущего.
