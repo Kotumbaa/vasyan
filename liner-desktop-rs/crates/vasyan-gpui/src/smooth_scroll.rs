@@ -1,8 +1,9 @@
-use gpui::{Point, ScrollDelta, ScrollHandle, ScrollWheelEvent, px};
+use gpui::{Point, ScrollDelta, ScrollHandle, ScrollWheelEvent, UniformListScrollHandle, px};
 use std::time::{Duration, Instant};
 
 pub struct SmoothScroll {
     pub handle: ScrollHandle,
+    pub uniform: UniformListScrollHandle,
     current_y: f32,
     target_y: f32,
     animating: bool,
@@ -11,8 +12,11 @@ pub struct SmoothScroll {
 
 impl SmoothScroll {
     pub fn new() -> Self {
+        let uniform = UniformListScrollHandle::new();
+        let handle = uniform.0.borrow().base_handle.clone();
         Self {
-            handle: ScrollHandle::new(),
+            handle,
+            uniform,
             current_y: 0.0,
             target_y: 0.0,
             animating: false,
