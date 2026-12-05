@@ -773,7 +773,13 @@ pub fn backdrop_blur(tint: impl Into<Hsla>, blur_radius: f32) -> Background {
         color_space: ColorSpace::default(),
         solid: tint.into(),
         gradient_angle_or_pattern_height: blur_radius.max(1.0),
-        colors: [LinearColorStop::default(); 2],
+        colors: [
+            LinearColorStop {
+                color: Hsla::default(),
+                percentage: 1.0,
+            },
+            LinearColorStop::default(),
+        ],
         pad: 0,
     }
 }
@@ -842,6 +848,10 @@ impl Background {
     /// Returns a new background color with the same hue, saturation, and lightness, but with a modified alpha value.
     pub fn opacity(&self, factor: f32) -> Self {
         let mut background = *self;
+        if self.tag == BackgroundTag::BackdropBlur {
+            background.colors[0].percentage *= factor.clamp(0., 1.);
+            return background;
+        }
         background.solid = background.solid.opacity(factor);
         background.colors = [
             self.colors[0].opacity(factor),

@@ -1260,6 +1260,6 @@ float4 backdrop_blur_composite_fragment(BackdropBlurCompositeFragmentInput input
     float3 vibrant = saturate(lerp(float3(luma, luma, luma), blurred, 1.28));
     float3 glass_rgb = lerp(vibrant, input.tint_color.rgb, input.tint_color.a);
     float dist = quad_sdf(input.position.xy, quad.bounds, quad.corner_radii);
-    float alpha = saturate(0.5 - dist);
+    float alpha = saturate(0.5 - dist) * quad.background.colors[0].percentage;
     return float4(glass_rgb, alpha);
 }
