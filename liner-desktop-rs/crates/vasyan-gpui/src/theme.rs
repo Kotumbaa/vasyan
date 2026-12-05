@@ -73,9 +73,4 @@ pub fn rgba_to_render_image(mut rgba: Vec<u8>, width: u32, height: u32) -> Optio
     Some(Arc::new(RenderImage::new(smallvec![Frame::new(buf)])))
 }
 
-pub fn format_duration(ms: u64) -> String {
-    let total_secs = ms / 1000;
-    let mins = total_secs / 60;
-    let secs = total_secs % 60;
-    format!("{mins}:{secs:02}")
-}
+pub use vasyan_core::models::format_duration;

@@ -50,7 +50,7 @@ liner-desktop-rs\
 │       ├── lib.rs                # Экспорт модулей ядра (без зависимости от iced/wgpu/gpui)
 │       ├── api.rs                # HTTP-клиент к liner-worker (+ репорт loudnessDb, лирика)
 │       ├── innertube.rs          # Прямой YouTube Innertube (VISIONOS → ANDROID_VR → IOS), sw.js_data visitorData, 1MB probe
-│       ├── audio.rs              # 4-поточная чанковая загрузка googlevideo, потоковый декодер SymphoniaSource + WASAPI/cpal, BS.1770 loudness
+│       ├── audio\                # Модульный аудио-стек: decoder.rs (общий probe_audio_bytes + SymphoniaSource), loudness.rs (BS.1770), output.rs (WASAPI/cpal), engine.rs (AudioEngine, idle recv без 200ms поллинга), streaming.rs (4-поточный googlevideo + HLS)
 │       ├── cover.rs              # Платформо-независимая обработка обложек (160×160 скругление, 48×48 box-blur, RGB-акцент/фон)
 │       ├── lan_connect.rs        # LAN Connect (UDP discovery 45788 + WebSocket 45789, совместим с Android)
 │       ├── models.rs             # Доменные модели треков/плейлистов/сессии/лирики
@@ -67,7 +67,7 @@ liner-desktop-rs\
 │       ├── win32_window.rs       # Win32 FFI: перетаскивание окна (WM_NCLBUTTONDOWN/HTCAPTION) и toggle maximize/restore (IsZoomed/SW_RESTORE)
 │       ├── smooth_scroll.rs      # Инерционный скролл колеса (VSync 180Hz+) + 1:1 тачпад + 3.5s cooldown автоскролла лирики
 │       ├── input.rs              # Лёгкий SimpleInput (кириллица, маска пароля, Ctrl+V)
-│       ├── app.rs                # VasyanApp: состояние, VSync 180Hz+ анимации, полноразмерный ambient-холст, парящий player_bar, навигация detail_stack (Artist/Album), приоритетная докачка обложек
+│       ├── app\                  # Модульный VasyanApp: mod.rs (состояние, VSync 180Hz+, Render), auth.rs (+ async cache_stats), cover_loader.rs (лимит 120 обложек), navigation.rs, queue.rs, playback.rs, search.rs, detail.rs, library.rs, lan_connect.rs
 │       └── views\                # Модульные экраны и UI-примитивы (см. секцию «UI-кит vasyan-gpui»)
 ├── vendor\gpui\                  # Патченный gpui 0.2.2 (`[patch.crates-io]`): `gpui::backdrop_blur(tint, radius)` с 4-проходным 1/4-res Gaussian blur в Windows DX11 (`directx_renderer.rs` + `shaders.hlsl`) и безопасным solid-tint fallback на macOS/Linux
 └── src\

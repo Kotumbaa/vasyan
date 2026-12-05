@@ -6,6 +6,7 @@ pub mod components;
 pub mod feedback;
 pub mod home;
 pub mod icon_button;
+pub mod lan_banner;
 pub mod library;
 pub mod login;
 pub mod media_card;

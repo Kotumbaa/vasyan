@@ -1,0 +1,187 @@
+mod decoder;
+mod engine;
+mod loudness;
+mod output;
+mod streaming;
+
+pub use decoder::SymphoniaSource;
+pub use engine::AudioEngine;
+pub use loudness::{effective_audio_volume, measure_bytes_loudness_db, normalization_gain};
+pub use streaming::{
+    play_cached_bytes, play_from_source, prepare_and_play, ActiveStreamSource, HlsSegment,
+};
+#[cfg(test)]
+pub(crate) use streaming::download_progressive_bytes;
+
+#[cfg(test)]
+use crate::logger;
+#[cfg(test)]
+use loudness::measure_samples_loudness_db;
+#[cfg(test)]
+use output::{
+    choose_buffer_size, format_boost_flags, AudioOutput, BOOST_DONE, BOOST_TIME_CRITICAL_OK,
+};
+#[cfg(test)]
+use rodio::cpal;
+#[cfg(test)]
+use rodio::cpal::traits::HostTrait;
+#[cfg(test)]
+use rodio::Source;
+#[cfg(test)]
+use std::sync::atomic::Ordering;
+#[cfg(test)]
+use std::sync::Arc;
+#[cfg(test)]
+use std::thread;
+#[cfg(test)]
+use std::time::Duration;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_choose_buffer_size() {
+        let wide_range = cpal::SupportedBufferSize::Range {
+            min: 0,
+            max: u32::MAX,
+        };
+        assert!(matches!(
+            choose_buffer_size(48_000, &wide_range),
+            cpal::BufferSize::Fixed(7200)
+        ));
+        assert!(matches!(
+            choose_buffer_size(44_100, &wide_range),
+            cpal::BufferSize::Fixed(6615)
+        ));
+
+        let clamped_range = cpal::SupportedBufferSize::Range {
+            min: 480,
+            max: 4800,
+        };
+        assert!(matches!(
+            choose_buffer_size(48_000, &clamped_range),
+            cpal::BufferSize::Fixed(4800)
+        ));
+
+        assert!(matches!(
+            choose_buffer_size(48_000, &cpal::SupportedBufferSize::Unknown),
+            cpal::BufferSize::Fixed(7200)
+        ));
+
+        let bad_range = cpal::SupportedBufferSize::Range { min: 100, max: 50 };
+        assert!(matches!(
+            choose_buffer_size(48_000, &bad_range),
+            cpal::BufferSize::Default
+        ));
+        assert!(matches!(
+            choose_buffer_size(0, &wide_range),
+            cpal::BufferSize::Default
+        ));
+    }
+
+    #[test]
+    fn test_audio_output_init_and_boost() {
+        let host = cpal::default_host();
+        if host.default_output_device().is_none() {
+            println!("No default output device available; skipping hardware WASAPI check");
+            return;
+        }
+
+        let output = AudioOutput::try_default().expect("AudioOutput::try_default should succeed");
+        let mut flags = 0u8;
+        for _ in 0..25 {
+            flags = output.boost_flags.load(Ordering::Acquire);
+            if (flags & BOOST_DONE) != 0 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        for line in logger::snapshot() {
+            println!("{line}");
+        }
+        println!("Boost status: {}", format_boost_flags(flags));
+
+        #[cfg(windows)]
+        {
+            assert_ne!(
+                flags & BOOST_DONE,
+                0,
+                "WASAPI audio callback should fire within 500ms"
+            );
+            assert_ne!(
+                flags & BOOST_TIME_CRITICAL_OK,
+                0,
+                "SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) failed"
+            );
+        }
+    }
+
+    #[test]
+    fn test_streaming_symphonia_wav_and_loudness() {
+        let sample_rate = 44_100_u32;
+        let channels = 2_u16;
+        let frames = sample_rate as usize * 2;
+        let total_samples = frames * channels as usize;
+        let mut pcm_i16 = Vec::with_capacity(total_samples);
+        let mut pcm_f32 = Vec::with_capacity(total_samples);
+
+        for i in 0..frames {
+            let t = (i as f32) / (sample_rate as f32);
+            let s = (2.0 * std::f32::consts::PI * 440.0 * t).sin() * 0.4;
+            let q = (s * 32767.0).round().clamp(-32768.0, 32767.0) as i16;
+            let sf = (q as f32) / 32768.0;
+            for _ in 0..channels {
+                pcm_i16.push(q);
+                pcm_f32.push(sf);
+            }
+        }
+
+        let data_bytes_len = (pcm_i16.len() * 2) as u32;
+        let mut wav = Vec::with_capacity(44 + data_bytes_len as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_bytes_len).to_le_bytes());
+        wav.extend_from_slice(b"WAVE");
+        wav.extend_from_slice(b"fmt ");
+        wav.extend_from_slice(&16_u32.to_le_bytes());
+        wav.extend_from_slice(&1_u16.to_le_bytes());
+        wav.extend_from_slice(&channels.to_le_bytes());
+        wav.extend_from_slice(&sample_rate.to_le_bytes());
+        let byte_rate = sample_rate * channels as u32 * 2;
+        wav.extend_from_slice(&byte_rate.to_le_bytes());
+        let block_align = channels * 2;
+        wav.extend_from_slice(&block_align.to_le_bytes());
+        wav.extend_from_slice(&16_u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_bytes_len.to_le_bytes());
+        for s in pcm_i16 {
+            wav.extend_from_slice(&s.to_le_bytes());
+        }
+
+        let wav_arc = Arc::new(wav);
+        let src = SymphoniaSource::open(Arc::clone(&wav_arc), 0).expect("open WAV at 0ms");
+        assert_eq!(src.sample_rate(), sample_rate);
+        assert_eq!(src.channels(), channels);
+        assert_eq!(src.duration_ms(), 2000);
+        let streamed_count = src.count();
+        assert_eq!(streamed_count, total_samples);
+
+        let seek_src =
+            SymphoniaSource::open(Arc::clone(&wav_arc), 1000).expect("open WAV at 1000ms");
+        let seek_count = seek_src.count();
+        let expected_half = sample_rate as usize * channels as usize;
+        let diff = seek_count.abs_diff(expected_half);
+        assert!(
+            diff <= expected_half / 10,
+            "seek_count={seek_count} expected ~{expected_half} (diff={diff})"
+        );
+
+        let expected_db = measure_samples_loudness_db(&pcm_f32, sample_rate, channels)
+            .expect("samples loudness");
+        let streamed_db = measure_bytes_loudness_db(wav_arc).expect("bytes loudness");
+        assert!(
+            (expected_db - streamed_db).abs() < 0.05,
+            "loudness mismatch: expected={expected_db}, streamed={streamed_db}"
+        );
+    }
+}

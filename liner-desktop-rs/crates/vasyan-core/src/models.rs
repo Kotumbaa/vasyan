@@ -69,15 +69,7 @@ pub struct Track {
 
 impl Track {
     pub fn artist_names(&self) -> String {
-        if self.artists.is_empty() {
-            "Неизвестный артист".to_string()
-        } else {
-            self.artists
-                .iter()
-                .map(|a| a.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        }
+        join_artist_names(&self.artists)
     }
 }
 

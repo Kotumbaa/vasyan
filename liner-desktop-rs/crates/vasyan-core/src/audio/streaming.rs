@@ -1,0 +1,536 @@
+use super::decoder::SymphoniaSource;
+use super::engine::AudioEngine;
+use super::loudness::measure_bytes_loudness_db;
+use crate::logger;
+use crate::models::ResolvedRelayStream;
+use reqwest::Client;
+use std::sync::Arc;
+use std::time::Duration;
+#[derive(Debug, Clone)]
+pub struct HlsSegment {
+    pub url: String,
+    pub start_ms: u64,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone)]
+pub enum ActiveStreamSource {
+    Progressive {
+        bytes: Arc<Vec<u8>>,
+        duration_ms: u64,
+    },
+    Hls {
+        init_bytes: Option<Arc<Vec<u8>>>,
+        segments: Vec<HlsSegment>,
+        total_duration_ms: u64,
+    },
+}
+
+impl ActiveStreamSource {
+    pub fn duration_ms(&self) -> u64 {
+        match self {
+            ActiveStreamSource::Progressive { duration_ms, .. } => *duration_ms,
+            ActiveStreamSource::Hls {
+                total_duration_ms, ..
+            } => *total_duration_ms,
+        }
+    }
+}
+
+pub async fn play_cached_bytes(
+    engine: AudioEngine,
+    bytes: Vec<u8>,
+    epoch: u64,
+    effective_volume: f32,
+    fallback_duration_ms: u64,
+    need_loudness: bool,
+) -> Result<(ActiveStreamSource, u64, Option<f32>), String> {
+    let arc_bytes = Arc::new(bytes);
+    let open_bytes = Arc::clone(&arc_bytes);
+    let source_stream = tokio::task::spawn_blocking(move || SymphoniaSource::open(open_bytes, 0))
+        .await
+        .map_err(|e| format!("Ошибка потока декодирования: {e}"))??;
+    if engine.current_epoch() != epoch {
+        return Err("Прервано переключением трека".to_string());
+    }
+    let decoded_dur = source_stream.duration_ms();
+    let measured = if need_loudness {
+        let loud_bytes = Arc::clone(&arc_bytes);
+        tokio::task::spawn_blocking(move || measure_bytes_loudness_db(loud_bytes))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    if engine.current_epoch() != epoch {
+        return Err("Прервано переключением трека".to_string());
+    }
+    let dur = if decoded_dur > 0 {
+        decoded_dur
+    } else {
+        fallback_duration_ms
+    };
+    engine
+        .start_with_decoded(epoch, source_stream, effective_volume, 0, true)
+        .await?;
+    let source = ActiveStreamSource::Progressive {
+        bytes: arc_bytes,
+        duration_ms: dur,
+    };
+    Ok((source, dur, measured))
+}
+
+fn is_googlevideo_url(url: &str) -> bool {
+    url.contains(".googlevideo.com/")
+}
+
+async fn fetch_chunk_with_retry(
+    client: Client,
+    url: String,
+    user_agent: Option<String>,
+    start: u64,
+    end: u64,
+) -> Result<(u64, Vec<u8>), String> {
+    let expected = (end - start + 1) as usize;
+    let chunk_url = crate::innertube::url_with_range(&url, start, end);
+    let mut last_err = String::new();
+    for attempt in 0..2 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+        }
+        let mut req = client.get(&chunk_url).timeout(Duration::from_secs(15));
+        if let Some(ref ua) = user_agent {
+            req = req.header("User-Agent", ua.as_str());
+        }
+        match req.send().await {
+            Ok(resp) => match resp.error_for_status() {
+                Ok(ok_resp) => match ok_resp.bytes().await {
+                    Ok(bytes) => {
+                        if bytes.len() == expected {
+                            return Ok((start, bytes.to_vec()));
+                        }
+                        last_err = format!(
+                            "Чанк {start}-{end}: получено {} из {expected} байт",
+                            bytes.len()
+                        );
+                    }
+                    Err(e) => {
+                        last_err = format!("Ошибка чтения чанка {start}-{end}: {e}");
+                    }
+                },
+                Err(e) => {
+                    last_err = format!("HTTP ошибка аудио: {e}");
+                }
+            },
+            Err(e) => {
+                last_err = format!("Ошибка загрузки чанка {start}-{end}: {e}");
+            }
+        }
+    }
+    Err(last_err)
+}
+
+pub(crate) async fn download_progressive_bytes(
+    client: &Client,
+    stream: &ResolvedRelayStream,
+) -> Result<Vec<u8>, String> {
+    let total = stream
+        .content_length
+        .or_else(|| crate::innertube::parse_clen_from_url(&stream.url));
+
+    if is_googlevideo_url(&stream.url) {
+        if let Some(total) = total.filter(|&n| n > 0 && n <= 128 * 1024 * 1024) {
+            const CHUNK_SIZE: u64 = 512 * 1024;
+            const CONCURRENCY: usize = 4;
+
+            let sem = Arc::new(tokio::sync::Semaphore::new(CONCURRENCY));
+            let mut join_set = tokio::task::JoinSet::new();
+            let mut chunk_count = 0usize;
+            let mut start = 0u64;
+            while start < total {
+                let end = (start + CHUNK_SIZE).min(total) - 1;
+                let permit = sem
+                    .clone()
+                    .acquire_owned()
+                    .await
+                    .map_err(|_| "Семафор загрузки закрыт".to_string())?;
+                let c = client.clone();
+                let u = stream.url.clone();
+                let ua = stream.user_agent.clone();
+                join_set.spawn(async move {
+                    let _permit = permit;
+                    fetch_chunk_with_retry(c, u, ua, start, end).await
+                });
+                chunk_count += 1;
+                start += CHUNK_SIZE;
+            }
+
+            let mut output = vec![0u8; total as usize];
+            while let Some(joined) = join_set.join_next().await {
+                let (offset, chunk_bytes) =
+                    joined.map_err(|e| format!("Ошибка задачи загрузки: {e}"))??;
+                let start_idx = offset as usize;
+                let end_idx = start_idx + chunk_bytes.len();
+                if end_idx > output.len() {
+                    return Err("Чанк выходит за пределы длины потока".to_string());
+                }
+                output[start_idx..end_idx].copy_from_slice(&chunk_bytes);
+            }
+
+            logger::log(
+                "stream",
+                format!("Downloaded googlevideo {total} bytes in {chunk_count} chunks"),
+            );
+            return Ok(output);
+        }
+    }
+
+    let mut req = client.get(&stream.url);
+    if let Some(ref ua) = stream.user_agent {
+        req = req.header("User-Agent", ua.as_str());
+    }
+    let bytes = req
+        .send()
+        .await
+        .map_err(|e| format!("Ошибка загрузки аудио: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("HTTP ошибка аудио: {e}"))?
+        .bytes()
+        .await
+        .map_err(|e| format!("Ошибка чтения потока: {e}"))?;
+    Ok(bytes.to_vec())
+}
+
+pub async fn prepare_and_play(
+    client: Client,
+    engine: AudioEngine,
+    stream: ResolvedRelayStream,
+    epoch: u64,
+    effective_volume: f32,
+    fallback_duration_ms: u64,
+    need_loudness: bool,
+) -> Result<(ActiveStreamSource, u64, Option<f32>, Option<Arc<Vec<u8>>>), String> {
+    logger::log(
+        "stream",
+        format!(
+            "Start stream epoch={epoch} is_hls={} source={} url={}",
+            stream.is_hls, stream.source, stream.url
+        ),
+    );
+    if !stream.is_hls {
+        let bytes = Arc::new(download_progressive_bytes(&client, &stream).await?);
+
+        logger::log("stream", format!("Downloaded progressive {} bytes", bytes.len()));
+        if engine.current_epoch() != epoch {
+            return Err("Прервано переключением трека".to_string());
+        }
+        let temp_source = ActiveStreamSource::Progressive {
+            bytes: Arc::clone(&bytes),
+            duration_ms: fallback_duration_ms,
+        };
+        let (measured, decoded_dur) = play_from_source_inner(
+            client,
+            engine,
+            &temp_source,
+            epoch,
+            0,
+            effective_volume,
+            need_loudness,
+        )
+        .await?;
+        let dur = if decoded_dur > 0 {
+            decoded_dur
+        } else {
+            fallback_duration_ms
+        };
+        let source = ActiveStreamSource::Progressive {
+            bytes: Arc::clone(&bytes),
+            duration_ms: dur,
+        };
+        return Ok((source, dur, measured, Some(bytes)));
+    }
+
+    let playlist = client
+        .get(&stream.url)
+        .send()
+        .await
+        .map_err(|e| format!("Ошибка загрузки HLS: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("HTTP ошибка HLS: {e}"))?
+        .text()
+        .await
+        .map_err(|e| format!("Ошибка чтения HLS: {e}"))?;
+
+    let init_map_url = playlist.lines().find_map(|line| {
+        let trimmed = line.trim();
+        let rest = trimmed.strip_prefix("#EXT-X-MAP:")?;
+        let uri_start = rest.find("URI=\"")? + 5;
+        let uri_rest = &rest[uri_start..];
+        let uri_end = uri_rest.find('"')?;
+        Some(uri_rest[..uri_end].to_string())
+    });
+
+    let init_bytes: Option<Arc<Vec<u8>>> = if let Some(map_url) = init_map_url {
+        let bytes = client
+            .get(&map_url)
+            .send()
+            .await
+            .map_err(|e| format!("Ошибка загрузки init.mp4: {e}"))?
+            .error_for_status()
+            .map_err(|e| format!("HTTP ошибка init.mp4: {e}"))?
+            .bytes()
+            .await
+            .map_err(|e| format!("Ошибка чтения init.mp4: {e}"))?
+            .to_vec();
+        Some(Arc::new(bytes))
+    } else {
+        None
+    };
+
+    let mut segments: Vec<HlsSegment> = Vec::new();
+    let mut cur_ms: u64 = 0;
+    let mut pending_dur_ms: Option<u64> = None;
+
+    for raw_line in playlist.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(extinf) = trimmed.strip_prefix("#EXTINF:") {
+            let num_part = extinf.split(',').next().unwrap_or("").trim();
+            if let Ok(sec) = num_part.parse::<f64>() {
+                if sec.is_finite() && sec > 0.0 {
+                    pending_dur_ms = Some((sec * 1000.0).round() as u64);
+                }
+            }
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        let seg_dur = pending_dur_ms.take().unwrap_or(10_000);
+        segments.push(HlsSegment {
+            url: trimmed.to_string(),
+            start_ms: cur_ms,
+            duration_ms: seg_dur,
+        });
+        cur_ms = cur_ms.saturating_add(seg_dur);
+    }
+
+    if segments.is_empty() {
+        return Err("HLS плейлист не содержит сегментов".to_string());
+    }
+
+    let total_duration_ms = if cur_ms > 0 { cur_ms } else { fallback_duration_ms };
+    let source = ActiveStreamSource::Hls {
+        init_bytes,
+        segments,
+        total_duration_ms,
+    };
+
+    let (measured, _) = play_from_source_inner(
+        client,
+        engine,
+        &source,
+        epoch,
+        0,
+        effective_volume,
+        need_loudness,
+    )
+    .await?;
+    let dur = source.duration_ms();
+    Ok((source, dur, measured, None))
+}
+
+pub async fn play_from_source(
+    client: Client,
+    engine: AudioEngine,
+    source: &ActiveStreamSource,
+    epoch: u64,
+    target_ms: u64,
+    effective_volume: f32,
+) -> Result<(), String> {
+    let _ = play_from_source_inner(
+        client,
+        engine,
+        source,
+        epoch,
+        target_ms,
+        effective_volume,
+        false,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn play_from_source_inner(
+    client: Client,
+    engine: AudioEngine,
+    source: &ActiveStreamSource,
+    epoch: u64,
+    target_ms: u64,
+    effective_volume: f32,
+    need_loudness: bool,
+) -> Result<(Option<f32>, u64), String> {
+    match source {
+        ActiveStreamSource::Progressive { bytes, .. } => {
+            if engine.current_epoch() != epoch {
+                return Ok((None, 0));
+            }
+            let open_bytes = Arc::clone(bytes);
+            let source_stream =
+                tokio::task::spawn_blocking(move || SymphoniaSource::open(open_bytes, target_ms))
+                    .await
+                    .map_err(|e| format!("Ошибка потока декодирования: {e}"))??;
+            if engine.current_epoch() != epoch {
+                return Ok((None, 0));
+            }
+            let dur = source_stream.duration_ms();
+            let measured = if need_loudness && target_ms == 0 {
+                let loud_bytes = Arc::clone(bytes);
+                tokio::task::spawn_blocking(move || measure_bytes_loudness_db(loud_bytes))
+                    .await
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            if engine.current_epoch() != epoch {
+                return Ok((None, 0));
+            }
+            engine
+                .start_with_decoded(epoch, source_stream, effective_volume, target_ms, true)
+                .await?;
+            Ok((measured, dur))
+        }
+        ActiveStreamSource::Hls {
+            init_bytes,
+            segments,
+            total_duration_ms,
+        } => {
+            if segments.is_empty() {
+                return Err("HLS сегменты отсутствуют".to_string());
+            }
+            let start_idx = segments
+                .iter()
+                .position(|seg| target_ms < seg.start_ms.saturating_add(seg.duration_ms))
+                .unwrap_or(segments.len() - 1);
+            let skip_ms = target_ms.saturating_sub(segments[start_idx].start_ms);
+
+            let first_seg = client
+                .get(&segments[start_idx].url)
+                .send()
+                .await
+                .map_err(|e| format!("Ошибка сегмента {start_idx}: {e}"))?
+                .error_for_status()
+                .map_err(|e| format!("HTTP ошибка сегмента {start_idx}: {e}"))?
+                .bytes()
+                .await
+                .map_err(|e| format!("Ошибка чтения сегмента {start_idx}: {e}"))?;
+
+            let mut first_bytes = Vec::with_capacity(
+                init_bytes.as_ref().map_or(0, |b| b.len()) + first_seg.len(),
+            );
+            if let Some(ref init) = init_bytes {
+                first_bytes.extend_from_slice(init);
+            }
+            first_bytes.extend_from_slice(&first_seg);
+
+            logger::log(
+                "stream",
+                format!(
+                    "HLS play idx={}/{} skip={}ms target={}ms init={}B seg={}B",
+                    start_idx,
+                    segments.len(),
+                    skip_ms,
+                    target_ms,
+                    init_bytes.as_ref().map_or(0, |b| b.len()),
+                    first_seg.len()
+                ),
+            );
+            let first_arc = Arc::new(first_bytes);
+            let open_arc = Arc::clone(&first_arc);
+            let source_stream =
+                tokio::task::spawn_blocking(move || SymphoniaSource::open(open_arc, skip_ms))
+                    .await
+                    .map_err(|e| format!("Ошибка потока декодирования: {e}"))??;
+            if engine.current_epoch() != epoch {
+                return Ok((None, 0));
+            }
+            let measured = if need_loudness && target_ms == 0 {
+                let loud_arc = Arc::clone(&first_arc);
+                tokio::task::spawn_blocking(move || measure_bytes_loudness_db(loud_arc))
+                    .await
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            if engine.current_epoch() != epoch {
+                return Ok((None, 0));
+            }
+            let all_loaded = start_idx + 1 >= segments.len();
+            engine
+                .start_with_decoded(
+                    epoch,
+                    source_stream,
+                    effective_volume,
+                    target_ms,
+                    all_loaded,
+                )
+                .await?;
+
+            if !all_loaded {
+                let rest: Vec<String> = segments[start_idx + 1..]
+                    .iter()
+                    .map(|s| s.url.clone())
+                    .collect();
+                let init_clone = init_bytes.clone();
+                tokio::spawn(async move {
+                    for seg_url in rest {
+                        while engine.current_epoch() == epoch && engine.queued_len() >= 3 {
+                            tokio::time::sleep(Duration::from_millis(200)).await;
+                        }
+                        if engine.current_epoch() != epoch {
+                            return;
+                        }
+                        if let Ok(res) = client.get(&seg_url).send().await {
+                            if let Ok(ok_res) = res.error_for_status() {
+                                if let Ok(seg_bytes) = ok_res.bytes().await {
+                                    if engine.current_epoch() != epoch {
+                                        return;
+                                    }
+                                    let mut combined = Vec::with_capacity(
+                                        init_clone.as_ref().map_or(0, |b| b.len()) + seg_bytes.len(),
+                                    );
+                                    if let Some(ref init) = init_clone {
+                                        combined.extend_from_slice(init);
+                                    }
+                                    combined.extend_from_slice(&seg_bytes);
+                                    let seg_arc = Arc::new(combined);
+                                    if let Ok(Ok(seg_source)) =
+                                        tokio::task::spawn_blocking(move || {
+                                            SymphoniaSource::open(seg_arc, 0)
+                                        })
+                                        .await
+                                    {
+                                        if engine.current_epoch() != epoch {
+                                            return;
+                                        }
+                                        engine.append_decoded(epoch, seg_source);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if engine.current_epoch() == epoch {
+                        engine.mark_all_loaded(epoch);
+                    }
+                });
+            }
+
+            Ok((measured, *total_duration_ms))
+        }
+    }
+}

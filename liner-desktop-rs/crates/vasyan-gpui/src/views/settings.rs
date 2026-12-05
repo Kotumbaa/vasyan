@@ -4,10 +4,9 @@ use crate::views::badge::StatusDot;
 use crate::views::button::GlassButton;
 use crate::views::surface::GlassSurface;
 use gpui::{AnyElement, Context, div, prelude::*, px};
-use vasyan_core::storage;
 
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
-    let (cache_count, cache_bytes) = storage::audio_cache_stats();
+    let (cache_count, cache_bytes) = app.cache_stats;
     let cache_mb = cache_bytes as f64 / (1024.0 * 1024.0);
 
     div()
@@ -122,9 +121,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 GlassButton::new("clear-cache-btn", "Очистить кэш").render(
                                     app,
                                     cx,
-                                    cx.listener(|_, _, _, cx| {
-                                        storage::clear_audio_cache();
-                                        cx.notify();
+                                    cx.listener(|this, _, _, cx| {
+                                        this.clear_audio_cache_async(cx);
                                     }),
                                 ),
                             ),

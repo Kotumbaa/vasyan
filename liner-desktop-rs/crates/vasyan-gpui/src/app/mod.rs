@@ -1,0 +1,767 @@
+mod auth;
+mod cover_loader;
+mod detail;
+mod lan_connect;
+mod library;
+mod navigation;
+mod playback;
+mod queue;
+mod search;
+
+use crate::input::SimpleInput;
+use crate::motion::{self, HoverMap, Spring1D};
+use crate::runtime;
+use crate::smooth_scroll::SmoothScroll;
+use crate::theme::{self, DEFAULT_ACCENT, DEFAULT_BACKDROP, FONT_FAMILY};
+use crate::views::titlebar::Titlebar;
+use crate::views::{
+    album, artist, home, lan_banner, library as library_view, login, now_playing, player_bar,
+    queue_drawer, search as search_view, settings, sidebar,
+};
+use gpui::{
+    Animation, AnimationExt as _, AnyElement, Bounds, Context, Entity, FocusHandle, Focusable,
+    MouseButton, ObjectFit, Pixels, RenderImage, Window, div, img, linear_color_stop,
+    linear_gradient, prelude::*, px,
+};
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use vasyan_core::api::LinerApi;
+use vasyan_core::audio::{ActiveStreamSource, AudioEngine};
+use vasyan_core::cover::build_rounded_rgba;
+use vasyan_core::lan_connect::{
+    extract_user_id_from_session, LanConnectHandle, LanPeerInfo, LanRemoteState,
+};
+use vasyan_core::models::{
+    AlbumDetails, AlbumSearchHit, ArtistDetails, ArtistSearchHit, DailyMixItem, LyricLine, Track,
+    UserPlaylist,
+};
+use vasyan_core::storage;
+
+const LOGO_PNG: &[u8] = include_bytes!("../../../../assets/logo.png");
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Home,
+    Search,
+    Library,
+    Settings,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LibraryTab {
+    Liked,
+    Playlists,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RepeatMode {
+    Off,
+    All,
+    One,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DetailKind {
+    Artist,
+    Album,
+}
+
+#[derive(Clone)]
+pub struct DetailPageEntry {
+    pub kind: DetailKind,
+    pub id: String,
+    pub title_hint: String,
+    pub cover_hint: Option<String>,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub artist: Option<ArtistDetails>,
+    pub album: Option<AlbumDetails>,
+    pub show_all_tracks: bool,
+    pub bio_expanded: bool,
+}
+
+pub struct VasyanApp {
+    pub api: LinerApi,
+    pub audio: AudioEngine,
+    pub focus_handle: FocusHandle,
+    pub logged_in: bool,
+    pub login_loading: bool,
+    pub login_error: Option<String>,
+    pub email_input: Entity<SimpleInput>,
+    pub password_input: Entity<SimpleInput>,
+    pub search_input: Entity<SimpleInput>,
+
+    pub page: Page,
+    pub library_tab: LibraryTab,
+    pub now_playing_open: bool,
+    pub queue_open: bool,
+
+    pub wave_vibe: String,
+    pub wave_loading: bool,
+    pub is_wave_active: bool,
+    pub wave_refilling: bool,
+
+    pub home_loading: bool,
+    pub home_error: Option<String>,
+    pub popular: Vec<Track>,
+    pub mixes: Vec<DailyMixItem>,
+
+    pub search_loading: bool,
+    pub search_error: Option<String>,
+    pub search_results: Vec<Track>,
+    pub search_artists: Vec<ArtistSearchHit>,
+    pub search_albums: Vec<AlbumSearchHit>,
+
+    pub detail_stack: Vec<DetailPageEntry>,
+    pub detail_scroll: SmoothScroll,
+    pub detail_return_to_now_playing: bool,
+    pub artist_cache: HashMap<String, ArtistDetails>,
+    pub album_cache: HashMap<String, AlbumDetails>,
+    pub resolved_artist_ids: HashMap<String, String>,
+
+    pub library_loading: bool,
+    pub liked_tracks: Vec<Track>,
+    pub liked_ids: HashSet<String>,
+    pub playlists: Vec<UserPlaylist>,
+    pub selected_playlist: Option<UserPlaylist>,
+    pub playlist_tracks: Vec<Track>,
+    pub playlist_loading: bool,
+
+    pub queue: Vec<Track>,
+    pub original_queue: Vec<Track>,
+    pub current_index: Option<usize>,
+    pub is_playing: bool,
+    pub is_buffering: bool,
+    pub is_shuffled: bool,
+    pub repeat_mode: RepeatMode,
+    pub position_ms: u64,
+    pub duration_ms: u64,
+    pub volume: f32,
+    pub current_norm_gain: f32,
+    pub preferred_platform: String,
+    pub cache_max_mb: u64,
+    pub cache_stats: (usize, u64),
+    pub active_stream: Option<ActiveStreamSource>,
+    pub stream_source_label: String,
+    pub loudness_map: HashMap<String, f32>,
+
+    pub lyrics_track_id: Option<String>,
+    pub lyrics_lines: Vec<LyricLine>,
+    pub lyrics_loading: bool,
+    pub lyrics_error: Option<String>,
+    pub lyrics_scroll: SmoothScroll,
+    pub last_scrolled_lyric: Option<usize>,
+    pub prev_active_lyric: Option<usize>,
+
+    pub home_scroll: SmoothScroll,
+    pub search_scroll: SmoothScroll,
+    pub library_scroll: SmoothScroll,
+    pub queue_scroll: SmoothScroll,
+    pub settings_scroll: SmoothScroll,
+
+    pub reduced_motion: bool,
+    pub ticker_wake: Arc<tokio::sync::Notify>,
+    pub queue_spring: Spring1D,
+    pub now_playing_spring: Spring1D,
+    pub hover: HoverMap,
+    last_frame_at: Instant,
+    was_animating: bool,
+    pub page_anim_gen: u64,
+    pub track_anim_gen: u64,
+    pub lyric_anim_gen: u64,
+    pub play_state_gen: u64,
+    pub like_anim_gen: u64,
+    pub last_liked_track_id: Option<String>,
+
+    pub dragging_seek: bool,
+    pub seek_preview_ms: Option<u64>,
+    pub dragging_vol: bool,
+
+    pub logo_image: Option<Arc<RenderImage>>,
+    pub cover_cache: HashMap<String, Arc<RenderImage>>,
+    pub cover_blurred: HashMap<String, Arc<RenderImage>>,
+    pub cover_loaded_at: HashMap<String, Instant>,
+    pub cover_loading: HashSet<String>,
+    pub cover_failed: HashMap<String, u8>,
+    pub cover_ambient: HashMap<String, ([f32; 3], [f32; 3])>,
+    pub accent_rgb: [f32; 3],
+    pub target_accent_rgb: [f32; 3],
+    pub backdrop_rgb: [f32; 3],
+    pub target_backdrop_rgb: [f32; 3],
+
+    pub seek_bar_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub vol_bar_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+
+    pub lan: LanConnectHandle,
+    pub lan_peers: Vec<LanPeerInfo>,
+    pub lan_remote_states: HashMap<String, LanRemoteState>,
+    pub lan_is_local_slave: bool,
+    pub lan_last_local_claim_at: Option<Instant>,
+    lan_pending_seek: Option<(u64, u64)>,
+    lan_last_sent_sig: Option<(Option<String>, bool, bool, u64, u32)>,
+    lan_last_sent_pos_ms: u64,
+    lan_last_sent_at: Instant,
+}
+
+impl VasyanApp {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let _ = runtime::tokio_runtime();
+        let settings = storage::load_settings();
+        let session = storage::load_session();
+        let logged_in = session.is_some();
+        let initial_user_id = session.as_ref().and_then(extract_user_id_from_session);
+        let (lan, lan_rx) =
+            LanConnectHandle::start(runtime::tokio_runtime().handle(), initial_user_id);
+        let api = LinerApi::new(session);
+        let audio = AudioEngine::new();
+        let loudness_map = storage::load_loudness_map();
+
+        let logo_image = build_rounded_rgba(LOGO_PNG, 96, 0.24)
+            .and_then(|rgba| theme::rgba_to_render_image(rgba, 96, 96));
+
+        let weak_for_login = cx.entity().downgrade();
+        let email_input = cx.new(|cx| SimpleInput::new(cx, "Email", false));
+        let password_input = cx.new(|cx| {
+            SimpleInput::new(cx, "Пароль", true).on_submit(move |pw, _, cx| {
+                let password = pw.to_string();
+                let _ = weak_for_login
+                    .update(cx, |app, cx| app.submit_login_with_password(password, cx));
+            })
+        });
+
+        let weak_for_search = cx.entity().downgrade();
+        let search_input = cx.new(|cx| {
+            SimpleInput::new(cx, "Поиск треков, альбомов и артистов...", false)
+                .with_transparent_bg()
+                .on_submit(move |q, _, cx| {
+                    let query = q.to_string();
+                    let _ = weak_for_search
+                        .update(cx, |app, cx| app.submit_search_query(query, cx));
+                })
+        });
+
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle);
+
+        let mut app = Self {
+            api,
+            audio,
+            focus_handle,
+            logged_in,
+            login_loading: false,
+            login_error: None,
+            email_input,
+            password_input,
+            search_input,
+            page: Page::Home,
+            library_tab: LibraryTab::Liked,
+            now_playing_open: false,
+            queue_open: false,
+            wave_vibe: settings.wave_vibe,
+            wave_loading: false,
+            is_wave_active: false,
+            wave_refilling: false,
+            home_loading: false,
+            home_error: None,
+            popular: Vec::new(),
+            mixes: Vec::new(),
+            search_loading: false,
+            search_error: None,
+            search_results: Vec::new(),
+            search_artists: Vec::new(),
+            search_albums: Vec::new(),
+            detail_stack: Vec::new(),
+            detail_scroll: SmoothScroll::new(),
+            detail_return_to_now_playing: false,
+            artist_cache: HashMap::new(),
+            album_cache: HashMap::new(),
+            resolved_artist_ids: HashMap::new(),
+            library_loading: false,
+            liked_tracks: Vec::new(),
+            liked_ids: HashSet::new(),
+            playlists: Vec::new(),
+            selected_playlist: None,
+            playlist_tracks: Vec::new(),
+            playlist_loading: false,
+            queue: Vec::new(),
+            original_queue: Vec::new(),
+            current_index: None,
+            is_playing: false,
+            is_buffering: false,
+            is_shuffled: false,
+            repeat_mode: RepeatMode::Off,
+            position_ms: 0,
+            duration_ms: 0,
+            volume: settings.volume.clamp(0.0, 1.0),
+            current_norm_gain: 0.90,
+            preferred_platform: settings.preferred_platform,
+            cache_max_mb: settings.cache_max_mb,
+            active_stream: None,
+            stream_source_label: String::new(),
+            loudness_map,
+            cache_stats: (0, 0),
+            lyrics_track_id: None,
+            lyrics_lines: Vec::new(),
+            lyrics_loading: false,
+            lyrics_error: None,
+            lyrics_scroll: SmoothScroll::new(),
+            last_scrolled_lyric: None,
+            prev_active_lyric: None,
+            home_scroll: SmoothScroll::new(),
+            search_scroll: SmoothScroll::new(),
+            library_scroll: SmoothScroll::new(),
+            queue_scroll: SmoothScroll::new(),
+            settings_scroll: SmoothScroll::new(),
+            reduced_motion: motion::system_reduced_motion(),
+            ticker_wake: Arc::new(tokio::sync::Notify::new()),
+            queue_spring: Spring1D::critically_damped(0.0, 0.26),
+            now_playing_spring: Spring1D::critically_damped(0.0, 0.28),
+            hover: HoverMap::new(),
+            last_frame_at: Instant::now(),
+            was_animating: false,
+            page_anim_gen: 0,
+            track_anim_gen: 0,
+            lyric_anim_gen: 0,
+            play_state_gen: 0,
+            like_anim_gen: 0,
+            last_liked_track_id: None,
+            dragging_seek: false,
+            seek_preview_ms: None,
+            dragging_vol: false,
+            logo_image,
+            cover_cache: HashMap::new(),
+            cover_blurred: HashMap::new(),
+            cover_loaded_at: HashMap::new(),
+            cover_loading: HashSet::new(),
+            cover_failed: HashMap::new(),
+            cover_ambient: HashMap::new(),
+            accent_rgb: DEFAULT_ACCENT,
+            target_accent_rgb: DEFAULT_ACCENT,
+            backdrop_rgb: DEFAULT_BACKDROP,
+            target_backdrop_rgb: DEFAULT_BACKDROP,
+            seek_bar_bounds: Rc::new(Cell::new(None)),
+            vol_bar_bounds: Rc::new(Cell::new(None)),
+            lan,
+            lan_peers: Vec::new(),
+            lan_remote_states: HashMap::new(),
+            lan_is_local_slave: false,
+            lan_last_local_claim_at: None,
+            lan_pending_seek: None,
+            lan_last_sent_sig: None,
+            lan_last_sent_pos_ms: 0,
+            lan_last_sent_at: Instant::now(),
+        };
+
+        app.start_ticker(cx);
+        app.start_lan_listener(lan_rx, cx);
+        if app.logged_in {
+            app.load_initial_data(cx);
+        }
+        app
+    }
+
+    pub fn wake_ticker(&self) {
+        self.ticker_wake.notify_one();
+    }
+
+    pub(super) fn set_playback_state(&mut self, playing: bool, buffering: bool) {
+        if self.is_playing != playing || self.is_buffering != buffering {
+            self.is_playing = playing;
+            self.is_buffering = buffering;
+            self.play_state_gen = self.play_state_gen.wrapping_add(1);
+            self.wake_ticker();
+        }
+    }
+
+    pub fn set_hover(
+        &mut self,
+        key: u64,
+        hovered: bool,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.hover.set(key, hovered, self.reduced_motion) {
+            cx.notify();
+        }
+    }
+
+    pub fn hover_val(&self, key: u64) -> f32 {
+        self.hover.get(key)
+    }
+
+    fn has_active_animations(&self) -> bool {
+        let d_acc = (self.accent_rgb[0] - self.target_accent_rgb[0]).abs()
+            + (self.accent_rgb[1] - self.target_accent_rgb[1]).abs()
+            + (self.accent_rgb[2] - self.target_accent_rgb[2]).abs();
+        d_acc > 0.002
+            || self.queue_spring.is_active()
+            || self.now_playing_spring.is_active()
+            || self.hover.is_active()
+            || self.home_scroll.is_animating()
+            || self.search_scroll.is_animating()
+            || self.library_scroll.is_animating()
+            || self.queue_scroll.is_animating()
+            || self.lyrics_scroll.is_animating()
+            || self.settings_scroll.is_animating()
+    }
+
+    /// Runs strictly at the monitor's native VSync refresh rate (60Hz / 144Hz / 180Hz / 240Hz)
+    /// via `window.on_next_frame()`, consuming 0 frames when idle.
+    fn step_frame_animations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.has_active_animations() {
+            self.was_animating = false;
+            return;
+        }
+        let now = Instant::now();
+        let dt = if self.was_animating {
+            now.duration_since(self.last_frame_at)
+                .as_secs_f32()
+                .clamp(0.001, 0.033)
+        } else {
+            // Fresh animation kick-off: small initial step so 180Hz starts smoothly
+            1.0 / 180.0
+        };
+        self.last_frame_at = now;
+
+        // Ambient accent & backdrop interpolation
+        let d_acc = (self.accent_rgb[0] - self.target_accent_rgb[0]).abs()
+            + (self.accent_rgb[1] - self.target_accent_rgb[1]).abs()
+            + (self.accent_rgb[2] - self.target_accent_rgb[2]).abs();
+        if d_acc > 0.002 {
+            let t = (1.0 - (-dt * 7.5).exp()).clamp(0.01, 0.35);
+            self.accent_rgb = theme::blend_rgb(self.accent_rgb, self.target_accent_rgb, t);
+            self.backdrop_rgb = theme::blend_rgb(self.backdrop_rgb, self.target_backdrop_rgb, t);
+            let rem = (self.accent_rgb[0] - self.target_accent_rgb[0]).abs()
+                + (self.accent_rgb[1] - self.target_accent_rgb[1]).abs()
+                + (self.accent_rgb[2] - self.target_accent_rgb[2]).abs();
+            if rem <= 0.002 {
+                self.accent_rgb = self.target_accent_rgb;
+                self.backdrop_rgb = self.target_backdrop_rgb;
+            }
+        }
+
+        // Critically damped overlay springs
+        if self.queue_spring.is_active() {
+            self.queue_spring.step(dt, self.reduced_motion);
+        }
+        if self.now_playing_spring.is_active() {
+            self.now_playing_spring.step(dt, self.reduced_motion);
+        }
+
+        // Smooth hover highlights across all interactive elements
+        self.hover.step(dt, self.reduced_motion);
+
+        // Native-refresh inertia scrolling
+        self.home_scroll.tick(dt);
+        self.search_scroll.tick(dt);
+        self.library_scroll.tick(dt);
+        self.queue_scroll.tick(dt);
+        self.lyrics_scroll.tick(dt);
+        self.settings_scroll.tick(dt);
+
+        if self.has_active_animations() {
+            self.was_animating = true;
+            let entity = cx.entity().downgrade();
+            window.on_next_frame(move |_, cx| {
+                let _ = entity.update(cx, |_, cx| cx.notify());
+            });
+        } else {
+            self.was_animating = false;
+        }
+    }
+
+    fn start_ticker(&self, cx: &mut Context<Self>) {
+        let wake = self.ticker_wake.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(playing) =
+                    this.read_with(cx, |app, _| app.is_playing && !app.is_buffering)
+                else {
+                    break;
+                };
+
+                if playing {
+                    let notify = wake.clone();
+                    runtime::run_tokio(async move {
+                        tokio::select! {
+                            _ = tokio::time::sleep(Duration::from_millis(120)) => {}
+                            _ = notify.notified() => {}
+                        }
+                    })
+                    .await;
+                } else {
+                    let notify = wake.clone();
+                    runtime::run_tokio(async move {
+                        notify.notified().await;
+                    })
+                    .await;
+                }
+
+                let keep_going = this.update(cx, |app, cx| {
+                    let mut changed = false;
+
+                    if app.is_playing && !app.is_buffering {
+                        let pos = app.audio.position_ms();
+                        if pos != app.position_ms {
+                            app.position_ms = pos;
+                            changed = true;
+                        }
+                        if app.now_playing_open {
+                            if let Some(ix) = now_playing::active_lyric_index(app) {
+                                if app.last_scrolled_lyric != Some(ix) {
+                                    app.prev_active_lyric = app.last_scrolled_lyric;
+                                    app.last_scrolled_lyric = Some(ix);
+                                    app.lyric_anim_gen = app.lyric_anim_gen.wrapping_add(1);
+                                    if !app
+                                        .lyrics_scroll
+                                        .user_scrolled_recently(Duration::from_millis(3500))
+                                    {
+                                        app.lyrics_scroll
+                                            .scroll_to_center_item(ix, app.reduced_motion);
+                                    }
+                                    changed = true;
+                                }
+                            }
+                        }
+                        if app.audio.take_finished() {
+                            app.on_track_finished(cx);
+                            changed = true;
+                        }
+                        app.push_lan_state(false);
+                    }
+
+                    if changed {
+                        cx.notify();
+                    }
+                });
+                if keep_going.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn current_track(&self) -> Option<&Track> {
+        self.current_index.and_then(|i| self.queue.get(i))
+    }
+}
+
+impl Focusable for VasyanApp {
+    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for VasyanApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.step_frame_animations(window, cx);
+
+        if !self.logged_in {
+            return login::render(self, window, cx);
+        }
+
+        let viewport_w = f32::from(window.viewport_size().width);
+        let blurred_bg = self.current_blurred_cover();
+        let backdrop = theme::rgb_f32(
+            theme::blend_rgb(theme::BASE_BG_RGB, self.backdrop_rgb, 0.50),
+            1.0,
+        );
+        let np_bg_top = theme::rgb_f32(
+            theme::blend_rgb(theme::BASE_BG_RGB, self.backdrop_rgb, 0.62),
+            1.0,
+        );
+
+        let page_gen = self.page_anim_gen;
+        let page_el = if let Some(entry) = self.detail_stack.last() {
+            match entry.kind {
+                DetailKind::Artist => artist::render(self, entry, cx),
+                DetailKind::Album => album::render(self, entry, cx),
+            }
+        } else {
+            match self.page {
+                Page::Home => home::render(self, viewport_w, cx),
+                Page::Search => search_view::render(self, cx),
+                Page::Library => library_view::render(self, cx),
+                Page::Settings => settings::render(self, cx),
+            }
+        };
+        let base_page: AnyElement = if self.reduced_motion {
+            div()
+                .size_full()
+                .pl(px(84.0))
+                .pr_5()
+                .py_3()
+                .child(page_el)
+                .into_any_element()
+        } else {
+            div()
+                .size_full()
+                .pl(px(84.0))
+                .pr_5()
+                .py_3()
+                .child(page_el)
+                .with_animation(
+                    ("page-enter", page_gen),
+                    Animation::new(motion::DURATION_TAB).with_easing(motion::ease_out_strong),
+                    |el, delta| el.opacity(0.72 + 0.28 * delta),
+                )
+                .into_any_element()
+        };
+
+        let np_p = self.now_playing_spring.value.clamp(0.0, 1.0);
+        let show_now_playing = np_p > 0.005;
+        let np_top = if self.reduced_motion {
+            0.0
+        } else {
+            (1.0 - np_p) * 28.0
+        };
+
+        let q = self.queue_spring.value.clamp(0.0, 1.0);
+        let show_queue = q > 0.005;
+        let q_right = if self.reduced_motion {
+            8.0
+        } else {
+            8.0 - 340.0 * (1.0 - q)
+        };
+
+        let active_remote_for_render = self.active_lan_remote();
+
+        div()
+            .id("vasyan-root")
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::handle_key_down))
+            .on_mouse_move(cx.listener(Self::handle_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::handle_mouse_up))
+            .size_full()
+            .relative()
+            .bg(linear_gradient(
+                145.0,
+                linear_color_stop(backdrop, 0.0),
+                linear_color_stop(theme::base_bg(), 0.72),
+            ))
+            .font_family(FONT_FAMILY)
+            // Soft blurred ambient cover layer behind entire workspace
+            .when_some(blurred_bg.clone(), |el, blur_img| {
+                el.child(
+                    img(blur_img)
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Cover)
+                        .opacity(0.18),
+                )
+            })
+            // Foreground app chrome
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .px_3()
+                    .pb_3()
+                    .flex()
+                    .flex_col()
+                    .gap_2p5()
+                    // Top window drag & controls bar flush with y=0 for reliable drag & double-click maximize
+                    .child(Titlebar::render(self, "titlebar-drag", window, cx))
+                    // Full-bleed center workspace: content sits directly on the ambient canvas,
+                    // while the Liquid Glass navigation pill floats cleanly on top at left
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .relative()
+                            .overflow_hidden()
+                            .child(base_page)
+                            .when(show_now_playing, |el| {
+                                el.child(
+                                    div()
+                                        .id("now-playing-overlay")
+                                        .occlude()
+                                        .absolute()
+                                        .left_0()
+                                        .right_0()
+                                        .top(px(np_top))
+                                        .h_full()
+                                        .rounded_2xl()
+                                        .overflow_hidden()
+                                        .bg(linear_gradient(
+                                            145.0,
+                                            linear_color_stop(np_bg_top, 0.0),
+                                            linear_color_stop(theme::base_bg(), 0.78),
+                                        ))
+                                        .when_some(blurred_bg.clone(), |ov, blur_img| {
+                                            ov.child(
+                                                img(blur_img)
+                                                    .absolute()
+                                                    .inset_0()
+                                                    .size_full()
+                                                    .object_fit(ObjectFit::Cover)
+                                                    .opacity(0.22),
+                                            )
+                                        })
+                                        .pl(px(88.0))
+                                        .pr_6()
+                                        .pt_6()
+                                        .pb(px(108.0))
+                                        .opacity(np_p)
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                                        .child(
+                                            div()
+                                                .relative()
+                                                .size_full()
+                                                .child(now_playing::render(self, viewport_w, cx)),
+                                        ),
+                                )
+                            })
+                            // Floating Liquid Glass navigation pill on top of canvas & overlays
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(8.0))
+                                    .left(px(8.0))
+                                    .child(sidebar::render(self, cx)),
+                            )
+                            .when(show_queue, |el| {
+                                el.child(
+                                    div()
+                                        .id("queue-overlay")
+                                        .occlude()
+                                        .absolute()
+                                        .top(px(8.0))
+                                        .bottom(px(102.0))
+                                        .right(px(q_right))
+                                        .w(px(320.0))
+                                        .opacity(q)
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                                        .child(queue_drawer::render(self, cx)),
+                                )
+                            })
+                            // Floating LAN Connect banner when music plays/pauses on a paired phone
+                            .when_some(active_remote_for_render, |el, remote| {
+                                el.child(lan_banner::render(self, remote, cx))
+                            })
+                            // Bottom floating Liquid Glass player bar (floats above content so GPU backdrop_blur blurs scrolling items)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(8.0))
+                                    .left(px(8.0))
+                                    .right(px(8.0))
+                                    .child(player_bar::render(self, cx)),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+}

@@ -1,0 +1,291 @@
+use super::decoder::{CountingSource, SymphoniaSource};
+use super::output::{format_boost_flags, AudioOutput, BOOST_DONE};
+use crate::logger;
+use rodio::{Sink, Source};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc};
+use std::thread;
+use std::time::Duration;
+enum AudioCmd {
+    StartTrack {
+        epoch: u64,
+        decoded: SymphoniaSource,
+        volume: f32,
+        base_pos_ms: u64,
+        all_loaded: bool,
+        reply: tokio::sync::oneshot::Sender<Result<(), String>>,
+    },
+    AppendChunk {
+        epoch: u64,
+        decoded: SymphoniaSource,
+    },
+    MarkAllLoaded {
+        epoch: u64,
+    },
+    Pause,
+    Resume,
+    Stop,
+    SetVolume(f32),
+}
+
+#[derive(Clone)]
+pub struct AudioEngine {
+    tx: mpsc::Sender<AudioCmd>,
+    epoch: Arc<AtomicU64>,
+    queued_len: Arc<AtomicUsize>,
+    position_ms: Arc<AtomicU64>,
+    all_loaded: Arc<AtomicBool>,
+    finished: Arc<AtomicBool>,
+}
+
+impl AudioEngine {
+    pub fn new() -> Self {
+        let (tx, rx) = mpsc::channel::<AudioCmd>();
+        let epoch = Arc::new(AtomicU64::new(0));
+        let queued_len = Arc::new(AtomicUsize::new(0));
+        let position_ms = Arc::new(AtomicU64::new(0));
+        let all_loaded = Arc::new(AtomicBool::new(false));
+        let finished = Arc::new(AtomicBool::new(false));
+
+        let queued_len_thread = Arc::clone(&queued_len);
+        let position_ms_thread = Arc::clone(&position_ms);
+        let all_loaded_thread = Arc::clone(&all_loaded);
+        let finished_thread = Arc::clone(&finished);
+
+        thread::spawn(move || {
+            let output = match AudioOutput::try_default() {
+                Ok(out) => out,
+                Err(e) => {
+                    logger::log("audio", format!("AudioOutput::try_default FAILED: {e}"));
+                    while let Ok(cmd) = rx.recv() {
+                        if let AudioCmd::StartTrack { reply, .. } = cmd {
+                            let _ = reply.send(Err(format!("Аудиоустройство недоступно: {e}")));
+                        }
+                    }
+                    return;
+                }
+            };
+            let mut boost_logged = false;
+            let mut sink: Option<Sink> = None;
+            let mut active_epoch: u64 = 0;
+            let mut base_pos_ms: u64 = 0;
+            let played_samples = Arc::new(AtomicU64::new(0));
+            let mut active_sample_rate: u32 = 44_100;
+            let mut active_channels: u16 = 2;
+
+            loop {
+                let is_idle = sink.as_ref().map_or(true, |s| s.is_paused());
+                let recv_res = if is_idle {
+                    rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+                } else {
+                    rx.recv_timeout(Duration::from_millis(200))
+                };
+                match recv_res {
+                    Ok(cmd) => match cmd {
+                        AudioCmd::StartTrack {
+                            epoch,
+                            decoded,
+                            volume,
+                            base_pos_ms: start_base_ms,
+                            all_loaded: start_all_loaded,
+                            reply,
+                        } => {
+                            if let Some(old) = sink.take() {
+                                old.stop();
+                            }
+                            active_epoch = epoch;
+                            base_pos_ms = start_base_ms;
+                            played_samples.store(0, Ordering::Relaxed);
+                            active_sample_rate = decoded.sample_rate().max(1);
+                            active_channels = decoded.channels().max(1);
+                            position_ms_thread.store(base_pos_ms, Ordering::Relaxed);
+                            all_loaded_thread.store(start_all_loaded, Ordering::Relaxed);
+                            finished_thread.store(false, Ordering::SeqCst);
+
+                            let new_sink = output.new_sink();
+                            new_sink.set_volume(volume.clamp(0.0, 1.0));
+                            let counting =
+                                CountingSource::new(decoded, Arc::clone(&played_samples));
+                            new_sink.append(counting);
+                            new_sink.play();
+                            queued_len_thread.store(new_sink.len(), Ordering::Relaxed);
+                            logger::log(
+                                "audio",
+                                format!(
+                                    "Sink playing epoch={epoch} vol={:.3} base={}ms rate={}Hz ch={} queue={}",
+                                    volume,
+                                    base_pos_ms,
+                                    active_sample_rate,
+                                    active_channels,
+                                    new_sink.len()
+                                ),
+                            );
+                            sink = Some(new_sink);
+                            let _ = reply.send(Ok(()));
+                        }
+                        AudioCmd::AppendChunk { epoch, decoded } => {
+                            if epoch != active_epoch {
+                                continue;
+                            }
+                            if let Some(ref s) = sink {
+                                let counting =
+                                    CountingSource::new(decoded, Arc::clone(&played_samples));
+                                s.append(counting);
+                                queued_len_thread.store(s.len(), Ordering::Relaxed);
+                            }
+                        }
+                        AudioCmd::MarkAllLoaded { epoch } => {
+                            if epoch == active_epoch {
+                                all_loaded_thread.store(true, Ordering::Relaxed);
+                            }
+                        }
+                        AudioCmd::Pause => {
+                            if let Some(ref s) = sink {
+                                s.pause();
+                            }
+                        }
+                        AudioCmd::Resume => {
+                            if let Some(ref s) = sink {
+                                s.play();
+                            }
+                        }
+                        AudioCmd::Stop => {
+                            active_epoch = 0;
+                            base_pos_ms = 0;
+                            played_samples.store(0, Ordering::Relaxed);
+                            position_ms_thread.store(0, Ordering::Relaxed);
+                            all_loaded_thread.store(false, Ordering::Relaxed);
+                            finished_thread.store(false, Ordering::SeqCst);
+                            queued_len_thread.store(0, Ordering::Relaxed);
+                            if let Some(old) = sink.take() {
+                                old.stop();
+                            }
+                        }
+                        AudioCmd::SetVolume(vol) => {
+                            if let Some(ref s) = sink {
+                                s.set_volume(vol.clamp(0.0, 1.0));
+                            }
+                        }
+                    },
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+
+                if !boost_logged {
+                    let flags = output.boost_flags.load(Ordering::Acquire);
+                    if flags & BOOST_DONE != 0 {
+                        logger::log(
+                            "audio",
+                            format!("WASAPI render thread priority: {}", format_boost_flags(flags)),
+                        );
+                        boost_logged = true;
+                    }
+                }
+
+                if let Some(ref s) = sink {
+                    queued_len_thread.store(s.len(), Ordering::Relaxed);
+                    let samples = played_samples.load(Ordering::Relaxed);
+                    let denom = (active_sample_rate as u128) * (active_channels as u128);
+                    let elapsed_ms = if denom > 0 {
+                        ((samples as u128 * 1000) / denom) as u64
+                    } else {
+                        0
+                    };
+                    position_ms_thread
+                        .store(base_pos_ms.saturating_add(elapsed_ms), Ordering::Relaxed);
+                    if active_epoch != 0
+                        && all_loaded_thread.load(Ordering::Relaxed)
+                        && s.empty()
+                        && !s.is_paused()
+                    {
+                        finished_thread.store(true, Ordering::SeqCst);
+                        active_epoch = 0;
+                    }
+                } else {
+                    queued_len_thread.store(0, Ordering::Relaxed);
+                }
+            }
+        });
+
+        Self {
+            tx,
+            epoch,
+            queued_len,
+            position_ms,
+            all_loaded,
+            finished,
+        }
+    }
+
+    pub fn queued_len(&self) -> usize {
+        self.queued_len.load(Ordering::Relaxed)
+    }
+
+    pub fn position_ms(&self) -> u64 {
+        self.position_ms.load(Ordering::Relaxed)
+    }
+
+    pub fn take_finished(&self) -> bool {
+        self.finished.swap(false, Ordering::SeqCst)
+    }
+
+    pub fn mark_all_loaded(&self, epoch: u64) {
+        let _ = self.tx.send(AudioCmd::MarkAllLoaded { epoch });
+    }
+
+    pub fn next_epoch(&self) -> u64 {
+        self.finished.store(false, Ordering::SeqCst);
+        self.all_loaded.store(false, Ordering::Relaxed);
+        self.epoch.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub fn current_epoch(&self) -> u64 {
+        self.epoch.load(Ordering::SeqCst)
+    }
+
+    pub async fn start_with_decoded(
+        &self,
+        epoch: u64,
+        decoded: SymphoniaSource,
+        volume: f32,
+        base_pos_ms: u64,
+        all_loaded: bool,
+    ) -> Result<(), String> {
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        self.tx
+            .send(AudioCmd::StartTrack {
+                epoch,
+                decoded,
+                volume,
+                base_pos_ms,
+                all_loaded,
+                reply: reply_tx,
+            })
+            .map_err(|_| "Аудиопоток остановлен".to_string())?;
+        tokio::time::timeout(Duration::from_secs(5), reply_rx)
+            .await
+            .map_err(|_| "Таймаут запуска аудиопотока".to_string())?
+            .map_err(|_| "Аудиопоток остановлен".to_string())?
+    }
+
+    pub fn append_decoded(&self, epoch: u64, decoded: SymphoniaSource) {
+        let _ = self.tx.send(AudioCmd::AppendChunk { epoch, decoded });
+    }
+
+    pub fn pause(&self) {
+        let _ = self.tx.send(AudioCmd::Pause);
+    }
+
+    pub fn resume(&self) {
+        let _ = self.tx.send(AudioCmd::Resume);
+    }
+
+    pub fn stop(&self) {
+        let _ = self.epoch.fetch_add(1, Ordering::SeqCst);
+        let _ = self.tx.send(AudioCmd::Stop);
+    }
+
+    pub fn set_volume(&self, volume: f32) {
+        let _ = self.tx.send(AudioCmd::SetVolume(volume));
+    }
+}
