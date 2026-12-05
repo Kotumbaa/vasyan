@@ -6,6 +6,7 @@ use crate::views::button::{ButtonSize, ButtonVariant, GlassButton};
 use crate::views::components::{self, TrackClickAction};
 use crate::views::feedback::{AlertBanner, HeaderSize, SectionHeader, StatusMessage};
 use crate::views::media_card::MediaCard;
+use crate::views::scroll_area::smooth_scroll_container;
 use crate::views::surface::GlassSurface;
 use gpui::{
     AnyElement, Context, div, img, linear_color_stop, linear_gradient, prelude::*, px,
@@ -305,16 +306,8 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
 
     let popular_section = GlassSurface::liquid(28.0).w_full().render(app, popular_inner);
 
-    div()
-        .id("home-scroll")
-        .track_scroll(&app.home_scroll.handle)
-        .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
-            cx.stop_propagation();
-            this.home_scroll.on_wheel(ev, this.reduced_motion);
-            cx.notify();
-        }))
+    smooth_scroll_container("home-scroll", &app.home_scroll, |this| &mut this.home_scroll, cx)
         .size_full()
-        .overflow_y_scroll()
         .pr_2()
         .font_family(FONT_FAMILY)
         .child(

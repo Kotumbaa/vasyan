@@ -5,8 +5,8 @@ use crate::theme::{self, FONT_FAMILY};
 use crate::views::button::GlassButton;
 use crate::views::components::{self, TrackClickAction};
 use crate::views::feedback::StatusMessage;
-use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, uniform_list};
-use std::ops::Range;
+use crate::views::scroll_area::smooth_scroll_container;
+use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let tabs = div()
@@ -48,40 +48,16 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 el.child(StatusMessage::muted("Пока нет понравившихся треков"))
             })
             .when(!app.liked_tracks.is_empty(), |el| {
-                el.child(
-                    uniform_list(
-                        "lib-liked-scroll",
-                        app.liked_tracks.len(),
-                        cx.processor(|this, range: Range<usize>, _window, cx| {
-                            let accent = theme::rgb_f32(this.accent_rgb, 1.0);
-                            range
-                                .filter_map(|idx| {
-                                    this.liked_tracks.get(idx).map(|track| {
-                                        div().w_full().pb(px(4.0)).child(
-                                            components::render_track_row(
-                                                this,
-                                                track,
-                                                format!("liked-{idx}"),
-                                                TrackClickAction::PlayLiked(idx),
-                                                accent,
-                                                cx,
-                                            ),
-                                        )
-                                    })
-                                })
-                                .collect::<Vec<_>>()
-                        }),
-                    )
-                    .track_scroll(app.library_scroll.uniform.clone())
-                    .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
-                        cx.stop_propagation();
-                        this.library_scroll.on_wheel(ev, this.reduced_motion);
-                        cx.notify();
-                    }))
-                    .size_full()
-                    .pr_2()
-                    .pb(px(112.0)),
-                )
+                el.child(components::virtual_track_list(
+                    "lib-liked-scroll",
+                    app.liked_tracks.len(),
+                    &app.library_scroll,
+                    |this| &mut this.library_scroll,
+                    |this| &this.liked_tracks,
+                    "liked",
+                    TrackClickAction::PlayLiked,
+                    cx,
+                ))
             })
             .into_any_element(),
         LibraryTab::Playlists => {
@@ -125,56 +101,29 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 el.child(StatusMessage::loading("Загрузка треков плейлиста..."))
                             })
                             .when(!app.playlist_tracks.is_empty(), |el| {
-                                el.child(
-                                    uniform_list(
-                                        "pl-tracks-scroll",
-                                        app.playlist_tracks.len(),
-                                        cx.processor(|this, range: Range<usize>, _window, cx| {
-                                            let accent = theme::rgb_f32(this.accent_rgb, 1.0);
-                                            range
-                                                .filter_map(|idx| {
-                                                    this.playlist_tracks.get(idx).map(|track| {
-                                                        div().w_full().pb(px(4.0)).child(
-                                                            components::render_track_row(
-                                                                this,
-                                                                track,
-                                                                format!("pl-track-{idx}"),
-                                                                TrackClickAction::PlayPlaylist(idx),
-                                                                accent,
-                                                                cx,
-                                                            ),
-                                                        )
-                                                    })
-                                                })
-                                                .collect::<Vec<_>>()
-                                        }),
-                                    )
-                                    .track_scroll(app.library_scroll.uniform.clone())
-                                    .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
-                                        cx.stop_propagation();
-                                        this.library_scroll.on_wheel(ev, this.reduced_motion);
-                                        cx.notify();
-                                    }))
-                                    .size_full()
-                                    .pr_2()
-                                    .pb(px(112.0)),
-                                )
+                                el.child(components::virtual_track_list(
+                                    "pl-tracks-scroll",
+                                    app.playlist_tracks.len(),
+                                    &app.library_scroll,
+                                    |this| &mut this.library_scroll,
+                                    |this| &this.playlist_tracks,
+                                    "pl-track",
+                                    TrackClickAction::PlayPlaylist,
+                                    cx,
+                                ))
                             }),
                     )
                     .into_any_element()
             } else {
-                div()
-                    .id("lib-playlists-scroll")
-                    .track_scroll(&app.library_scroll.handle)
-                    .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
-                        cx.stop_propagation();
-                        this.library_scroll.on_wheel(ev, this.reduced_motion);
-                        cx.notify();
-                    }))
-                    .flex_1()
-                    .w_full()
-                    .overflow_y_scroll()
-                    .pr_2()
+                smooth_scroll_container(
+                    "lib-playlists-scroll",
+                    &app.library_scroll,
+                    |this| &mut this.library_scroll,
+                    cx,
+                )
+                .flex_1()
+                .w_full()
+                .pr_2()
                     .pb(px(112.0))
                     .flex()
                     .flex_col()

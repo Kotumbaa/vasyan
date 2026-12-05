@@ -13,6 +13,7 @@ pub mod media_card;
 pub mod now_playing;
 pub mod player_bar;
 pub mod queue_drawer;
+pub mod scroll_area;
 pub mod search;
 pub mod settings;
 pub mod sidebar;

@@ -1,12 +1,14 @@
 use crate::app::VasyanApp;
 use crate::icons;
 use crate::motion;
+use crate::smooth_scroll::SmoothScroll;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::icon_button::IconButton;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, Hsla, MouseButton, ObjectFit, RenderImage,
-    SharedString, div, img, prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, Context, ElementId, Hsla, MouseButton, ObjectFit,
+    RenderImage, SharedString, UniformList, div, img, prelude::*, px, uniform_list,
 };
+use std::ops::Range;
 use std::sync::Arc;
 use vasyan_core::models::Track;
 
@@ -300,4 +302,54 @@ pub fn render_track_row(
                 }),
         )
         .into_any_element()
+}
+
+/// Shared virtualized track list backed by `gpui::uniform_list` and `SmoothScroll`.
+pub fn virtual_track_list<S, T, A>(
+    id: impl Into<ElementId>,
+    item_count: usize,
+    scroll: &SmoothScroll,
+    get_scroll: S,
+    get_tracks: T,
+    row_prefix: &'static str,
+    make_action: A,
+    cx: &Context<VasyanApp>,
+) -> UniformList
+where
+    S: Fn(&mut VasyanApp) -> &mut SmoothScroll + Copy + 'static,
+    T: Fn(&VasyanApp) -> &[Track] + Copy + 'static,
+    A: Fn(usize) -> TrackClickAction + Copy + 'static,
+{
+    uniform_list(
+        id,
+        item_count,
+        cx.processor(move |this, range: Range<usize>, _window, cx| {
+            let accent = theme::rgb_f32(this.accent_rgb, 1.0);
+            let tracks = get_tracks(this);
+            range
+                .filter_map(|idx| {
+                    tracks.get(idx).map(|track| {
+                        div().w_full().pb(px(4.0)).child(render_track_row(
+                            this,
+                            track,
+                            format!("{row_prefix}-{idx}"),
+                            make_action(idx),
+                            accent,
+                            cx,
+                        ))
+                    })
+                })
+                .collect::<Vec<_>>()
+        }),
+    )
+    .track_scroll(scroll.uniform.clone())
+    .on_scroll_wheel(cx.listener(move |this, ev, _, cx| {
+        cx.stop_propagation();
+        let reduced = this.reduced_motion;
+        get_scroll(this).on_wheel(ev, reduced);
+        cx.notify();
+    }))
+    .size_full()
+    .pr_2()
+    .pb(px(112.0))
 }

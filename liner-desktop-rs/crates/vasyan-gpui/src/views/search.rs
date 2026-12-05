@@ -5,6 +5,7 @@ use crate::views::button::{ButtonVariant, GlassButton};
 use crate::views::components::{self, TrackClickAction};
 use crate::views::feedback::{AlertBanner, HeaderSize, SectionHeader, StatusMessage};
 use crate::views::media_card::MediaCard;
+use crate::views::scroll_area::smooth_scroll_container;
 use crate::views::surface::GlassSurface;
 use gpui::{AnyElement, Context, div, prelude::*, px};
 
@@ -50,18 +51,15 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 ),
         )
         .child(
-            div()
-                .id("search-scroll")
-                .track_scroll(&app.search_scroll.handle)
-                .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
-                    cx.stop_propagation();
-                    this.search_scroll.on_wheel(ev, this.reduced_motion);
-                    cx.notify();
-                }))
-                .flex_1()
-                .w_full()
-                .overflow_y_scroll()
-                .pr_2()
+            smooth_scroll_container(
+                "search-scroll",
+                &app.search_scroll,
+                |this| &mut this.search_scroll,
+                cx,
+            )
+            .flex_1()
+            .w_full()
+            .pr_2()
                 .pb(px(112.0))
                 .flex()
                 .flex_col()

@@ -5,6 +5,7 @@ use crate::theme::{self, FONT_FAMILY};
 use crate::views::badge::Badge;
 use crate::views::components;
 use crate::views::icon_button::{IconButton, IconButtonVariant};
+use crate::views::scroll_area::smooth_scroll_container;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, BoxShadow, Context, SharedString, div, point,
     prelude::*, px,
@@ -255,20 +256,17 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                         .flex_col()
                         .gap_3()
                         .child(
-                            div()
-                                .id("lyrics-scroll")
-                                .track_scroll(&app.lyrics_scroll.handle)
-                                .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
-                                    cx.stop_propagation();
-                                    this.lyrics_scroll.on_wheel(ev, this.reduced_motion);
-                                    cx.notify();
-                                }))
-                                .flex_1()
-                                .min_h_0()
-                                .min_w_0()
-                                .w_full()
-                                .overflow_y_scroll()
-                                .pr_3()
+                            smooth_scroll_container(
+                                "lyrics-scroll",
+                                &app.lyrics_scroll,
+                                |this| &mut this.lyrics_scroll,
+                                cx,
+                            )
+                            .flex_1()
+                            .min_h_0()
+                            .min_w_0()
+                            .w_full()
+                            .pr_3()
                                 .flex()
                                 .flex_col()
                                 .gap_2p5()

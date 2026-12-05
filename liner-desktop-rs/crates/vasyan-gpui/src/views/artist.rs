@@ -7,6 +7,7 @@ use crate::views::button::{ButtonSize, ButtonVariant, GlassButton};
 use crate::views::components::{self, TrackClickAction};
 use crate::views::feedback::{HeaderSize, SectionHeader};
 use crate::views::media_card::MediaCard;
+use crate::views::scroll_area::smooth_scroll_container;
 use crate::views::surface::GlassSurface;
 use gpui::{AnyElement, BoxShadow, Context, div, point, prelude::*, px};
 use vasyan_core::models::ArtistDetails;
@@ -72,17 +73,14 @@ pub fn render(app: &VasyanApp, entry: &DetailPageEntry, cx: &Context<VasyanApp>)
             .into_any_element()
     };
 
-    div()
-        .id("artist-scroll")
-        .track_scroll(&app.detail_scroll.handle)
-        .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
-            cx.stop_propagation();
-            this.detail_scroll.on_wheel(ev, this.reduced_motion);
-            cx.notify();
-        }))
-        .size_full()
-        .overflow_y_scroll()
-        .pr_2()
+    smooth_scroll_container(
+        "artist-scroll",
+        &app.detail_scroll,
+        |this| &mut this.detail_scroll,
+        cx,
+    )
+    .size_full()
+    .pr_2()
         .font_family(FONT_FAMILY)
         .child(
             div()

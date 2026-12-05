@@ -4,6 +4,7 @@ use crate::theme::{self, FONT_FAMILY};
 use crate::views::button::{ButtonSize, ButtonVariant, GlassButton};
 use crate::views::components::{self, TrackClickAction};
 use crate::views::feedback::StatusMessage;
+use crate::views::scroll_area::smooth_scroll_container;
 use crate::views::surface::GlassSurface;
 use gpui::{AnyElement, BoxShadow, Context, SharedString, div, point, prelude::*, px};
 use vasyan_core::models::AlbumDetails;
@@ -69,17 +70,14 @@ pub fn render(app: &VasyanApp, entry: &DetailPageEntry, cx: &Context<VasyanApp>)
             .into_any_element()
     };
 
-    div()
-        .id("album-scroll")
-        .track_scroll(&app.detail_scroll.handle)
-        .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
-            cx.stop_propagation();
-            this.detail_scroll.on_wheel(ev, this.reduced_motion);
-            cx.notify();
-        }))
-        .size_full()
-        .overflow_y_scroll()
-        .pr_2()
+    smooth_scroll_container(
+        "album-scroll",
+        &app.detail_scroll,
+        |this| &mut this.detail_scroll,
+        cx,
+    )
+    .size_full()
+    .pr_2()
         .font_family(FONT_FAMILY)
         .child(
             div()

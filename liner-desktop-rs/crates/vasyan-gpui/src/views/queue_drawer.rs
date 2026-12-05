@@ -5,6 +5,7 @@ use crate::theme::{self, FONT_FAMILY};
 use crate::views::components;
 use crate::views::feedback::StatusMessage;
 use crate::views::icon_button::{IconButton, IconButtonVariant};
+use crate::views::scroll_area::smooth_scroll_container;
 use crate::views::surface::GlassSurface;
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 use vasyan_core::models::Track;
@@ -56,19 +57,16 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         ),
                 )
                 .child(
-                    div()
-                        .id("queue-scroll")
-                        .track_scroll(&app.queue_scroll.handle)
-                        .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
-                            cx.stop_propagation();
-                            this.queue_scroll.on_wheel(ev, this.reduced_motion);
-                            cx.notify();
-                        }))
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .overflow_y_scroll()
-                        .pr_1()
+                    smooth_scroll_container(
+                        "queue-scroll",
+                        &app.queue_scroll,
+                        |this| &mut this.queue_scroll,
+                        cx,
+                    )
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .pr_1()
                         .flex()
                         .flex_col()
                         .gap_1()

@@ -2,6 +2,7 @@ use crate::app::VasyanApp;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::badge::StatusDot;
 use crate::views::button::GlassButton;
+use crate::views::scroll_area::smooth_scroll_container;
 use crate::views::surface::GlassSurface;
 use gpui::{AnyElement, Context, div, prelude::*, px};
 
@@ -9,17 +10,14 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let (cache_count, cache_bytes) = app.cache_stats;
     let cache_mb = cache_bytes as f64 / (1024.0 * 1024.0);
 
-    div()
-        .id("settings-scroll")
-        .track_scroll(&app.settings_scroll.handle)
-        .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
-            cx.stop_propagation();
-            this.settings_scroll.on_wheel(ev, this.reduced_motion);
-            cx.notify();
-        }))
-        .size_full()
-        .overflow_y_scroll()
-        .pr_2()
+    smooth_scroll_container(
+        "settings-scroll",
+        &app.settings_scroll,
+        |this| &mut this.settings_scroll,
+        cx,
+    )
+    .size_full()
+    .pr_2()
         .font_family(FONT_FAMILY)
         .child(
             div()
