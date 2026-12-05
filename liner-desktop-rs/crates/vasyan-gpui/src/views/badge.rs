@@ -2,32 +2,41 @@
 
 use crate::icons;
 use crate::theme;
-use gpui::{AnyElement, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, SharedString, div, linear_color_stop, linear_gradient, prelude::*, px};
 
 pub struct Badge;
 
 impl Badge {
-    /// Компактный бейдж источника потока (`SC` / `YT` / `CACHE`).
+    /// Компактный бейдж источника потока (`SC` / `YT` / `CACHE`) в стиле Liquid Glass.
     pub fn source(label: impl Into<SharedString>, pill: bool) -> AnyElement {
         div()
-            .when(pill, |el| el.px_2p5().py_1().rounded_full().bg(theme::hex_alpha(0xFFFFFF, 0.10)))
-            .when(!pill, |el| {
-                el.px_1p5()
-                    .rounded_md()
-                    .bg(theme::surface_elevated(0.85))
-            })
+            .when(pill, |el| el.px_2p5().py_1())
+            .when(!pill, |el| el.px_2().py(px(1.5)))
+            .rounded_full()
+            .relative()
+            .overflow_hidden()
+            .bg(theme::hex_alpha(0xFFFFFF, if pill { 0.10 } else { 0.08 }))
+            .border_1()
+            .border_color(theme::hex_alpha(0xFFFFFF, 0.12))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded_full()
+                    .bg(linear_gradient(
+                        180.0,
+                        linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.07), 0.0),
+                        linear_color_stop(theme::hex_alpha(0xFFFFFF, 0.0), 0.55),
+                    )),
+            )
             .text_xs()
             .font_family(theme::FONT_META)
             .font_weight(if pill {
                 gpui::FontWeight::SEMIBOLD
             } else {
-                gpui::FontWeight::NORMAL
+                gpui::FontWeight::MEDIUM
             })
-            .text_color(if pill {
-                theme::text_secondary()
-            } else {
-                theme::text_muted()
-            })
+            .text_color(theme::text_secondary())
             .child(label.into())
             .into_any_element()
     }
