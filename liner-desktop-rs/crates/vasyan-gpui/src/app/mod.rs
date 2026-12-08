@@ -483,6 +483,7 @@ impl VasyanApp {
             || self.queue_scroll.is_animating()
             || self.lyrics_scroll.is_animating()
             || self.settings_scroll.is_animating()
+            || self.detail_scroll.is_animating()
     }
 
     /// Runs strictly at the monitor's native VSync refresh rate (60Hz / 144Hz / 180Hz / 240Hz)
@@ -553,6 +554,7 @@ impl VasyanApp {
         self.queue_scroll.tick(dt);
         self.lyrics_scroll.tick(dt);
         self.settings_scroll.tick(dt);
+        self.detail_scroll.tick(dt);
 
         if self.has_active_animations() {
             self.was_animating = true;
