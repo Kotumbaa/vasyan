@@ -245,9 +245,9 @@ impl VasyanApp {
                 std::time::Instant::now() + std::time::Duration::from_secs(info.expires_in);
 
             loop {
-                runtime::run_tokio(tokio::time::sleep(std::time::Duration::from_secs(
-                    interval_secs,
-                )))
+                runtime::run_tokio(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
+                })
                 .await;
 
                 let active = this
