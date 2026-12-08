@@ -52,7 +52,7 @@ liner-desktop-rs\
 │       ├── innertube.rs          # Прямой YouTube Innertube (TVHTML5 OAuth при входе → VISIONOS → ANDROID_VR → IOS), sw.js_data visitorData, 1MB probe
 │       ├── youtube_auth.rs       # YouTube TV OAuth 2.0 Device Code (динамический парсинг clientId/secret с youtube.com/tv, refresh в %APPDATA%\vasyan-rs\youtube_oauth.json)
 │       ├── audio\                # Модульный аудио-стек: decoder.rs (общий probe_audio_bytes + SymphoniaSource), loudness.rs (BS.1770), output.rs (WASAPI/cpal), engine.rs (AudioEngine, idle recv без 200ms поллинга), streaming.rs (4-поточный googlevideo + HLS)
-│       ├── cover.rs              # Платформо-независимая обработка обложек (160×160 скругление, 48×48 box-blur, RGB-акцент/фон)
+│       ├── cover.rs              # Платформо-независимая обработка обложек (320×320 CatmullRom + скругление, 48×48 box-blur, RGB-акцент/фон)
 │       ├── lan_connect.rs        # LAN Connect (UDP discovery 45788 + WebSocket 45789, совместим с Android)
 │       ├── models.rs             # Доменные модели треков/плейлистов/сессии/лирики
 │       ├── storage.rs            # Сессия/громкость/платформа (%APPDATA%\vasyan-rs) и кэш аудио (%LOCALAPPDATA%\vasyan-rs\cache)

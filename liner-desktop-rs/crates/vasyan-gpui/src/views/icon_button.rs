@@ -172,10 +172,8 @@ impl IconButton {
             .active(|s| s.opacity(0.75))
             .cursor_pointer()
             .flex()
-            .flex_col()
             .items_center()
             .justify_center()
-            .gap(px(2.0))
             .on_hover(cx.listener(move |this, hovered, window, cx| {
                 this.set_hover(hk, *hovered, window, cx);
             }))
@@ -190,14 +188,18 @@ impl IconButton {
             })
             .child(icon_el)
             .when_some(self.indicator_dot, |el, visible| {
-                el.child(
-                    div()
-                        .w(px(4.0))
-                        .h(px(4.0))
-                        .rounded_full()
-                        .bg(accent)
-                        .opacity(if visible { 1.0 } else { 0.0 }),
-                )
+                el.when(visible, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .bottom(px(3.0))
+                            .left(px((self.size - 4.0) * 0.5))
+                            .w(px(4.0))
+                            .h(px(4.0))
+                            .rounded_full()
+                            .bg(accent),
+                    )
+                })
             })
             .when(self.corner_dot, |el| {
                 el.child(

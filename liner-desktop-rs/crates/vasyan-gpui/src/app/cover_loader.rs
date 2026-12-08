@@ -10,9 +10,25 @@ use std::time::{Duration, Instant};
 use vasyan_core::cover::{process_cover_bytes, COVER_SIZE, SAMPLE_SIZE};
 use vasyan_core::models::Track;
 
-const MAX_COVER_CACHE: usize = 1000;
+const MAX_COVER_CACHE: usize = 600;
 const BG_PRELOAD_LIMIT: usize = MAX_COVER_CACHE - 64;
 const ACTIVE_LIST_COVER_LIMIT: usize = MAX_COVER_CACHE - 32;
+
+fn high_res_cover_url(url: &str) -> Option<String> {
+    if !(url.contains("googleusercontent.com/") || url.contains("ggpht.com/")) {
+        return None;
+    }
+    for pat in ["=w120-h120", "=w180-h180", "=w226-h226", "=s120", "=s180", "=s226"] {
+        if let Some(pos) = url.find(pat) {
+            let mut upgraded = String::with_capacity(url.len() + 8);
+            upgraded.push_str(&url[..pos]);
+            upgraded.push_str("=w544-h544");
+            upgraded.push_str(&url[pos + pat.len()..]);
+            return Some(upgraded);
+        }
+    }
+    None
+}
 
 impl VasyanApp {    pub fn cover_for_track(&self, track: &Track) -> Option<Arc<RenderImage>> {
         track
@@ -318,7 +334,14 @@ impl VasyanApp {    pub fn cover_for_track(&self, track: &Track) -> Option<Arc<R
             let api = self.api.clone();
             cx.spawn(async move |this, cx| {
                 let (u, processed) = runtime::run_tokio(async move {
-                    let data = match api.fetch_image_bytes(&url).await {
+                    let bytes_res = match high_res_cover_url(&url) {
+                        Some(hi) => match api.fetch_image_bytes(&hi).await {
+                            Ok(b) => Ok(b),
+                            Err(_) => api.fetch_image_bytes(&url).await,
+                        },
+                        None => api.fetch_image_bytes(&url).await,
+                    };
+                    let data = match bytes_res {
                         Ok(bytes) => tokio::task::spawn_blocking(move || process_cover_bytes(&bytes))
                             .await
                             .ok()

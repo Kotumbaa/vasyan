@@ -2,7 +2,7 @@ use image::imageops::FilterType;
 use image::{GenericImageView, RgbaImage};
 
 pub const SAMPLE_SIZE: u32 = 48;
-pub const COVER_SIZE: u32 = 160;
+pub const COVER_SIZE: u32 = 320;
 const BLUR_RADIUS: i32 = 8;
 
 #[derive(Debug, Clone)]
@@ -35,9 +35,9 @@ pub fn process_cover_bytes(bytes: &[u8]) -> Option<ProcessedCoverData> {
     let cropped = decoded.crop_imm(x0, y0, side, side);
 
     let mut cover_rgba = cropped
-        .resize_exact(COVER_SIZE, COVER_SIZE, FilterType::Triangle)
+        .resize_exact(COVER_SIZE, COVER_SIZE, FilterType::CatmullRom)
         .to_rgba8();
-    apply_rounded_corners(&mut cover_rgba, 18.0);
+    apply_rounded_corners(&mut cover_rgba, 36.0);
 
     let small_rgba = cropped
         .resize_exact(SAMPLE_SIZE, SAMPLE_SIZE, FilterType::Triangle)
