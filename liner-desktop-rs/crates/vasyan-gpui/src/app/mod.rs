@@ -219,6 +219,8 @@ pub struct VasyanApp {
     pub seek_preview_ms: Option<u64>,
     pub dragging_vol: bool,
 
+    pub logo_base_rgba: Option<Vec<u8>>,
+    pub logo_tint_rgb: [f32; 3],
     pub logo_image: Option<Arc<RenderImage>>,
     pub cover_cache: HashMap<String, Arc<RenderImage>>,
     pub cover_blurred: HashMap<String, Arc<RenderImage>>,
@@ -258,8 +260,11 @@ impl VasyanApp {
         let audio = AudioEngine::new();
         let loudness_map = storage::load_loudness_map();
 
-        let logo_image = build_rounded_rgba(LOGO_PNG, 96, 0.24)
-            .and_then(|rgba| theme::rgba_to_render_image(rgba, 96, 96));
+        let logo_base_rgba = build_rounded_rgba(LOGO_PNG, 96, 0.0);
+        let logo_tint_rgb = theme::DEFAULT_ACCENT;
+        let logo_image = logo_base_rgba
+            .as_deref()
+            .and_then(|rgba| theme::tint_grayscale_render_image(rgba, 96, 96, logo_tint_rgb));
 
         let weak_for_login = cx.entity().downgrade();
         let email_input = cx.new(|cx| SimpleInput::new(cx, "Email", false));
@@ -411,6 +416,8 @@ impl VasyanApp {
             dragging_seek: false,
             seek_preview_ms: None,
             dragging_vol: false,
+            logo_base_rgba,
+            logo_tint_rgb,
             logo_image,
             cover_cache: HashMap::new(),
             cover_blurred: HashMap::new(),
@@ -528,6 +535,22 @@ impl VasyanApp {
             if rem <= 0.002 {
                 self.accent_rgb = self.target_accent_rgb;
                 self.backdrop_rgb = self.target_backdrop_rgb;
+            }
+        }
+
+        let d_logo = (self.accent_rgb[0] - self.logo_tint_rgb[0]).abs()
+            + (self.accent_rgb[1] - self.logo_tint_rgb[1]).abs()
+            + (self.accent_rgb[2] - self.logo_tint_rgb[2]).abs();
+        if d_logo > 0.015 || (d_acc <= 0.002 && d_logo > 0.0005) {
+            if let Some(base) = self.logo_base_rgba.as_deref() {
+                if let Some(next_logo) =
+                    theme::tint_grayscale_render_image(base, 96, 96, self.accent_rgb)
+                {
+                    if let Some(old_logo) = self.logo_image.replace(next_logo) {
+                        let _ = window.drop_image(old_logo);
+                    }
+                    self.logo_tint_rgb = self.accent_rgb;
+                }
             }
         }
 

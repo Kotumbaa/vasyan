@@ -74,4 +74,31 @@ pub fn rgba_to_render_image(mut rgba: Vec<u8>, width: u32, height: u32) -> Optio
     Some(Arc::new(RenderImage::new(smallvec![Frame::new(buf)])))
 }
 
+/// Tints a grayscale RGBA image toward `accent_rgb` while preserving highlights and alpha.
+pub fn tint_grayscale_render_image(
+    base_rgba: &[u8],
+    width: u32,
+    height: u32,
+    accent_rgb: [f32; 3],
+) -> Option<Arc<RenderImage>> {
+    let max_c = accent_rgb[0].max(accent_rgb[1]).max(accent_rgb[2]).max(0.01);
+    let norm = [
+        (accent_rgb[0] / max_c).clamp(0.0, 1.0),
+        (accent_rgb[1] / max_c).clamp(0.0, 1.0),
+        (accent_rgb[2] / max_c).clamp(0.0, 1.0),
+    ];
+    let tint = blend_rgb([1.0, 1.0, 1.0], norm, 0.55);
+
+    let mut out = base_rgba.to_vec();
+    for px in out.chunks_exact_mut(4) {
+        if px[3] == 0 {
+            continue;
+        }
+        px[0] = ((px[0] as f32) * tint[0]).round().clamp(0.0, 255.0) as u8;
+        px[1] = ((px[1] as f32) * tint[1]).round().clamp(0.0, 255.0) as u8;
+        px[2] = ((px[2] as f32) * tint[2]).round().clamp(0.0, 255.0) as u8;
+    }
+    rgba_to_render_image(out, width, height)
+}
+
 pub use vasyan_core::models::format_duration;
