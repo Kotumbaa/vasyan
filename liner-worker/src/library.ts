@@ -97,6 +97,17 @@ function mapPlaylistRow(
   };
 }
 
+function resolveLikedAtIso(raw: unknown): string | null {
+  if (raw === undefined || raw === null || raw === "") {
+    return new Date().toISOString();
+  }
+  if (typeof raw !== "string") {
+    return null;
+  }
+  const ms = Date.parse(raw.trim());
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
 export async function handleLibraryRequest(reqCtx: RequestContext): Promise<Response | null> {
   const { request, env, url, requestId, user, userId } = reqCtx;
   const path = url.pathname;
@@ -163,11 +174,16 @@ export async function handleLibraryRequest(reqCtx: RequestContext): Promise<Resp
     if (!trackId) {
       return errorResponse(400, "Invalid track id.", requestId, "BAD_REQUEST");
     }
-    const body = await parseJsonBody<{ track?: Track | null; trackSnapshot?: Track | null }>(
-      request,
-    );
+    const body = await parseJsonBody<{
+      track?: Track | null;
+      trackSnapshot?: Track | null;
+      likedAt?: string | null;
+    }>(request);
+    const likedAtIso = resolveLikedAtIso(body?.likedAt);
+    if (!likedAtIso) {
+      return errorResponse(400, "Invalid likedAt timestamp.", requestId, "BAD_REQUEST");
+    }
     const snapshot = extractTrackFromBody(body, trackId);
-    const nowIso = new Date().toISOString();
 
     await env.DB.prepare(
       `INSERT INTO liked_tracks (user_id, track_id, track_snapshot, liked_at)
@@ -176,10 +192,62 @@ export async function handleLibraryRequest(reqCtx: RequestContext): Promise<Resp
          track_snapshot = excluded.track_snapshot,
          liked_at = excluded.liked_at`,
     )
-      .bind(userId, trackId, JSON.stringify(snapshot), nowIso)
+      .bind(userId, trackId, JSON.stringify(snapshot), likedAtIso)
       .run();
 
     return noContentResponse(requestId);
+  }
+
+  // POST /v1/me/library/tracks (bulk snapshot add, preserving array order by default)
+  if (method === "POST" && path === "/v1/me/library/tracks") {
+    const body = await parseJsonBody<{
+      tracks?: Track[];
+      preserveOrder?: boolean;
+    }>(request);
+    const tracks = Array.isArray(body?.tracks) ? body.tracks : [];
+    const preserveOrder = body?.preserveOrder !== false;
+
+    const upsertStmt = env.DB.prepare(
+      `INSERT INTO liked_tracks (user_id, track_id, track_snapshot, liked_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id, track_id) DO UPDATE SET
+         track_snapshot = excluded.track_snapshot,
+         liked_at = excluded.liked_at`,
+    );
+
+    const baseMs = Date.now();
+    const seenIds = new Set<string>();
+    const statements: D1PreparedStatement[] = [];
+    let rejected = 0;
+
+    for (const rawTrack of tracks) {
+      const trackId = typeof rawTrack?.id === "string" ? rawTrack.id.trim() : "";
+      if (!trackId || seenIds.has(trackId)) {
+        rejected++;
+        continue;
+      }
+      seenIds.add(trackId);
+      const track: Track = {
+        ...rawTrack,
+        id: trackId,
+        artists: Array.isArray(rawTrack.artists) ? rawTrack.artists : [],
+        durationMs: typeof rawTrack.durationMs === "number" ? rawTrack.durationMs : 0,
+      };
+      const offsetMs = preserveOrder ? -statements.length : statements.length;
+      const likedAtIso = new Date(baseMs + offsetMs).toISOString();
+      statements.push(
+        upsertStmt.bind(userId, trackId, JSON.stringify(track), likedAtIso),
+      );
+    }
+
+    if (statements.length > 0) {
+      const BATCH_CHUNK = 100;
+      for (let i = 0; i < statements.length; i += BATCH_CHUNK) {
+        await env.DB.batch(statements.slice(i, i + BATCH_CHUNK));
+      }
+    }
+
+    return jsonResponse({ added: statements.length, rejected }, requestId, 201);
   }
 
   // DELETE /v1/me/library/tracks/:id

@@ -34,6 +34,7 @@ liner-worker\
 - `AuthSession.expiresAt` всегда отдаётся в **миллисекундах** (`accessExpSec * 1000`) как в `issueSession`, так и в `/v1/auth/refresh`.
 - Валидация JSON и URL-параметров идёт через `readJsonObject`, `readOptionalString`, `readOptionalNullableString` и `safeDecodeURIComponent` (`src/http.ts`) — невалидный JSON или битый `%`-encoding возвращают `400 BAD_REQUEST` вместо `500`.
 - `GET /v1/me/playlists` агрегирует счётчики и до 4 обложек за 2 батч-запроса D1 (`LEFT JOIN` + `ROW_NUMBER() OVER (PARTITION BY ...)`), без N+1. Добавление/удаление треков в плейлист (`library.ts`) выполняется атомарно через `env.DB.batch()` (массовый импорт — чанками по 100).
+- **Лайки (`library.ts`):** `PUT /v1/me/library/tracks/:id` принимает опциональный `likedAt` (ISO-строка), а `POST /v1/me/library/tracks` (`{ tracks, preserveOrder = true }`) массово добавляет треки в `liked_tracks` чанками по 100, расставляя убывающие `liked_at` (`baseMs - i`), чтобы при `ORDER BY liked_at DESC` сохранялся исходный порядок плейлиста.
 
 ## SoundCloud Stream Relay (`streamProxy.ts`) и громкость
 - Прямые запросы YouTube с IP Cloudflare дают `LOGIN_REQUIRED`, поэтому воспроизведение резолвится через `/v1/stream/{resolve,play,play.m3u8,seg}` (SoundCloud progressive/HLS).
