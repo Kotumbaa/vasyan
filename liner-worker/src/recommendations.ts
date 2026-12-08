@@ -763,7 +763,7 @@ export async function buildMyWaveBatch(
        FROM liked_tracks
        WHERE user_id = ?
        ORDER BY liked_at DESC
-       LIMIT 60`,
+       LIMIT 200`,
     )
       .bind(userId)
       .all<LikedTrackRow>(),
@@ -772,7 +772,7 @@ export async function buildMyWaveBatch(
        FROM playback_history
        WHERE user_id = ?
        ORDER BY listened_at DESC
-       LIMIT 100`,
+       LIMIT 200`,
     )
       .bind(userId)
       .all<PlaybackHistoryRow>(),
@@ -813,9 +813,10 @@ export async function buildMyWaveBatch(
   }
 
   // Pick randomized weighted seeds from top personal pool
-  let seedPool = Array.from(seedMap.values())
-    .filter((s) => s.track.id && !s.track.id.startsWith("sp:") && !s.track.id.startsWith("sc:"))
-    .sort((a, b) => b.score - a.score);
+  const allScored = Array.from(seedMap.values()).sort((a, b) => b.score - a.score);
+  let seedPool = allScored.filter(
+    (s) => s.track.id && !s.track.id.startsWith("sp:") && !s.track.id.startsWith("sc:"),
+  );
 
   if (vibe === "favorite") {
     const likedSeeds = seedPool.filter((s) => likedIds.has(s.track.id));
@@ -824,6 +825,28 @@ export async function buildMyWaveBatch(
 
   const topSeeds = shuffleInPlace(seedPool.slice(0, 18)).slice(0, 3);
   const seedTrackIds = topSeeds.map((s) => s.track.id);
+
+  // If few direct YouTube seeds exist (e.g. mostly Spotify-imported likes), resolve 1-2 sp:/sc: seeds
+  if (seedTrackIds.length < 3) {
+    const externalPool = shuffleInPlace(
+      allScored
+        .filter((s) => s.track.id.startsWith("sp:") || s.track.id.startsWith("sc:"))
+        .slice(0, 30),
+    ).slice(0, 3 - seedTrackIds.length);
+    const resolvedExternal = await Promise.all(
+      externalPool.map((s) => {
+        const artist = s.track.artists[0]?.name || "";
+        return searchYouTubeSong(`${artist} ${s.track.title}`.trim());
+      }),
+    );
+    for (const t of resolvedExternal) {
+      if (t?.id && !seedTrackIds.includes(t.id)) {
+        seedTrackIds.push(t.id);
+        topSeeds.push({ track: t, score: 1.5, tags: [] });
+      }
+    }
+  }
+
   if (seedTrackIds.length === 0) {
     seedTrackIds.push(...shuffleInPlace([...FALLBACK_POPULAR_SEEDS]).slice(0, 2));
   }
@@ -899,18 +922,39 @@ export async function buildMyWaveBatch(
     for (const list of extraVibeRadios) list.forEach(addCandidate);
   }
 
-  // In "favorite" mode, blend in some non-excluded liked tracks as anchors
+  // In "favorite" mode, prioritize liked & frequently-played tracks (~75%) over radio discoveries
+  let items: Track[];
   if (vibe === "favorite") {
-    const likedPool = shuffleInPlace(
-      likedRows
-        .map((r) => parseTrackSnapshot(r.track_snapshot, r.track_id))
-        .filter((t) => t.id && !excludeSet.has(t.id)),
-    ).slice(0, 8);
-    for (const t of likedPool) addCandidate(t);
-  }
+    const familiarTracks = Array.from(seedMap.values())
+      .filter(
+        (s) =>
+          s.track.id &&
+          !excludeSet.has(s.track.id) &&
+          !skippedIds.has(s.track.id) &&
+          (likedIds.has(s.track.id) || s.score >= 1.25),
+      )
+      .sort((a, b) => b.score - a.score)
+      .map((s) => ({
+        ...s.track,
+        viewer: { liked: likedIds.has(s.track.id) },
+      }));
 
-  const shuffled = shuffleInPlace(Array.from(candidateMap.values()));
-  const items = spreadByArtist(shuffled, limit);
+    const familiarTarget = Math.min(familiarTracks.length, Math.ceil(limit * 0.75));
+    const familiarChosen = spreadByArtist(shuffleInPlace(familiarTracks), familiarTarget);
+    const chosenIds = new Set(familiarChosen.map((t) => t.id));
+
+    const discoveryPool = shuffleInPlace(
+      Array.from(candidateMap.values()).filter((t) => !chosenIds.has(t.id)),
+    );
+    const discoveryChosen = spreadByArtist(
+      discoveryPool,
+      Math.max(0, limit - familiarChosen.length),
+    );
+    items = [...familiarChosen, ...discoveryChosen].slice(0, limit);
+  } else {
+    const shuffled = shuffleInPlace(Array.from(candidateMap.values()));
+    items = spreadByArtist(shuffled, limit);
+  }
 
   const seedArtists = Array.from(
     new Set(
