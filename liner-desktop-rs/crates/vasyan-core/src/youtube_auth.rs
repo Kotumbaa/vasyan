@@ -269,6 +269,20 @@ pub async fn poll_device_token(
         .await
         .map_err(|e| format!("Ошибка чтения ответа OAuth: {e}"))?;
 
+    if let Ok(err) = serde_json::from_str::<TokenErrorResponse>(&text) {
+        return match err.error.as_str() {
+            "authorization_pending" => Ok(DevicePollStatus::Pending),
+            "slow_down" => Ok(DevicePollStatus::SlowDown),
+            "expired_token" | "access_denied" => Ok(DevicePollStatus::Expired(
+                err.error_description.unwrap_or(err.error),
+            )),
+            other => Err(format!(
+                "YouTube OAuth error: {other} ({})",
+                err.error_description.unwrap_or_default()
+            )),
+        };
+    }
+
     if status.is_success() {
         let tok: TokenSuccessResponse = serde_json::from_str(&text)
             .map_err(|e| format!("Некорректный токен OAuth: {e}"))?;
@@ -286,20 +300,6 @@ pub async fn poll_device_token(
         set_session(Some(session.clone())).await;
         logger::log("yt_auth", "YouTube TV OAuth signed in successfully");
         return Ok(DevicePollStatus::Authorized(session));
-    }
-
-    if let Ok(err) = serde_json::from_str::<TokenErrorResponse>(&text) {
-        return match err.error.as_str() {
-            "authorization_pending" => Ok(DevicePollStatus::Pending),
-            "slow_down" => Ok(DevicePollStatus::SlowDown),
-            "expired_token" | "access_denied" => Ok(DevicePollStatus::Expired(
-                err.error_description.unwrap_or(err.error),
-            )),
-            other => Err(format!(
-                "YouTube OAuth error: {other} ({})",
-                err.error_description.unwrap_or_default()
-            )),
-        };
     }
 
     Err(format!("YouTube OAuth HTTP {status}: {text}"))
