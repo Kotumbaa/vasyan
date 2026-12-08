@@ -85,6 +85,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             ),
                     ),
                 )
+                .child(render_youtube_oauth_card(app, cx))
                 .child(
                     GlassSurface::settings_card(16.0).w_full().render(
                         app,
@@ -243,5 +244,155 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                     ),
                 ),
         )
+        .into_any_element()
+}
+
+fn render_youtube_oauth_card(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
+    let mut card = div()
+        .p_5()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(StatusDot::new(app.yt_oauth_signed_in, 7.0))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(theme::text_primary())
+                                        .child("Аккаунт YouTube (TV OAuth)"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme::text_secondary())
+                                .child(if app.yt_oauth_signed_in {
+                                    "Подключён — используется для обхода бот-чека и 403 через TVHTML5"
+                                } else {
+                                    "Снимает «Sign in to confirm you're not a bot» при воспроизведении с YouTube"
+                                }),
+                        ),
+                )
+                .when(app.yt_oauth_signed_in, |el| {
+                    el.child(
+                        GlassButton::new("yt-oauth-logout", "Отключить").render(
+                            app,
+                            cx,
+                            cx.listener(|this, _, _, cx| {
+                                this.sign_out_youtube_oauth(cx);
+                            }),
+                        ),
+                    )
+                })
+                .when(!app.yt_oauth_signed_in && app.yt_oauth_device.is_none(), |el| {
+                    let label = if app.yt_oauth_loading {
+                        "Запрос кода..."
+                    } else {
+                        "Войти в YouTube"
+                    };
+                    el.child(
+                        GlassButton::new("yt-oauth-login", label).render(
+                            app,
+                            cx,
+                            cx.listener(|this, _, _, cx| {
+                                this.start_youtube_oauth(cx);
+                            }),
+                        ),
+                    )
+                }),
+        );
+
+    if let Some(ref info) = app.yt_oauth_device {
+        let code_for_copy = info.user_code.clone();
+        let url_for_open = info.verification_url.clone();
+        card = card.child(
+            div()
+                .p_4()
+                .rounded_xl()
+                .bg(theme::hex_alpha(0xFFFFFF, 0.05))
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::text_secondary())
+                        .child(format!(
+                            "Откройте {} и введите код подтверждения:",
+                            info.verification_url
+                        )),
+                )
+                .child(
+                    div()
+                        .text_xl()
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(theme::text_primary())
+                        .child(info.user_code.clone()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            GlassButton::new("yt-oauth-copy", "Скопировать код").render(
+                                app,
+                                cx,
+                                cx.listener(move |_, _, _, cx| {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                        code_for_copy.clone(),
+                                    ));
+                                }),
+                            ),
+                        )
+                        .child(
+                            GlassButton::new("yt-oauth-open", "Открыть страницу").render(
+                                app,
+                                cx,
+                                cx.listener(move |_, _, _, cx| {
+                                    cx.open_url(&url_for_open);
+                                }),
+                            ),
+                        )
+                        .child(
+                            GlassButton::new("yt-oauth-cancel", "Отмена").render(
+                                app,
+                                cx,
+                                cx.listener(|this, _, _, cx| {
+                                    this.cancel_youtube_oauth(cx);
+                                }),
+                            ),
+                        ),
+                ),
+        );
+    }
+
+    if let Some(ref err) = app.yt_oauth_error {
+        card = card.child(
+            div()
+                .text_xs()
+                .text_color(theme::hex_alpha(0xFF9A9A, 0.95))
+                .child(err.clone()),
+        );
+    }
+
+    GlassSurface::settings_card(16.0)
+        .w_full()
+        .render(app, card)
         .into_any_element()
 }

@@ -71,6 +71,50 @@ fn loudness_path() -> PathBuf {
     app_data_dir().join("loudness.json")
 }
 
+fn youtube_oauth_path() -> PathBuf {
+    app_data_dir().join("youtube_oauth.json")
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct YouTubeOAuthSession {
+    pub refresh_token: String,
+    #[serde(default)]
+    pub access_token: Option<String>,
+    #[serde(default)]
+    pub expires_at_unix: i64,
+    #[serde(default)]
+    pub client_id: String,
+    #[serde(default)]
+    pub client_secret: String,
+}
+
+pub fn load_youtube_oauth() -> Option<YouTubeOAuthSession> {
+    let content = fs::read_to_string(youtube_oauth_path()).ok()?;
+    let parsed: YouTubeOAuthSession = serde_json::from_str(&content).ok()?;
+    if parsed.refresh_token.trim().is_empty() {
+        None
+    } else {
+        Some(parsed)
+    }
+}
+
+pub fn save_youtube_oauth(session: Option<&YouTubeOAuthSession>) {
+    let path = youtube_oauth_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    match session {
+        Some(s) => {
+            if let Ok(json) = serde_json::to_string_pretty(s) {
+                let _ = fs::write(path, json);
+            }
+        }
+        None => {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 pub fn load_settings() -> AppSettings {
     let path = settings_path();
     let Ok(content) = fs::read_to_string(path) else {

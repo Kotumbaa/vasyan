@@ -168,4 +168,139 @@ impl VasyanApp {
         .detach();
     }
 
+    pub fn start_youtube_oauth(&mut self, cx: &mut Context<Self>) {
+        if self.yt_oauth_loading {
+            return;
+        }
+        self.yt_oauth_gen = self.yt_oauth_gen.wrapping_add(1);
+        let oauth_gen = self.yt_oauth_gen;
+        self.yt_oauth_loading = true;
+        self.yt_oauth_error = None;
+        self.yt_oauth_device = None;
+        cx.notify();
+
+        let http = self.api.http().clone();
+        cx.spawn(async move |this, cx| {
+            let start_http = http.clone();
+            let start_res = runtime::run_tokio(async move {
+                vasyan_core::youtube_auth::start_device_flow(&start_http).await
+            })
+            .await;
+            let info = match start_res {
+                Ok(info) => info,
+                Err(err) => {
+                    let _ = this.update(cx, |app, cx| {
+                        if app.yt_oauth_gen == oauth_gen {
+                            app.yt_oauth_loading = false;
+                            app.yt_oauth_error = Some(err);
+                            cx.notify();
+                        }
+                    });
+                    return;
+                }
+            };
+
+            let _ = this.update(cx, |app, cx| {
+                if app.yt_oauth_gen != oauth_gen {
+                    return;
+                }
+                app.yt_oauth_loading = false;
+                app.yt_oauth_device = Some(info.clone());
+                cx.open_url(&info.verification_url);
+                cx.notify();
+            });
+
+            let mut interval_secs = info.interval.max(3);
+            let deadline =
+                std::time::Instant::now() + std::time::Duration::from_secs(info.expires_in);
+
+            loop {
+                runtime::run_tokio(tokio::time::sleep(std::time::Duration::from_secs(
+                    interval_secs,
+                )))
+                .await;
+
+                let active = this
+                    .update(cx, |app, _| app.yt_oauth_gen == oauth_gen)
+                    .unwrap_or(false);
+                if !active || std::time::Instant::now() >= deadline {
+                    let _ = this.update(cx, |app, cx| {
+                        if app.yt_oauth_gen == oauth_gen {
+                            app.yt_oauth_device = None;
+                            app.yt_oauth_error =
+                                Some("Время ожидания кода истекло, попробуйте снова".to_string());
+                            cx.notify();
+                        }
+                    });
+                    break;
+                }
+
+                let poll_http = http.clone();
+                let poll_info = info.clone();
+                match runtime::run_tokio(async move {
+                    vasyan_core::youtube_auth::poll_device_token(&poll_http, &poll_info).await
+                })
+                .await
+                {
+                    Ok(vasyan_core::youtube_auth::DevicePollStatus::Pending) => {}
+                    Ok(vasyan_core::youtube_auth::DevicePollStatus::SlowDown) => {
+                        interval_secs = (interval_secs + 5).min(20);
+                    }
+                    Ok(vasyan_core::youtube_auth::DevicePollStatus::Authorized(_)) => {
+                        let _ = this.update(cx, |app, cx| {
+                            if app.yt_oauth_gen == oauth_gen {
+                                app.yt_oauth_signed_in = true;
+                                app.yt_oauth_device = None;
+                                app.yt_oauth_error = None;
+                                cx.notify();
+                            }
+                        });
+                        break;
+                    }
+                    Ok(vasyan_core::youtube_auth::DevicePollStatus::Expired(msg)) => {
+                        let _ = this.update(cx, |app, cx| {
+                            if app.yt_oauth_gen == oauth_gen {
+                                app.yt_oauth_device = None;
+                                app.yt_oauth_error = Some(msg);
+                                cx.notify();
+                            }
+                        });
+                        break;
+                    }
+                    Err(err) => {
+                        let _ = this.update(cx, |app, cx| {
+                            if app.yt_oauth_gen == oauth_gen {
+                                app.yt_oauth_device = None;
+                                app.yt_oauth_error = Some(err);
+                                cx.notify();
+                            }
+                        });
+                        break;
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn cancel_youtube_oauth(&mut self, cx: &mut Context<Self>) {
+        self.yt_oauth_gen = self.yt_oauth_gen.wrapping_add(1);
+        self.yt_oauth_loading = false;
+        self.yt_oauth_device = None;
+        self.yt_oauth_error = None;
+        cx.notify();
+    }
+
+    pub fn sign_out_youtube_oauth(&mut self, cx: &mut Context<Self>) {
+        self.yt_oauth_gen = self.yt_oauth_gen.wrapping_add(1);
+        self.yt_oauth_signed_in = false;
+        self.yt_oauth_loading = false;
+        self.yt_oauth_device = None;
+        self.yt_oauth_error = None;
+        cx.notify();
+
+        runtime::tokio_runtime().spawn(async {
+            vasyan_core::youtube_auth::set_session(None).await;
+        });
+    }
 }

@@ -157,7 +157,8 @@ pub async fn resolve_and_play_track(
                 };
             }
             Err(e) => {
-                if !retried_relay && stream_source == "youtube" {
+                let cancelled = e == "Прервано переключением трека";
+                if !cancelled && !retried_relay && stream_source == "youtube" {
                     retried_relay = true;
                     logger::log(
                         "player",

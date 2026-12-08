@@ -6,3 +6,4 @@ pub mod lan_connect;
 pub mod logger;
 pub mod models;
 pub mod storage;
+pub mod youtube_auth;

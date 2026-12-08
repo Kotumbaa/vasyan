@@ -20,19 +20,19 @@ struct VisitorState {
 
 static VISITOR_STATE: OnceLock<Mutex<VisitorState>> = OnceLock::new();
 
-struct InnertubeProfile {
-    client_name: &'static str,
-    client_version: &'static str,
-    client_id_header: &'static str,
-    user_agent: &'static str,
-    os_name: &'static str,
-    os_version: &'static str,
-    device_make: &'static str,
-    device_model: &'static str,
+struct InnertubeProfile<'a> {
+    client_name: &'a str,
+    client_version: &'a str,
+    client_id_header: &'a str,
+    user_agent: &'a str,
+    os_name: &'a str,
+    os_version: &'a str,
+    device_make: &'a str,
+    device_model: &'a str,
     android_sdk_version: Option<u32>,
 }
 
-const PROFILES: &[InnertubeProfile] = &[
+const PROFILES: &[InnertubeProfile<'static>] = &[
     InnertubeProfile {
         client_name: "VISIONOS",
         client_version: "1.02",
@@ -89,8 +89,50 @@ pub async fn resolve_youtube_audio(
     let visitor_data = get_visitor_data(client).await;
     let mut failures = Vec::new();
 
+    if let Some((access_token, tv_cfg)) = crate::youtube_auth::get_valid_access_token(client).await {
+        let tv_profile = InnertubeProfile {
+            client_name: "TVHTML5",
+            client_version: &tv_cfg.client_version,
+            client_id_header: "7",
+            user_agent: crate::youtube_auth::TVHTML5_USER_AGENT,
+            os_name: "Cobalt",
+            os_version: "24.lts.2.1032425-gold",
+            device_make: "Generic",
+            device_model: "SmartTV",
+            android_sdk_version: None,
+        };
+        match try_profile(
+            client,
+            video_id,
+            &tv_profile,
+            visitor_data.as_deref(),
+            Some(access_token.as_str()),
+        )
+        .await
+        {
+            Ok(stream) => {
+                logger::log(
+                    "yt",
+                    format!(
+                        "Resolved {video_id} via TVHTML5 (OAuth, loudness={:?})",
+                        stream.loudness_db
+                    ),
+                );
+                return Ok(stream);
+            }
+            Err(err) => {
+                logger::log("yt", format!("TVHTML5 (OAuth) failed for {video_id}: {err}"));
+                let is_network = err.starts_with("network:");
+                failures.push(format!("TVHTML5: {err}"));
+                if is_network {
+                    return Err(format!("YouTube Innertube failed ({})", failures.join("; ")));
+                }
+            }
+        }
+    }
+
     for profile in PROFILES {
-        match try_profile(client, video_id, profile, visitor_data.as_deref()).await {
+        match try_profile(client, video_id, profile, visitor_data.as_deref(), None).await {
             Ok(stream) => {
                 logger::log(
                     "yt",
@@ -283,8 +325,9 @@ async fn assert_stream_reachable(
 async fn try_profile(
     client: &Client,
     video_id: &str,
-    profile: &InnertubeProfile,
+    profile: &InnertubeProfile<'_>,
     visitor_data: Option<&str>,
+    auth_bearer: Option<&str>,
 ) -> Result<ResolvedRelayStream, String> {
     let mut client_ctx = json!({
         "clientName": profile.client_name,
@@ -323,6 +366,11 @@ async fn try_profile(
         .header("User-Agent", profile.user_agent);
     if let Some(vd) = visitor_data {
         req = req.header("X-Goog-Visitor-Id", vd);
+    }
+    if let Some(token) = auth_bearer {
+        req = req
+            .header("Authorization", format!("Bearer {token}"))
+            .header("Referer", "https://www.youtube.com/tv");
     }
 
     let res = req
