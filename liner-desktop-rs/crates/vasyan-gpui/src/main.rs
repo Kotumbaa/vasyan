@@ -30,6 +30,20 @@ const IBM_PLEX_BOLD: &[u8] = include_bytes!("../../../assets/fonts/ibm_plex_sans
 
 fn main() {
     logger::log("gpui", "Starting vasyan-gpui");
+    std::panic::set_hook(Box::new(|info| {
+        let loc = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown".to_string());
+        let msg = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "unknown panic payload".to_string()
+        };
+        logger::log("panic", format!("PANIC at {loc}: {msg}"));
+    }));
 
     Application::new()
         .with_assets(icons::IconAssets)

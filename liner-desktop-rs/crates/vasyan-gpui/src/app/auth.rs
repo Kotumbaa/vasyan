@@ -168,10 +168,33 @@ impl VasyanApp {
         .detach();
     }
 
+    pub fn open_external_url(url: &str) {
+        if url.is_empty() {
+            return;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            if let Err(err) = std::process::Command::new("cmd")
+                .args(["/C", "start", "", url])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+            {
+                vasyan_core::logger::log("yt_auth", format!("Failed to open URL {url}: {err}"));
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+        }
+    }
+
     pub fn start_youtube_oauth(&mut self, cx: &mut Context<Self>) {
         if self.yt_oauth_loading {
             return;
         }
+        vasyan_core::logger::log("yt_auth", "Starting YouTube TV OAuth device flow");
         self.yt_oauth_gen = self.yt_oauth_gen.wrapping_add(1);
         let oauth_gen = self.yt_oauth_gen;
         self.yt_oauth_loading = true;
@@ -187,8 +210,15 @@ impl VasyanApp {
             })
             .await;
             let info = match start_res {
-                Ok(info) => info,
+                Ok(info) => {
+                    vasyan_core::logger::log(
+                        "yt_auth",
+                        format!("Received device code for {}", info.verification_url),
+                    );
+                    info
+                }
                 Err(err) => {
+                    vasyan_core::logger::log("yt_auth", format!("start_device_flow error: {err}"));
                     let _ = this.update(cx, |app, cx| {
                         if app.yt_oauth_gen == oauth_gen {
                             app.yt_oauth_loading = false;
@@ -206,7 +236,7 @@ impl VasyanApp {
                 }
                 app.yt_oauth_loading = false;
                 app.yt_oauth_device = Some(info.clone());
-                cx.open_url(&info.verification_url);
+                Self::open_external_url(&info.verification_url);
                 cx.notify();
             });
 
