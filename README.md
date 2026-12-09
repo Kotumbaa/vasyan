@@ -35,9 +35,9 @@
 - **Тексты песен** прокручиваются в такт музыке, если для трека есть синхронизированный текст.
 
 <p align="center">
-  <a href="liner-desktop/.github/assets/library.png"><img src="liner-desktop/.github/assets/library.png" width="48%" alt="Медиатека с плейлистами и любимыми треками"></a>
-  <a href="liner-desktop/.github/assets/lyrics.png"><img src="liner-desktop/.github/assets/lyrics.png" width="48%" alt="Полноэкранный плеер с текстом песни"></a>
-  <br><sub>Медиатека и полноэкранный плеер. Скриншоты настольного клиента Liner, на котором основан Vasyan.</sub>
+  <a href="docs/assets/home.png"><img src="docs/assets/home.png" width="48%" alt="Главная: Моя волна и персональные миксы"></a>
+  <a href="docs/assets/now-playing.png"><img src="docs/assets/now-playing.png" width="48%" alt="Полноэкранный плеер с текстом песни"></a>
+  <br><sub>Главная страница и полноэкранный плеер нативного клиента Vasyan для Windows (Rust + GPUI).</sub>
 </p>
 
 ## Два устройства, один плеер
