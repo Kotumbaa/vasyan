@@ -51,6 +51,7 @@ impl LinerApi {
         let direct_client = Client::builder()
             .user_agent("vasyan-desktop-rs/0.1.0")
             .no_proxy()
+            .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(15))
             .build()
