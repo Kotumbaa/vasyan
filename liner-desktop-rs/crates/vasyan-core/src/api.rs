@@ -8,14 +8,33 @@ use crate::storage;
 use reqwest::Client;
 use serde::de::DeserializeOwned;
 use serde_json::json;
+use std::error::Error as _;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::{Mutex, RwLock};
 
 pub const DEFAULT_API_BASE_URL: &str = "https://liner-worker.vasyan.workers.dev";
 
+fn format_net_err(prefix: &str, err: &reqwest::Error) -> String {
+    let mut details = Vec::new();
+    let mut src = err.source();
+    while let Some(s) = src {
+        details.push(s.to_string());
+        src = s.source();
+    }
+    if details.is_empty() {
+        format!("{prefix}: {err}")
+    } else {
+        format!("{prefix}: {err} ({})", details.join(" -> "))
+    }
+}
+
 #[derive(Clone)]
 pub struct LinerApi {
     client: Client,
+    direct_client: Client,
+    prefer_direct: Arc<AtomicBool>,
     base_url: String,
     session: Arc<RwLock<Option<AuthSession>>>,
     refresh_lock: Arc<Mutex<()>>,
@@ -25,14 +44,46 @@ impl LinerApi {
     pub fn new(initial_session: Option<AuthSession>) -> Self {
         let client = Client::builder()
             .user_agent("vasyan-desktop-rs/0.1.0")
-            .timeout(std::time::Duration::from_secs(20))
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(12))
             .build()
             .expect("Failed to build HTTP client");
+        let direct_client = Client::builder()
+            .user_agent("vasyan-desktop-rs/0.1.0")
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(15))
+            .build()
+            .expect("Failed to build direct HTTP client");
         Self {
             client,
+            direct_client,
+            prefer_direct: Arc::new(AtomicBool::new(false)),
             base_url: DEFAULT_API_BASE_URL.to_string(),
             session: Arc::new(RwLock::new(initial_session)),
             refresh_lock: Arc::new(Mutex::new(())),
+        }
+    }
+
+    async fn send_resilient<F>(&self, build: F) -> Result<reqwest::Response, reqwest::Error>
+    where
+        F: Fn(&Client) -> reqwest::RequestBuilder,
+    {
+        let use_direct = self.prefer_direct.load(Ordering::Relaxed);
+        let (primary, fallback) = if use_direct {
+            (&self.direct_client, &self.client)
+        } else {
+            (&self.client, &self.direct_client)
+        };
+        match build(primary).send().await {
+            Ok(res) => Ok(res),
+            Err(primary_err) => match build(fallback).send().await {
+                Ok(res) => {
+                    self.prefer_direct.store(!use_direct, Ordering::Relaxed);
+                    Ok(res)
+                }
+                Err(_) => Err(primary_err),
+            },
         }
     }
 
@@ -49,13 +100,11 @@ impl LinerApi {
 
     pub async fn login(&self, email: String, password: String) -> Result<AuthSession, String> {
         let url = format!("{}/v1/auth/login", self.base_url);
+        let payload = json!({ "email": email, "password": password });
         let res = self
-            .client
-            .post(&url)
-            .json(&json!({ "email": email, "password": password }))
-            .send()
+            .send_resilient(|c| c.post(&url).json(&payload))
             .await
-            .map_err(|e| format!("Сетевая ошибка: {e}"))?;
+            .map_err(|e| format_net_err("Сетевая ошибка", &e))?;
 
         if !res.status().is_success() {
             let status = res.status();
@@ -81,12 +130,8 @@ impl LinerApi {
             .map(|s| s.refresh_token.clone());
         if let Some(refresh_token) = token {
             let url = format!("{}/v1/auth/logout", self.base_url);
-            let _ = self
-                .client
-                .post(&url)
-                .json(&json!({ "refreshToken": refresh_token }))
-                .send()
-                .await;
+            let payload = json!({ "refreshToken": refresh_token });
+            let _ = self.send_resilient(|c| c.post(&url).json(&payload)).await;
         }
         *self.session.write().await = None;
         Self::save_session_async(None).await;
@@ -109,13 +154,11 @@ impl LinerApi {
         };
 
         let url = format!("{}/v1/auth/refresh", self.base_url);
+        let payload = json!({ "refreshToken": refresh_token });
         let res = self
-            .client
-            .post(&url)
-            .json(&json!({ "refreshToken": refresh_token }))
-            .send()
+            .send_resilient(|c| c.post(&url).json(&payload))
             .await
-            .map_err(|e| format!("Ошибка refresh: {e}"))?;
+            .map_err(|e| format_net_err("Ошибка refresh", &e))?;
 
         if !res.status().is_success() {
             return Err(format!("Refresh отклонён: {}", res.status()));
@@ -145,8 +188,8 @@ impl LinerApi {
             .map(|s| s.access_token.clone());
 
         let url = format!("{}{}", self.base_url, path);
-        let build = |tok: Option<&str>| {
-            let mut req = self.client.request(method.clone(), &url);
+        let build = |c: &Client, tok: Option<&str>| {
+            let mut req = c.request(method.clone(), &url);
             if let Some(t) = tok {
                 req = req.bearer_auth(t);
             }
@@ -156,17 +199,17 @@ impl LinerApi {
             req
         };
 
-        let mut res = build(token.as_deref())
-            .send()
+        let mut res = self
+            .send_resilient(|c| build(c, token.as_deref()))
             .await
-            .map_err(|e| format!("Ошибка сети: {e}"))?;
+            .map_err(|e| format_net_err("Ошибка сети", &e))?;
 
         if res.status() == reqwest::StatusCode::UNAUTHORIZED {
             if let Ok(new_tok) = self.refresh_access_token(token.as_deref()).await {
-                res = build(Some(new_tok.as_str()))
-                    .send()
+                res = self
+                    .send_resilient(|c| build(c, Some(new_tok.as_str())))
                     .await
-                    .map_err(|e| format!("Ошибка сети: {e}"))?;
+                    .map_err(|e| format_net_err("Ошибка сети", &e))?;
             }
         }
 
@@ -455,11 +498,9 @@ impl LinerApi {
 
     pub async fn fetch_image_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
         let res = self
-            .client
-            .get(url)
-            .send()
+            .send_resilient(|c| c.get(url))
             .await
-            .map_err(|e| format!("Ошибка загрузки обложки: {e}"))?
+            .map_err(|e| format_net_err("Ошибка загрузки обложки", &e))?
             .error_for_status()
             .map_err(|e| format!("HTTP ошибка обложки: {e}"))?;
         let bytes = res

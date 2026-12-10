@@ -48,7 +48,7 @@ liner-desktop-rs\
 ├── crates\vasyan-core\           # UI-независимое ядро (общее для iced и GPUI фронтендов)
 │   └── src\
 │       ├── lib.rs                # Экспорт модулей ядра (без зависимости от iced/wgpu/gpui)
-│       ├── api.rs                # HTTP-клиент к liner-worker (+ репорт loudnessDb, лирика, CRUD плейлистов)
+│       ├── api.rs                # HTTP-клиент к liner-worker (system-proxy + авто-fallback на no_proxy, репорт loudnessDb, лирика, CRUD плейлистов)
 │       ├── innertube.rs          # Прямой YouTube Innertube (TVHTML5 OAuth при входе → VISIONOS → ANDROID_VR → IOS), sw.js_data visitorData, 1MB probe
 │       ├── youtube_auth.rs       # YouTube TV OAuth 2.0 Device Code (динамический парсинг clientId/secret с youtube.com/tv, refresh в %APPDATA%\vasyan-rs\youtube_oauth.json)
 │       ├── audio\                # Модульный аудио-стек: decoder.rs (общий probe_audio_bytes + SymphoniaSource), loudness.rs (BS.1770), output.rs (WASAPI/cpal), engine.rs (AudioEngine, idle recv без 200ms поллинга), streaming.rs (4-поточный googlevideo + HLS)
