@@ -50,7 +50,7 @@ liner-android\
   - При смене сети (4G ↔ Wi-Fi) `onPlayerError` и `playIndex` автоматически повторяют резолв/воспроизведение с текущей позиции `positionMs` до 3 раз (`1.5s * attempt`).
 - **Адаптивные чанки и офлайн:**
   - `ChunkedGoogleVideoDataSource` меняет размер чанка по запасу буфера впереди: `64 KB` → `128 KB` → `256 KB` → `512 KB` → `1 MB` → `2 MB`.
-  - `TrackDownloadManager` поддерживает `sp:*`/`sc:*` через Worker relay + `downloadHls()`, сериализует удаление под `downloadSemaphore`, а `redownloadAll()` перекачивает все офлайн-треки.
+  - `TrackDownloadManager` поддерживает `sp:*`/`sc:*` через Worker relay + `downloadHls()` (включая `#EXT-X-MAP:URI="..."` init-сегмент для fMP4 и автоочистку битых `styp`-файлов без заголовка при старте), сериализует удаление под `downloadSemaphore`, а `redownloadAll()` перекачивает все офлайн-треки.
   - `LinerPlaybackService` использует `bufferForPlaybackMs = 250 ms` и освобождает `chunkedDataSourceFactory` в `onDestroy()`.
 - **Нормализация громкости:**
   - Статическая нормализация на уровне трека через `player.volume` (`10^(-loudnessDb/20)` в `[0.25, 1.0]`, либо `0.90f` при отсутствии `loudnessDb`), без real-time DSP (`LoudnessEnhancer` / `DynamicsProcessing`), чтобы не искажать динамику.

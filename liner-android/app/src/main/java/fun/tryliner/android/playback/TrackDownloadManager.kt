@@ -83,11 +83,27 @@ class TrackDownloadManager(
     }
 
     private suspend fun loadIndex() {
-        val tracks = indexMutex.withLock {
+        val allTracks = indexMutex.withLock {
             runCatching {
                 if (indexFile.exists()) json.decodeFromString(indexSerializer, indexFile.readText()) else emptyList()
             }.getOrDefault(emptyList())
-        }.filter { audioFile(it.id).exists() }
+        }
+        val tracks = allTracks.filter { track ->
+            val file = audioFile(track.id)
+            if (!file.exists()) return@filter false
+            if (isCorruptHeaderlessFmp4(file)) {
+                Log.w(TAG, "Removing corrupt headerless fMP4 download for ${track.id}")
+                file.delete()
+                loudnessStore?.remove(track.id)
+                return@filter false
+            }
+            true
+        }
+        if (tracks.size != allTracks.size) {
+            indexMutex.withLock {
+                indexFile.writeText(json.encodeToString(indexSerializer, tracks))
+            }
+        }
         _downloadedTracks.value = tracks
         _states.update { current ->
             current + tracks.associate { it.id to TrackDownloadState.Downloaded }
@@ -371,23 +387,19 @@ class TrackDownloadManager(
         withContext(Dispatchers.IO) {
             val baseHttpUrl = url.toHttpUrlOrNull() ?: throw IOException("Invalid HLS URL")
             val playlistText = executeCancellableString(url)
-            val lines = playlistText.lineSequence()
+            val nonCommentLines = playlistText.lineSequence()
                 .map { it.trim() }
                 .filter { it.isNotEmpty() && !it.startsWith("#") }
                 .toList()
-            if (lines.isEmpty()) throw IOException("Empty HLS playlist")
+            if (nonCommentLines.isEmpty()) throw IOException("Empty HLS playlist")
 
-            val firstResolved = baseHttpUrl.resolve(lines.first())
+            val firstResolved = baseHttpUrl.resolve(nonCommentLines.first())
                 ?: throw IOException("Invalid HLS entry URL")
-            val segmentUrls = if (lines.any { it.contains(".m3u8", ignoreCase = true) }) {
+            val segmentUrls = if (nonCommentLines.any { it.contains(".m3u8", ignoreCase = true) }) {
                 val subText = executeCancellableString(firstResolved.toString())
-                subText.lineSequence()
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() && !it.startsWith("#") }
-                    .mapNotNull { firstResolved.resolve(it)?.toString() }
-                    .toList()
+                parseHlsMediaPlaylist(subText, firstResolved)
             } else {
-                lines.mapNotNull { baseHttpUrl.resolve(it)?.toString() }
+                parseHlsMediaPlaylist(playlistText, baseHttpUrl)
             }
             if (segmentUrls.isEmpty()) throw IOException("No HLS segments found")
 
@@ -481,5 +493,47 @@ class TrackDownloadManager(
         private const val CHUNK_SIZE = 512L * 1024L
         private const val CONCURRENCY = 4
         private const val MAX_TRACK_ATTEMPTS = 3
+        private val EXT_X_MAP_URI_REGEX = Regex("""URI="([^"]+)"""")
+
+        /**
+         * Extracts downloadable URLs from an HLS media playlist in order, preserving
+         * `#EXT-X-MAP:URI="..."` initialization segments required for fMP4 playback.
+         */
+        internal fun parseHlsMediaPlaylist(playlistText: String, baseUrl: HttpUrl): List<String> {
+            val urls = mutableListOf<String>()
+            var lastMapUrl: String? = null
+            for (rawLine in playlistText.lineSequence()) {
+                val line = rawLine.trim()
+                if (line.isEmpty()) continue
+                if (line.startsWith("#EXT-X-MAP:", ignoreCase = true)) {
+                    val uri = EXT_X_MAP_URI_REGEX.find(line)?.groupValues?.getOrNull(1)
+                    val resolved = uri?.let { baseUrl.resolve(it)?.toString() }
+                    if (resolved != null && resolved != lastMapUrl) {
+                        urls.add(resolved)
+                        lastMapUrl = resolved
+                    }
+                } else if (!line.startsWith("#")) {
+                    baseUrl.resolve(line)?.toString()?.let { urls.add(it) }
+                }
+            }
+            return urls
+        }
+
+        /**
+         * Detects fMP4 files previously downloaded without their `#EXT-X-MAP` init segment
+         * (`ftyp` + `moov`), which start directly with a media segment `styp` box.
+         */
+        internal fun isCorruptHeaderlessFmp4(file: File): Boolean {
+            if (!file.exists() || file.length() < 8L) return false
+            val header = ByteArray(8)
+            val read = runCatching {
+                file.inputStream().use { it.read(header) }
+            }.getOrDefault(0)
+            return read >= 8 &&
+                header[4] == 's'.code.toByte() &&
+                header[5] == 't'.code.toByte() &&
+                header[6] == 'y'.code.toByte() &&
+                header[7] == 'p'.code.toByte()
+        }
     }
 }
