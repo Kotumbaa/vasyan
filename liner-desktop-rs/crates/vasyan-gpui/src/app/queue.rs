@@ -30,6 +30,8 @@ impl VasyanApp {    pub fn set_wave_vibe(&mut self, vibe: String, cx: &mut Conte
                 app.wave_loading = false;
                 if let Ok(tracks) = res {
                     if !tracks.is_empty() {
+                        app.playback_core
+                            .start_wave(app.wave_vibe.clone(), tracks.clone());
                         app.is_wave_active = true;
                         app.is_shuffled = false;
                         app.original_queue = tracks.clone();
@@ -45,15 +47,15 @@ impl VasyanApp {    pub fn set_wave_vibe(&mut self, vibe: String, cx: &mut Conte
     }
 
     pub(super) fn maybe_refill_wave(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.playback_core.play_index(index);
         if !self.is_wave_active
             || self.wave_refilling
-            || self.queue.len().saturating_sub(index + 1) > 3
+            || !self.playback_core.needs_wave_refill()
         {
             return;
         }
         self.wave_refilling = true;
-        let start = self.queue.len().saturating_sub(150);
-        let exclude_ids: Vec<String> = self.queue[start..].iter().map(|t| t.id.clone()).collect();
+        let exclude_ids = self.playback_core.wave_exclude_ids();
         let api = self.api.clone();
         let vibe = self.wave_vibe.clone();
         cx.spawn(async move |this, cx| {
@@ -62,6 +64,7 @@ impl VasyanApp {    pub fn set_wave_vibe(&mut self, vibe: String, cx: &mut Conte
             let _ = this.update(cx, |app, cx| {
                 app.wave_refilling = false;
                 if let Ok(more) = res {
+                    app.playback_core.append_wave_tracks(more.clone());
                     let existing: HashSet<String> =
                         app.queue.iter().map(|t| t.id.clone()).collect();
                     for t in more {
@@ -120,6 +123,7 @@ impl VasyanApp {    pub fn set_wave_vibe(&mut self, vibe: String, cx: &mut Conte
             self.play_list(vec![track], 0, cx);
             return;
         }
+        self.playback_core.play_next(track.clone());
         let insert_idx = self
             .current_index
             .map(|i| (i + 1).min(self.queue.len()))
@@ -134,6 +138,7 @@ impl VasyanApp {    pub fn set_wave_vibe(&mut self, vibe: String, cx: &mut Conte
             self.play_list(vec![track], 0, cx);
             return;
         }
+        self.playback_core.add_to_queue(track.clone());
         self.queue.push(track.clone());
         self.original_queue.push(track);
         cx.notify();
@@ -148,6 +153,7 @@ impl VasyanApp {    pub fn set_wave_vibe(&mut self, vibe: String, cx: &mut Conte
         self.is_shuffled = false;
         self.original_queue = tracks.clone();
         let target = idx.min(tracks.len() - 1);
+        self.playback_core.set_queue(tracks.clone(), target);
         self.queue = tracks;
         self.play_index(target, cx);
     }
@@ -242,11 +248,7 @@ impl VasyanApp {    pub fn set_wave_vibe(&mut self, vibe: String, cx: &mut Conte
     }
 
     pub fn cycle_repeat(&mut self, cx: &mut Context<Self>) {
-        self.repeat_mode = match self.repeat_mode {
-            RepeatMode::Off => RepeatMode::All,
-            RepeatMode::All => RepeatMode::One,
-            RepeatMode::One => RepeatMode::Off,
-        };
+        self.repeat_mode = self.playback_core.cycle_repeat_mode();
         cx.notify();
     }
 

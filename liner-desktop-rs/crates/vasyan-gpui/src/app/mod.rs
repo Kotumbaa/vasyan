@@ -54,12 +54,7 @@ pub enum LibraryTab {
     Playlists,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum RepeatMode {
-    Off,
-    All,
-    One,
-}
+pub use vasyan_core::playback_core::{PlaybackCore, RepeatMode};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DetailKind {
@@ -156,6 +151,7 @@ pub struct VasyanApp {
     pub context_menu: Option<TrackContextMenu>,
     pub context_menu_closing: bool,
 
+    pub playback_core: PlaybackCore,
     pub queue: Vec<Track>,
     pub original_queue: Vec<Track>,
     pub current_index: Option<usize>,
@@ -358,6 +354,7 @@ impl VasyanApp {
             library_notice: None,
             context_menu: None,
             context_menu_closing: false,
+            playback_core: PlaybackCore::new(),
             queue: Vec::new(),
             original_queue: Vec::new(),
             current_index: None,
