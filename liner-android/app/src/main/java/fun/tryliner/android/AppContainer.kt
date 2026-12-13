@@ -2,6 +2,9 @@ package `fun`.tryliner.android
 
 import android.content.Context
 import android.os.Build
+import `fun`.tryliner.android.core.AppUpdateChecker
+import `fun`.tryliner.android.core.AppUpdateInfo
+import `fun`.tryliner.android.core.AppUpdateState
 import `fun`.tryliner.android.core.RustCoreBridge
 import `fun`.tryliner.android.core.crypto.WasmRequestSigner
 import `fun`.tryliner.android.core.model.DailyMixItem
@@ -39,6 +42,22 @@ class AppContainer(context: Context) {
     val pendingHumanCheck: StateFlow<HumanCheckRequest?> = _pendingHumanCheck.asStateFlow()
     private var pendingHumanCheckDeferred: CompletableDeferred<HumanCheckResult?>? = null
     private val humanCheckLock = Any()
+
+    private val _availableUpdate = MutableStateFlow<AppUpdateInfo?>(null)
+    val availableUpdate: StateFlow<AppUpdateInfo?> = _availableUpdate.asStateFlow()
+
+    init {
+        appScope.launch {
+            val state = AppUpdateChecker.checkForUpdate()
+            if (state is AppUpdateState.Available) {
+                _availableUpdate.value = state.info
+            }
+        }
+    }
+
+    fun dismissAvailableUpdate() {
+        _availableUpdate.value = null
+    }
 
     val apiBaseUrl: String = BuildConfig.LINER_API_BASE_URL
     val sessionStorage = EncryptedSessionStorage(appContext)

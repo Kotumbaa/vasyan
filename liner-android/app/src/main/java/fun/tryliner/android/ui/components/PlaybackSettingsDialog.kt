@@ -18,7 +18,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -42,6 +46,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import `fun`.tryliner.android.BuildConfig
+import `fun`.tryliner.android.core.AppUpdateChecker
+import `fun`.tryliner.android.core.AppUpdateInfo
+import `fun`.tryliner.android.core.AppUpdateState
 import `fun`.tryliner.android.core.RustCoreBridge
 import `fun`.tryliner.android.playback.PlaybackPreferences
 import `fun`.tryliner.android.playback.PreferredPlatform
@@ -71,6 +79,7 @@ fun PlaybackSettingsDialog(
     var ytLoading by remember { mutableStateOf(false) }
     var ytDeviceCode by remember { mutableStateOf<FfiYouTubeDeviceCode?>(null) }
     var ytStatusMessage by remember { mutableStateOf<String?>(null) }
+    var updateState by remember { mutableStateOf<AppUpdateState>(AppUpdateState.Idle) }
 
     LaunchedEffect(ytDeviceCode) {
         val code = ytDeviceCode ?: return@LaunchedEffect
@@ -112,6 +121,7 @@ fun PlaybackSettingsDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -331,6 +341,127 @@ fun PlaybackSettingsDialog(
                     }
                 }
 
+                Surface(
+                    shape = LinerShapes.Panel,
+                    color = LinerColors.Fill,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Обновления",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = LinerColors.TextPrimary
+                            )
+                            Text(
+                                text = "v${BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = LinerColors.TextSecondary
+                            )
+                        }
+                        when (val st = updateState) {
+                            is AppUpdateState.Idle -> {
+                                Button(
+                                    onClick = {
+                                        updateState = AppUpdateState.Checking
+                                        scope.launch {
+                                            updateState = AppUpdateChecker.checkForUpdate()
+                                        }
+                                    },
+                                    shape = LinerShapes.Pill,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = LinerColors.FillHover,
+                                        contentColor = LinerColors.TextPrimary
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Проверить обновления с GitHub",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                                    )
+                                }
+                            }
+                            is AppUpdateState.Checking -> {
+                                Text(
+                                    text = "Проверяем GitHub Releases…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = LinerColors.TextSecondary
+                                )
+                            }
+                            is AppUpdateState.UpToDate -> {
+                                Text(
+                                    text = "Установлена последняя версия (v${st.currentVersion})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = LinerColors.TextSecondary,
+                                    softWrap = true
+                                )
+                                TextButton(
+                                    onClick = {
+                                        updateState = AppUpdateState.Checking
+                                        scope.launch {
+                                            updateState = AppUpdateChecker.checkForUpdate()
+                                        }
+                                    }
+                                ) {
+                                    Text("Проверить ещё раз", color = LinerColors.TextSecondary)
+                                }
+                            }
+                            is AppUpdateState.Available -> {
+                                Text(
+                                    text = "Доступна новая версия v${st.info.version}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = LinerColors.TextPrimary,
+                                    softWrap = true
+                                )
+                                Button(
+                                    onClick = {
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(st.info.downloadUrl))
+                                        runCatching { context.startActivity(intent) }
+                                    },
+                                    shape = LinerShapes.Pill,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = LinerColors.BtnPrimaryBg,
+                                        contentColor = LinerColors.BtnPrimaryText
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Скачать APK (v${st.info.version})",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                                    )
+                                }
+                            }
+                            is AppUpdateState.Error -> {
+                                Text(
+                                    text = "Ошибка проверки: ${st.message}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = LinerColors.TextSecondary,
+                                    softWrap = true
+                                )
+                                TextButton(
+                                    onClick = {
+                                        updateState = AppUpdateState.Checking
+                                        scope.launch {
+                                            updateState = AppUpdateChecker.checkForUpdate()
+                                        }
+                                    }
+                                ) {
+                                    Text("Повторить", color = LinerColors.TextPrimary)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Button(
                     onClick = onRedownloadAndClearCache,
                     shape = LinerShapes.Pill,
@@ -356,6 +487,75 @@ fun PlaybackSettingsDialog(
                 ) {
                     TextButton(onClick = onDismiss) {
                         Text("Готово", color = LinerColors.TextSecondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun UpdateAvailableDialog(
+    info: AppUpdateInfo,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    Dialog(onDismissRequest = onDismiss) {
+        LinerPanel(
+            shape = LinerShapes.Panel,
+            containerColor = LinerColors.BgPanel,
+            borderColor = Color.Transparent,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Доступно обновление v${info.version}",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = LinerColors.TextPrimary,
+                    softWrap = true
+                )
+                Text(
+                    text = "Текущая версия: v${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = LinerColors.TextSecondary
+                )
+                if (info.notes.isNotBlank()) {
+                    Text(
+                        text = info.notes.take(400),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = LinerColors.TextSecondary,
+                        softWrap = true
+                    )
+                }
+                Button(
+                    onClick = {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl))
+                        runCatching { context.startActivity(intent) }
+                        onDismiss()
+                    },
+                    shape = LinerShapes.Pill,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = LinerColors.BtnPrimaryBg,
+                        contentColor = LinerColors.BtnPrimaryText
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Скачать APK",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Позже", color = LinerColors.TextSecondary)
                     }
                 }
             }

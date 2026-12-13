@@ -18,9 +18,9 @@
 
 | Устройство | Сборка | Скачать |
 | --- | --- | --- |
-| **Windows** · 10/11 x64 (GPUI) | [0.1.0](https://github.com/Kotumbaa/vasyan/releases/tag/win-v0.1.0) | [**EXE**](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.1.0/vasyan-gpui.exe) · [ZIP](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.1.0/Vasyan-0.1.0-win-x64.zip) |
+| **Windows** · 10/11 x64 (GPUI) | [0.2.0](https://github.com/Kotumbaa/vasyan/releases/tag/win-v0.2.0) | [**EXE**](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.2.0/vasyan-gpui.exe) · [ZIP](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.2.0/Vasyan-0.2.0-win-x64.zip) |
 | **Mac с Apple Silicon** · macOS 13+ | [0.2.12 beta 1](https://github.com/Kotumbaa/vasyan/releases/tag/macos-v0.2.12-beta.1) | [**DMG**](https://github.com/Kotumbaa/vasyan/releases/download/macos-v0.2.12-beta.1/Vasyan-0.2.12-arm64.dmg) · [ZIP](https://github.com/Kotumbaa/vasyan/releases/download/macos-v0.2.12-beta.1/Vasyan-0.2.12-arm64.zip) |
-| **Android** · 8.0+ | [0.3.0](https://github.com/Kotumbaa/vasyan/releases/tag/v0.3.0) | [**APK**](https://github.com/Kotumbaa/vasyan/releases/download/v0.3.0/app-debug.apk) · отладочная сборка |
+| **Android** · 8.0+ | [0.4.0](https://github.com/Kotumbaa/vasyan/releases/tag/v0.4.0) | [**APK**](https://github.com/Kotumbaa/vasyan/releases/download/v0.4.0/app-debug.apk) · отладочная сборка |
 
 **На Mac** открой DMG и перетащи Vasyan в «Программы». Бета подписана локально и не прошла нотаризацию Apple. macOS может заблокировать запуск. [Проверки и ограничения беты](https://github.com/Kotumbaa/vasyan/releases/tag/macos-v0.2.12-beta.1).
 

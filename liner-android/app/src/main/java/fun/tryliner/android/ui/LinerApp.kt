@@ -90,6 +90,7 @@ import `fun`.tryliner.android.ui.artist.ArtistViewModel
 import `fun`.tryliner.android.ui.components.AtmosphericBackdrop
 import `fun`.tryliner.android.ui.components.HumanCheckDialog
 import `fun`.tryliner.android.ui.components.LocalTrackDownloads
+import `fun`.tryliner.android.ui.components.UpdateAvailableDialog
 import `fun`.tryliner.android.ui.home.HomeScreen
 import `fun`.tryliner.android.ui.home.HomeViewModel
 import `fun`.tryliner.android.ui.library.LibraryScreen
@@ -147,6 +148,7 @@ fun LinerApp(container: AppContainer) {
 private fun LinerAppContent(container: AppContainer) {
     val session by container.sessionStorage.sessionFlow.collectAsStateWithLifecycle()
     val pendingHumanCheck by container.pendingHumanCheck.collectAsStateWithLifecycle()
+    val availableUpdate by container.availableUpdate.collectAsStateWithLifecycle()
 
     if (session == null) {
         val loginViewModel: LoginViewModel = viewModel(
@@ -628,6 +630,13 @@ private fun LinerAppContent(container: AppContainer) {
             userAgent = container.userAgent,
             onSolved = container::submitHumanCheckResult,
             onCancel = container::cancelHumanCheck
+        )
+    }
+
+    availableUpdate?.let { updateInfo ->
+        UpdateAvailableDialog(
+            info = updateInfo,
+            onDismiss = container::dismissAvailableUpdate
         )
     }
 }
