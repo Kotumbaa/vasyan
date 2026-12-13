@@ -215,33 +215,35 @@ class TrackDownloadManager(
     )
 
     private suspend fun resolveStreamForDownload(track: Track): DownloadTarget {
-        if (track.id.startsWith("sp:", ignoreCase = true) ||
-            track.id.startsWith("sc:", ignoreCase = true)
-        ) {
+        val prefs = playbackPreferencesStore?.preferences?.value ?: PlaybackPreferences()
+        if (track.id.startsWith("sc:", ignoreCase = true)) {
             return try {
                 val relay = apiClient.resolveStream(track.id, track.title, track.artistNames, track.durationMs)
                 DownloadTarget(url = relay.url, isHls = relay.isHls)
             } catch (e: CancellationException) {
                 throw e
             } catch (relayErr: Throwable) {
-                val query = listOf(track.artistNames, track.title).filter { it.isNotBlank() }.joinToString(" ").trim()
-                val match = if (query.isNotBlank()) {
-                    runCatching { innertubeClient.search(query, type = "tracks") }.getOrNull()
-                        ?.filterIsInstance<SearchResult.TrackItem>()
-                        ?.firstOrNull { it.id.length == 11 }
-                } else {
-                    null
-                } ?: throw relayErr
-                val direct = innertubeClient.resolveAudioStream(match.id, verifyReachable = false)
-                DownloadTarget(
-                    url = direct.url,
-                    contentLength = direct.contentLength,
-                    isHls = false,
-                    loudnessDb = direct.loudnessDb
-                )
+                resolveViaYoutubeMusicSearch(track) ?: throw relayErr
             }
         }
-        val prefs = playbackPreferencesStore?.preferences?.value ?: PlaybackPreferences()
+        if (track.id.startsWith("sp:", ignoreCase = true)) {
+            val preferSc = prefs.hasPlatformPriority && prefs.preferredPlatform == PreferredPlatform.SOUNDCLOUD
+            return if (preferSc) {
+                try {
+                    val relay = apiClient.resolveStream(track.id, track.title, track.artistNames, track.durationMs)
+                    DownloadTarget(url = relay.url, isHls = relay.isHls)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (relayErr: Throwable) {
+                    resolveViaYoutubeMusicSearch(track) ?: throw relayErr
+                }
+            } else {
+                resolveViaYoutubeMusicSearch(track) ?: run {
+                    val relay = apiClient.resolveStream(track.id, track.title, track.artistNames, track.durationMs)
+                    DownloadTarget(url = relay.url, isHls = relay.isHls)
+                }
+            }
+        }
         if (prefs.hasPlatformPriority && prefs.preferredPlatform == PreferredPlatform.SOUNDCLOUD) {
             return try {
                 val relay = apiClient.resolveStream(track.id, track.title, track.artistNames, track.durationMs)
@@ -272,6 +274,38 @@ class TrackDownloadManager(
             val relay = apiClient.resolveStream(track.id, track.title, track.artistNames, track.durationMs)
             DownloadTarget(url = relay.url, isHls = relay.isHls)
         }
+    }
+
+    private suspend fun resolveViaYoutubeMusicSearch(track: Track): DownloadTarget? {
+        val query = listOf(track.artistNames, track.title).filter { it.isNotBlank() }.joinToString(" ").trim()
+        if (query.isBlank()) return null
+        val candidates = runCatching { innertubeClient.search(query, type = "tracks") }.getOrNull()
+            ?.filterIsInstance<SearchResult.TrackItem>()
+            ?.filter { it.id.length == 11 }
+            .orEmpty()
+        if (candidates.isEmpty()) return null
+        val origTitleLower = track.title.lowercase()
+        val unwanted = listOf("remix", "cover", "slowed", "reverb", "sped up", "nightcore", "8d", "live", "instrumental")
+        val best = candidates.minByOrNull { c ->
+            val tl = c.title.lowercase()
+            val penalty = unwanted.sumOf { tag -> if (tl.contains(tag) && !origTitleLower.contains(tag)) 120_000L else 0L }
+            val diff = if (track.durationMs > 0L && c.durationMs > 0L) kotlin.math.abs(c.durationMs - track.durationMs) else 30_000L
+            penalty + diff
+        } ?: candidates.first()
+        if (RustCoreBridge.isAvailable) {
+            val rustResolved = runCatching { RustCoreBridge.resolveYoutubeAudio(best.id, verifyStream = false) }.getOrNull()
+            if (rustResolved != null) {
+                return DownloadTarget(url = rustResolved.url, isHls = rustResolved.isHls, loudnessDb = rustResolved.loudnessDb)
+            }
+        }
+        val direct = runCatching { innertubeClient.resolveAudioStream(best.id, verifyReachable = false) }.getOrNull()
+            ?: return null
+        return DownloadTarget(
+            url = direct.url,
+            contentLength = direct.contentLength,
+            isHls = false,
+            loudnessDb = direct.loudnessDb
+        )
     }
 
     private suspend fun downloadWithRetries(track: Track, part: File): Float? {

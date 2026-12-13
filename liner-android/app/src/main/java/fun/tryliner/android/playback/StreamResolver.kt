@@ -70,9 +70,7 @@ internal class StreamResolver(
 
     suspend fun resolveDirectOrRelay(track: Track, now: Long): CachedResolvedStream {
         Log.i(TAG, "Resolving stream for ${track.id} (${track.title})")
-        if (track.id.startsWith("sc:", ignoreCase = true) ||
-            track.id.startsWith("sp:", ignoreCase = true)
-        ) {
+        if (track.id.startsWith("sc:", ignoreCase = true)) {
             return runCatching { resolveViaWorkerRelay(track, now) }
                 .getOrElse { relayErr ->
                     if (relayErr is CancellationException) throw relayErr
@@ -83,6 +81,28 @@ internal class StreamResolver(
         }
 
         val prefs = playbackPreferencesStore?.preferences?.value ?: PlaybackPreferences()
+
+        if (track.id.startsWith("sp:", ignoreCase = true)) {
+            val preferSc = prefs.hasPlatformPriority && prefs.preferredPlatform == PreferredPlatform.SOUNDCLOUD
+            return if (preferSc) {
+                runCatching { resolveViaWorkerRelay(track, now) }
+                    .getOrElse { relayErr ->
+                        if (relayErr is CancellationException) throw relayErr
+                        Log.w(TAG, "Preferred SC relay failed for ${track.id} (${relayErr.message}), falling back to YouTube Music")
+                        resolveSpotifyOrScViaYoutubeSearch(track, System.currentTimeMillis())
+                            ?: throw relayErr
+                    }
+            } else {
+                runCatching {
+                    resolveSpotifyOrScViaYoutubeSearch(track, now)
+                        ?: error("No YouTube Music match for ${track.id}")
+                }.getOrElse { ytErr ->
+                    if (ytErr is CancellationException) throw ytErr
+                    Log.w(TAG, "YouTube Music match failed for ${track.id} (${ytErr.message}), falling back to SC relay")
+                    resolveViaWorkerRelay(track, System.currentTimeMillis())
+                }
+            }
+        }
         if (prefs.hasPlatformPriority) {
             return when (prefs.preferredPlatform) {
                 PreferredPlatform.SOUNDCLOUD -> {
@@ -192,14 +212,23 @@ internal class StreamResolver(
             .orEmpty()
         if (candidates.isEmpty()) return null
         val targetDurMs = track.durationMs
-        val best = if (targetDurMs != null && targetDurMs > 0L) {
-            candidates.minByOrNull { c ->
-                val d = c.durationMs
-                if (d != null && d > 0L) kotlin.math.abs(d - targetDurMs) else Long.MAX_VALUE / 2
-            } ?: candidates.first()
-        } else {
-            candidates.first()
-        }
+        val origTitleLower = track.title.lowercase()
+        val unwantedTags = listOf("remix", "cover", "slowed", "reverb", "sped up", "nightcore", "8d", "live", "instrumental", "karaoke")
+        val best = candidates.minByOrNull { c ->
+            val titleLower = c.title.lowercase()
+            var penalty = 0L
+            for (tag in unwantedTags) {
+                if (titleLower.contains(tag) && !origTitleLower.contains(tag)) {
+                    penalty += 120_000L
+                }
+            }
+            val durDiff = if (targetDurMs != null && targetDurMs > 0L && c.durationMs != null && c.durationMs > 0L) {
+                kotlin.math.abs(c.durationMs - targetDurMs)
+            } else {
+                30_000L
+            }
+            penalty + durDiff
+        } ?: candidates.first()
         Log.i(TAG, "Matched ${track.id} (${track.title}) -> YT ${best.id} (${best.title})")
         return resolveDirectInnertubeByVideoId(best.id, now)
     }
