@@ -53,13 +53,15 @@ object AudioLoudnessAnalyzer {
         val blocks = ArrayList<Double>(256)
         if (isHls) {
             val playlistText = fetchText(streamUrl, headers) ?: return null
+            val initUrl = parseHlsInitMapUrl(playlistText, streamUrl)
+            val initBytes = initUrl?.let { fetchBytes(it, headers, maxBytes = 256 * 1024) }
             val segmentUrls = parseHlsSegments(playlistText, streamUrl)
             if (segmentUrls.isEmpty()) return null
             val indices = pickSampleIndices(segmentUrls.size)
             for (idx in indices) {
                 val segFile = File.createTempFile("lufs_seg_", ".tmp", tempDir)
                 try {
-                    if (downloadToFile(segmentUrls[idx], headers, null, segFile, maxBytes = 512 * 1024)) {
+                    if (downloadToFile(segmentUrls[idx], headers, null, segFile, maxBytes = 512 * 1024, prependBytes = initBytes)) {
                         collectFileBlockEnergies(segFile, blocks, SAMPLE_SECONDS_PER_CHUNK, minFrames = 0)
                     }
                 } finally {
@@ -110,6 +112,51 @@ object AudioLoudnessAnalyzer {
             (count * 0.52).toInt().coerceIn(0, count - 1),
             (count * 0.76).toInt().coerceIn(0, count - 1),
         ).distinct()
+    }
+
+    private fun parseHlsInitMapUrl(playlist: String, baseUrl: String): String? {
+        val base = runCatching { URL(baseUrl) }.getOrNull()
+        val regex = Regex("""URI="([^"]+)"""")
+        for (raw in playlist.lineSequence()) {
+            val line = raw.trim()
+            if (line.startsWith("#EXT-X-MAP:", ignoreCase = true)) {
+                val uri = regex.find(line)?.groupValues?.getOrNull(1) ?: continue
+                return if (uri.startsWith("http://") || uri.startsWith("https://")) uri
+                else if (base != null) URL(base, uri).toString()
+                else uri
+            }
+        }
+        return null
+    }
+
+    private fun fetchBytes(urlStr: String, headers: Map<String, String>, maxBytes: Int): ByteArray? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = HTTP_TIMEOUT_MS
+                readTimeout = HTTP_TIMEOUT_MS
+                instanceFollowRedirects = true
+                headers.forEach { (k, v) -> setRequestProperty(k, v) }
+            }
+            if (conn.responseCode !in 200..299) return null
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            conn.inputStream.use { input ->
+                while (total < maxBytes) {
+                    val read = input.read(buf, 0, minOf(buf.size, maxBytes - total))
+                    if (read <= 0) break
+                    out.write(buf, 0, read)
+                    total += read
+                }
+            }
+            out.toByteArray().takeIf { it.isNotEmpty() }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
     }
 
     private fun parseHlsSegments(playlist: String, baseUrl: String): List<String> {
@@ -176,6 +223,7 @@ object AudioLoudnessAnalyzer {
         rangeHeader: String?,
         target: File,
         maxBytes: Int,
+        prependBytes: ByteArray? = null,
     ): Boolean {
         var conn: HttpURLConnection? = null
         return try {
@@ -192,6 +240,9 @@ object AudioLoudnessAnalyzer {
             var total = 0
             conn.inputStream.use { input ->
                 target.outputStream().use { output ->
+                    if (prependBytes != null && prependBytes.isNotEmpty()) {
+                        output.write(prependBytes)
+                    }
                     while (total < maxBytes) {
                         val read = input.read(buf, 0, minOf(buf.size, maxBytes - total))
                         if (read <= 0) break

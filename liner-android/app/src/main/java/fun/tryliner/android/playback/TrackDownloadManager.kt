@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import `fun`.tryliner.android.core.RustCoreBridge
+import `fun`.tryliner.android.core.model.SearchResult
 import `fun`.tryliner.android.core.model.Track
 import `fun`.tryliner.android.core.network.InnertubeClient
 import `fun`.tryliner.android.core.network.LinerApiClient
@@ -217,8 +218,28 @@ class TrackDownloadManager(
         if (track.id.startsWith("sp:", ignoreCase = true) ||
             track.id.startsWith("sc:", ignoreCase = true)
         ) {
-            val relay = apiClient.resolveStream(track.id, track.title, track.artistNames, track.durationMs)
-            return DownloadTarget(url = relay.url, isHls = relay.isHls)
+            return try {
+                val relay = apiClient.resolveStream(track.id, track.title, track.artistNames, track.durationMs)
+                DownloadTarget(url = relay.url, isHls = relay.isHls)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (relayErr: Throwable) {
+                val query = listOf(track.artistNames, track.title).filter { it.isNotBlank() }.joinToString(" ").trim()
+                val match = if (query.isNotBlank()) {
+                    runCatching { innertubeClient.search(query, type = "tracks") }.getOrNull()
+                        ?.filterIsInstance<SearchResult.TrackItem>()
+                        ?.firstOrNull { it.id.length == 11 }
+                } else {
+                    null
+                } ?: throw relayErr
+                val direct = innertubeClient.resolveAudioStream(match.id, verifyReachable = false)
+                DownloadTarget(
+                    url = direct.url,
+                    contentLength = direct.contentLength,
+                    isHls = false,
+                    loudnessDb = direct.loudnessDb
+                )
+            }
         }
         val prefs = playbackPreferencesStore?.preferences?.value ?: PlaybackPreferences()
         if (prefs.hasPlatformPriority && prefs.preferredPlatform == PreferredPlatform.SOUNDCLOUD) {

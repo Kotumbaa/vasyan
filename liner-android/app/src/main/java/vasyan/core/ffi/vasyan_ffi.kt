@@ -777,7 +777,7 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_vasyan_ffi_fn_func_measure_file_loudness_db(`filePath`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    fun uniffi_vasyan_ffi_fn_func_resolve_youtube_audio(`videoId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    fun uniffi_vasyan_ffi_fn_func_resolve_youtube_audio(`videoId`: RustBuffer.ByValue,`verifyStream`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_vasyan_ffi_fn_func_vasyan_core_version(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -953,7 +953,7 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_vasyan_ffi_checksum_func_measure_file_loudness_db() != 35646.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_vasyan_ffi_checksum_func_resolve_youtube_audio() != 35031.toShort()) {
+    if (lib.uniffi_vasyan_ffi_checksum_func_resolve_youtube_audio() != 59811.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_vasyan_ffi_checksum_func_vasyan_core_version() != 52898.toShort()) {
@@ -2028,12 +2028,13 @@ public object FfiConverterSequenceTypeFfiHttpHeader: FfiConverterRustBuffer<List
 
         /**
          * Resolves a direct YouTube audio stream via Innertube (`TVHTML5` OAuth -> `VISIONOS` -> `ANDROID_VR` -> `IOS`).
+         * Pass `verify_stream = false` on mobile to avoid an extra googlevideo probe round-trip.
          */
-    @Throws(FfiException::class) fun `resolveYoutubeAudio`(`videoId`: kotlin.String): FfiResolvedStream {
+    @Throws(FfiException::class) fun `resolveYoutubeAudio`(`videoId`: kotlin.String, `verifyStream`: kotlin.Boolean): FfiResolvedStream {
             return FfiConverterTypeFfiResolvedStream.lift(
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_func_resolve_youtube_audio(
-        FfiConverterString.lower(`videoId`),_status)
+        FfiConverterString.lower(`videoId`),FfiConverterBoolean.lower(`verifyStream`),_status)
 }
     )
     }

@@ -85,8 +85,20 @@ pub async fn resolve_youtube_audio(
     client: &Client,
     track_id: &str,
 ) -> Result<ResolvedRelayStream, String> {
+    resolve_youtube_audio_with_options(client, track_id, true).await
+}
+
+pub async fn resolve_youtube_audio_with_options(
+    client: &Client,
+    track_id: &str,
+    verify_stream: bool,
+) -> Result<ResolvedRelayStream, String> {
     let video_id = normalize_video_id(track_id)?;
-    let visitor_data = get_visitor_data(client).await;
+    let visitor_data = if verify_stream {
+        get_visitor_data(client).await
+    } else {
+        get_cached_visitor_data_or_prefetch(client).await
+    };
     let mut failures = Vec::new();
 
     if let Some((access_token, tv_cfg)) = crate::youtube_auth::get_valid_access_token(client).await {
@@ -107,6 +119,7 @@ pub async fn resolve_youtube_audio(
             &tv_profile,
             visitor_data.as_deref(),
             Some(access_token.as_str()),
+            verify_stream,
         )
         .await
         {
@@ -132,7 +145,16 @@ pub async fn resolve_youtube_audio(
     }
 
     for profile in PROFILES {
-        match try_profile(client, video_id, profile, visitor_data.as_deref(), None).await {
+        match try_profile(
+            client,
+            video_id,
+            profile,
+            visitor_data.as_deref(),
+            None,
+            verify_stream,
+        )
+        .await
+        {
             Ok(stream) => {
                 logger::log(
                     "yt",
@@ -191,6 +213,30 @@ fn extract_visitor_data(text: &str) -> Option<String> {
         i += 1;
     }
     None
+}
+
+async fn get_cached_visitor_data_or_prefetch(client: &Client) -> Option<String> {
+    let mutex = VISITOR_STATE.get_or_init(|| Mutex::new(VisitorState::default()));
+    let state = mutex.lock().await;
+    let now = Instant::now();
+    if let (Some(val), Some(exp)) = (&state.value, state.expires_at) {
+        if exp > now {
+            return Some(val.clone());
+        }
+    }
+    let should_prefetch = state
+        .failed_at
+        .map(|f| now.duration_since(f) >= VISITOR_FAILURE_COOLDOWN)
+        .unwrap_or(true);
+    let existing = state.value.clone();
+    drop(state);
+    if should_prefetch {
+        let client_clone = client.clone();
+        tokio::spawn(async move {
+            let _ = get_visitor_data(&client_clone).await;
+        });
+    }
+    existing
 }
 
 async fn get_visitor_data(client: &Client) -> Option<String> {
@@ -328,6 +374,7 @@ async fn try_profile(
     profile: &InnertubeProfile<'_>,
     visitor_data: Option<&str>,
     auth_bearer: Option<&str>,
+    verify_stream: bool,
 ) -> Result<ResolvedRelayStream, String> {
     let mut client_ctx = json!({
         "clientName": profile.client_name,
@@ -445,7 +492,9 @@ async fn try_profile(
         })
         .ok_or_else(|| "empty candidate list".to_string())?;
 
-    assert_stream_reachable(client, &chosen_url, chosen_clen, profile.user_agent).await?;
+    if verify_stream {
+        assert_stream_reachable(client, &chosen_url, chosen_clen, profile.user_agent).await?;
+    }
 
     Ok(ResolvedRelayStream {
         url: chosen_url,

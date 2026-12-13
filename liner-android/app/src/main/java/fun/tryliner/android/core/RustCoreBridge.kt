@@ -68,10 +68,10 @@ object RustCoreBridge {
         }
     }
 
-    suspend fun resolveYoutubeAudio(videoId: String): FfiResolvedStream? {
+    suspend fun resolveYoutubeAudio(videoId: String, verifyStream: Boolean = false): FfiResolvedStream? {
         if (!isAvailable) return null
         return withContext(Dispatchers.IO) {
-            ffiResolveYoutubeAudio(videoId)
+            ffiResolveYoutubeAudio(videoId, verifyStream)
         }
     }
 

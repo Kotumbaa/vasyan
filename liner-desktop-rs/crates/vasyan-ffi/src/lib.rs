@@ -186,12 +186,17 @@ pub fn vasyan_core_version() -> String {
 }
 
 /// Resolves a direct YouTube audio stream via Innertube (`TVHTML5` OAuth -> `VISIONOS` -> `ANDROID_VR` -> `IOS`).
+/// Pass `verify_stream = false` on mobile to avoid an extra googlevideo probe round-trip.
 #[uniffi::export]
-pub fn resolve_youtube_audio(video_id: String) -> Result<FfiResolvedStream, FfiError> {
+pub fn resolve_youtube_audio(
+    video_id: String,
+    verify_stream: bool,
+) -> Result<FfiResolvedStream, FfiError> {
     let resolved = runtime()
-        .block_on(vasyan_core::innertube::resolve_youtube_audio(
+        .block_on(vasyan_core::innertube::resolve_youtube_audio_with_options(
             http_client(),
             &video_id,
+            verify_stream,
         ))
         .map_err(FfiError::from)?;
     Ok(FfiResolvedStream {

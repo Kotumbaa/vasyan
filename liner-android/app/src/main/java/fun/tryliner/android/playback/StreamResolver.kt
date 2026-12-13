@@ -3,6 +3,7 @@ package `fun`.tryliner.android.playback
 import android.net.Uri
 import android.util.Log
 import `fun`.tryliner.android.core.RustCoreBridge
+import `fun`.tryliner.android.core.model.SearchResult
 import `fun`.tryliner.android.core.model.Track
 import `fun`.tryliner.android.core.network.InnertubeClient
 import `fun`.tryliner.android.core.network.LinerApiClient
@@ -72,7 +73,13 @@ internal class StreamResolver(
         if (track.id.startsWith("sc:", ignoreCase = true) ||
             track.id.startsWith("sp:", ignoreCase = true)
         ) {
-            return resolveViaWorkerRelay(track, now)
+            return runCatching { resolveViaWorkerRelay(track, now) }
+                .getOrElse { relayErr ->
+                    if (relayErr is CancellationException) throw relayErr
+                    Log.w(TAG, "Relay failed for ${track.id} (${relayErr.message}), falling back to YouTube Music search")
+                    resolveSpotifyOrScViaYoutubeSearch(track, System.currentTimeMillis())
+                        ?: throw relayErr
+                }
         }
 
         val prefs = playbackPreferencesStore?.preferences?.value ?: PlaybackPreferences()
@@ -169,12 +176,43 @@ internal class StreamResolver(
         }
     }
 
-    private suspend fun resolveDirectInnertube(track: Track, now: Long): CachedResolvedStream {
+    private suspend fun resolveSpotifyOrScViaYoutubeSearch(
+        track: Track,
+        now: Long,
+    ): CachedResolvedStream? {
+        val query = listOf(track.artistNames, track.title)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .trim()
+        if (query.isBlank()) return null
+        val candidates = runCatching { innertubeClient.search(query, type = "tracks") }
+            .getOrNull()
+            ?.filterIsInstance<SearchResult.TrackItem>()
+            ?.filter { it.id.length == 11 }
+            .orEmpty()
+        if (candidates.isEmpty()) return null
+        val targetDurMs = track.durationMs
+        val best = if (targetDurMs != null && targetDurMs > 0L) {
+            candidates.minByOrNull { c ->
+                val d = c.durationMs
+                if (d != null && d > 0L) kotlin.math.abs(d - targetDurMs) else Long.MAX_VALUE / 2
+            } ?: candidates.first()
+        } else {
+            candidates.first()
+        }
+        Log.i(TAG, "Matched ${track.id} (${track.title}) -> YT ${best.id} (${best.title})")
+        return resolveDirectInnertubeByVideoId(best.id, now)
+    }
+
+    private suspend fun resolveDirectInnertube(track: Track, now: Long): CachedResolvedStream =
+        resolveDirectInnertubeByVideoId(track.id, now)
+
+    private suspend fun resolveDirectInnertubeByVideoId(videoId: String, now: Long): CachedResolvedStream {
         if (RustCoreBridge.isAvailable) {
-            val rustResult = runCatching { RustCoreBridge.resolveYoutubeAudio(track.id) }
+            val rustResult = runCatching { RustCoreBridge.resolveYoutubeAudio(videoId, verifyStream = false) }
             val resolved = rustResult.getOrNull()
             if (resolved != null) {
-                Log.i(TAG, "Resolved direct stream via Rust core for ${track.id}: host=${Uri.parse(resolved.url).host}")
+                Log.i(TAG, "Resolved direct stream via Rust core for $videoId: host=${Uri.parse(resolved.url).host}")
                 return CachedResolvedStream(
                     url = resolved.url,
                     isHls = resolved.isHls,
@@ -185,10 +223,10 @@ internal class StreamResolver(
             }
             val err = rustResult.exceptionOrNull()
             if (err is CancellationException) throw err
-            Log.w(TAG, "Rust Innertube failed for ${track.id} (${err?.message}), falling back to Kotlin Innertube")
+            Log.w(TAG, "Rust Innertube failed for $videoId (${err?.message}), falling back to Kotlin Innertube")
         }
-        val fresh = innertubeClient.resolveAudioStream(track.id, verifyReachable = false)
-        Log.i(TAG, "Resolved direct stream for ${track.id}: host=${Uri.parse(fresh.url).host}")
+        val fresh = innertubeClient.resolveAudioStream(videoId, verifyReachable = false)
+        Log.i(TAG, "Resolved direct stream for $videoId: host=${Uri.parse(fresh.url).host}")
         val expMs = fresh.expiresAt
             ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
             ?: (now + 5L * 60L * 60L * 1000L)
