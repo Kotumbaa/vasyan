@@ -355,7 +355,7 @@ fun MiniPlayerBar(
                     modifier = Modifier.weight(1f),
                     label = "miniPlayerMetadata"
                 ) { (displayTitle, displayArtist) ->
-                    Column {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
                             text = displayTitle,
                             style = MaterialTheme.typography.labelLarge.copy(
@@ -364,14 +364,22 @@ fun MiniPlayerBar(
                             ),
                             color = LinerColors.TextPrimary,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = false,
+                            overflow = if (reducedMotion) TextOverflow.Ellipsis else TextOverflow.Clip,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .playerMarquee(reducedMotion = reducedMotion, velocity = 34.dp, spacing = 32.dp)
                         )
                         Text(
                             text = displayArtist,
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                             color = Color.White.copy(alpha = 0.58f),
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = false,
+                            overflow = if (reducedMotion) TextOverflow.Ellipsis else TextOverflow.Clip,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .playerMarquee(reducedMotion = reducedMotion, velocity = 30.dp, spacing = 32.dp)
                         )
                     }
                 }

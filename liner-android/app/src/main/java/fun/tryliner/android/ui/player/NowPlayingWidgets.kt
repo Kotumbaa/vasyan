@@ -37,8 +37,12 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.MarqueeAnimationMode
+import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -343,4 +347,42 @@ internal fun Modifier.sheetDismissDrag(
                 }
             )
         }
+}
+
+/**
+ * Smooth continuous circular marquee for long track titles and artist names in mini and full player.
+ * Scrolls seamlessly only when text overflows its container, with soft right-edge fade and reduced-motion support.
+ */
+internal fun Modifier.playerMarquee(
+    reducedMotion: Boolean,
+    velocity: Dp = 36.dp,
+    spacing: Dp = 36.dp,
+    edgeFadeWidth: Dp = 14.dp,
+): Modifier = if (reducedMotion) {
+    this
+} else {
+    this
+        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+        .drawWithContent {
+            drawContent()
+            val fadePx = edgeFadeWidth.toPx().coerceAtMost(size.width * 0.25f)
+            if (fadePx > 1f && size.width > fadePx * 2f) {
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(Color.Black, Color.Transparent),
+                        startX = size.width - fadePx,
+                        endX = size.width,
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
+        }
+        .basicMarquee(
+            iterations = Int.MAX_VALUE,
+            animationMode = MarqueeAnimationMode.Immediately,
+            repeatDelayMillis = 1400,
+            initialDelayMillis = 1200,
+            spacing = MarqueeSpacing(spacing),
+            velocity = velocity,
+        )
 }

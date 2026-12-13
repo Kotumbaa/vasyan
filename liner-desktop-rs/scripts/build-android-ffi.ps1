@@ -1,3 +1,7 @@
+param(
+    [switch]$AllAbis
+)
+
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -13,11 +17,17 @@ if (-not $env:ANDROID_NDK_HOME) {
     $env:ANDROID_NDK_HOME = $latest.FullName
 }
 
-Write-Host "Using ANDROID_NDK_HOME=$($env:ANDROID_NDK_HOME)"
+$abiArgs = if ($AllAbis) {
+    @("-t", "arm64-v8a", "-t", "armeabi-v7a", "-t", "x86_64")
+} else {
+    @("-t", "arm64-v8a")
+}
+
+Write-Host "Using ANDROID_NDK_HOME=$($env:ANDROID_NDK_HOME) (ABIs: $($abiArgs -join ' '))"
 Push-Location $rsDir
 try {
-    # 1. Cross-compile libvasyan_ffi.so for arm64-v8a (API 26+)
-    cargo ndk -t arm64-v8a -P 26 -o $jniLibsDir build --release -p vasyan-ffi
+    # 1. Cross-compile libvasyan_ffi.so for Android (API 26+)
+    cargo ndk @abiArgs -P 26 -o $jniLibsDir build --release -p vasyan-ffi
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     # 2. Build unstripped host library for UniFFI metadata & generate Kotlin + Swift bindings

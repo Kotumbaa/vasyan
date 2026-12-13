@@ -703,7 +703,7 @@ fun NowPlayingScreen(
                     modifier = Modifier.weight(1f),
                     label = "nowPlayingMetadata"
                 ) { (_, displayTitle, displayArtistNames) ->
-                    Column {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         val albumId = track?.album?.id?.takeIf { it.isNotBlank() }
                         Text(
                             text = displayTitle ?: "Ничего не играет",
@@ -713,11 +713,12 @@ fun NowPlayingScreen(
                                 fontWeight = FontWeight.Bold
                             ),
                             color = Color.White,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            softWrap = true,
-                            modifier = if (albumId != null) {
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = if (reducedMotion) TextOverflow.Ellipsis else TextOverflow.Clip,
+                            modifier = (if (albumId != null) {
                                 Modifier
+                                    .fillMaxWidth()
                                     .clip(RoundedCornerShape(6.dp))
                                     .clickable {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -725,8 +726,8 @@ fun NowPlayingScreen(
                                     }
                                     .padding(vertical = 2.dp)
                             } else {
-                                Modifier
-                            }
+                                Modifier.fillMaxWidth()
+                            }).playerMarquee(reducedMotion = reducedMotion, velocity = 38.dp, spacing = 40.dp)
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         val primaryArtist = track?.artists?.firstOrNull()
@@ -747,11 +748,12 @@ fun NowPlayingScreen(
                                 lineHeight = 20.sp
                             ),
                             color = Color.White.copy(alpha = 0.72f),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            softWrap = true,
-                            modifier = if (artistTargetId != null) {
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = if (reducedMotion) TextOverflow.Ellipsis else TextOverflow.Clip,
+                            modifier = (if (artistTargetId != null) {
                                 Modifier
+                                    .fillMaxWidth()
                                     .clip(RoundedCornerShape(6.dp))
                                     .clickable {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -759,8 +761,8 @@ fun NowPlayingScreen(
                                     }
                                     .padding(vertical = 2.dp)
                             } else {
-                                Modifier
-                            }
+                                Modifier.fillMaxWidth()
+                            }).playerMarquee(reducedMotion = reducedMotion, velocity = 34.dp, spacing = 40.dp)
                         )
                     }
                 }
