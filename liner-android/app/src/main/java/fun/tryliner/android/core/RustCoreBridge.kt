@@ -12,6 +12,8 @@ import vasyan.core.ffi.FfiResolvedStream
 import vasyan.core.ffi.FfiYouTubeDeviceCode
 import vasyan.core.ffi.FfiYouTubePollStatus
 import vasyan.core.ffi.VasyanApiClient
+import vasyan.core.ffi.VasyanPlaybackCore
+import vasyan.core.ffi.VasyanStreamResolver
 import vasyan.core.ffi.downloadStreamToFile as ffiDownloadStreamToFile
 import vasyan.core.ffi.initVasyanCore
 import vasyan.core.ffi.measureFileLoudnessDb as ffiMeasureFileLoudnessDb
@@ -35,6 +37,24 @@ object RustCoreBridge {
 
     @Volatile
     private var apiClient: VasyanApiClient? = null
+
+    @Volatile
+    private var streamResolver: VasyanStreamResolver? = null
+
+    fun getStreamResolver(baseUrl: String): VasyanStreamResolver? {
+        if (!isAvailable) return null
+        return streamResolver ?: synchronized(this) {
+            streamResolver ?: VasyanStreamResolver(baseUrl).also {
+                streamResolver = it
+                Log.i(TAG, "StreamResolver wired to Rust VasyanStreamResolver ($baseUrl)")
+            }
+        }
+    }
+
+    fun createPlaybackCore(): VasyanPlaybackCore? {
+        if (!isAvailable) return null
+        return runCatching { VasyanPlaybackCore() }.getOrNull()
+    }
 
     fun createHttpExecutor(baseUrl: String): RawHttpExecutor? {
         if (!isAvailable) return null

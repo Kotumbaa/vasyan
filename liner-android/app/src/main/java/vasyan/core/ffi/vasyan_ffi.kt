@@ -740,6 +740,56 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -770,6 +820,60 @@ internal interface UniffiLib : Library {
     fun uniffi_vasyan_ffi_fn_method_vasyanapiclient_popular_json(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_vasyan_ffi_fn_method_vasyanapiclient_resolve_relay_stream(`ptr`: Pointer,`videoId`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`artist`: RustBuffer.ByValue,`durationMs`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_vasyan_ffi_fn_clone_vasyanplaybackcore(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): Pointer
+    fun uniffi_vasyan_ffi_fn_free_vasyanplaybackcore(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_vasyan_ffi_fn_constructor_vasyanplaybackcore_new(uniffi_out_err: UniffiRustCallStatus, 
+    ): Pointer
+    fun uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_add_to_queue_json(`ptr`: Pointer,`trackJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_append_wave_tracks_json(`ptr`: Pointer,`tracksJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
+    fun uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_clear(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_current_track_json(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_cycle_repeat_mode(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_needs_wave_refill(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_next_track_json(`ptr`: Pointer,`manual`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_play_index_json(`ptr`: Pointer,`index`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_play_next_json(`ptr`: Pointer,`trackJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_prev_track_json(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_remove_at(`ptr`: Pointer,`index`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_set_queue_json(`ptr`: Pointer,`tracksJson`: RustBuffer.ByValue,`startIndex`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_set_repeat_mode(`ptr`: Pointer,`mode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_start_wave_json(`ptr`: Pointer,`vibe`: RustBuffer.ByValue,`tracksJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_toggle_shuffle(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_wave_exclude_ids(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_vasyan_ffi_fn_clone_vasyanstreamresolver(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): Pointer
+    fun uniffi_vasyan_ffi_fn_free_vasyanstreamresolver(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_vasyan_ffi_fn_constructor_vasyanstreamresolver_new(`baseUrl`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Pointer
+    fun uniffi_vasyan_ffi_fn_method_vasyanstreamresolver_clear_cache(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_vasyan_ffi_fn_method_vasyanstreamresolver_get_cached(`ptr`: Pointer,`trackId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_vasyan_ffi_fn_method_vasyanstreamresolver_invalidate(`ptr`: Pointer,`trackId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_vasyan_ffi_fn_method_vasyanstreamresolver_mark_prefer_relay(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_vasyan_ffi_fn_method_vasyanstreamresolver_resolve_track(`ptr`: Pointer,`trackId`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`artist`: RustBuffer.ByValue,`durationMs`: Long,`hasPlatformPriority`: Byte,`preferredPlatform`: RustBuffer.ByValue,`verifyStream`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_vasyan_ffi_fn_func_download_stream_to_file(`url`: RustBuffer.ByValue,`isHls`: Byte,`destPath`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -925,7 +1029,53 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_vasyan_ffi_checksum_method_vasyanapiclient_resolve_relay_stream(
     ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_add_to_queue_json(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_append_wave_tracks_json(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_clear(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_current_track_json(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_cycle_repeat_mode(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_needs_wave_refill(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_next_track_json(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_play_index_json(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_play_next_json(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_prev_track_json(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_remove_at(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_set_queue_json(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_set_repeat_mode(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_start_wave_json(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_toggle_shuffle(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_wave_exclude_ids(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanstreamresolver_clear_cache(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanstreamresolver_get_cached(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanstreamresolver_invalidate(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanstreamresolver_mark_prefer_relay(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanstreamresolver_resolve_track(
+    ): Short
     fun uniffi_vasyan_ffi_checksum_constructor_vasyanapiclient_new(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_constructor_vasyanplaybackcore_new(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_constructor_vasyanstreamresolver_new(
     ): Short
     fun ffi_vasyan_ffi_uniffi_contract_version(
     ): Int
@@ -980,7 +1130,76 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_vasyan_ffi_checksum_method_vasyanapiclient_resolve_relay_stream() != 40570.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_add_to_queue_json() != 15075.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_append_wave_tracks_json() != 58835.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_clear() != 65045.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_current_track_json() != 44397.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_cycle_repeat_mode() != 49407.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_needs_wave_refill() != 54406.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_next_track_json() != 63425.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_play_index_json() != 47866.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_play_next_json() != 52536.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_prev_track_json() != 788.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_remove_at() != 42693.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_set_queue_json() != 37273.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_set_repeat_mode() != 40911.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_start_wave_json() != 22550.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_toggle_shuffle() != 3455.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanplaybackcore_wave_exclude_ids() != 32726.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanstreamresolver_clear_cache() != 15218.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanstreamresolver_get_cached() != 49166.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanstreamresolver_invalidate() != 55516.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanstreamresolver_mark_prefer_relay() != 8234.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanstreamresolver_resolve_track() != 40685.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_vasyan_ffi_checksum_constructor_vasyanapiclient_new() != 11390.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_constructor_vasyanplaybackcore_new() != 42314.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_constructor_vasyanstreamresolver_new() != 39698.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1050,6 +1269,29 @@ public object FfiConverterUShort: FfiConverter<UShort, Short> {
 
     override fun write(value: UShort, buf: ByteBuffer) {
         buf.putShort(value.toShort())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterUInt: FfiConverter<UInt, Int> {
+    override fun lift(value: Int): UInt {
+        return value.toUInt()
+    }
+
+    override fun read(buf: ByteBuffer): UInt {
+        return lift(buf.getInt())
+    }
+
+    override fun lower(value: UInt): Int {
+        return value.toInt()
+    }
+
+    override fun allocationSize(value: UInt) = 4UL
+
+    override fun write(value: UInt, buf: ByteBuffer) {
+        buf.putInt(value.toInt())
     }
 }
 
@@ -1524,6 +1766,768 @@ public object FfiConverterTypeVasyanApiClient: FfiConverter<VasyanApiClient, Poi
 }
 
 
+// This template implements a class for working with a Rust struct via a Pointer/Arc<T>
+// to the live Rust struct on the other side of the FFI.
+//
+// Each instance implements core operations for working with the Rust `Arc<T>` and the
+// Kotlin Pointer to work with the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque pointer to the underlying Rust struct.
+//     Method calls need to read this pointer from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its pointer should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the pointer, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the pointer, but is interrupted
+//      before it can pass the pointer over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read pointer value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
+ * Cross-platform queue, shuffle/repeat, and "My Wave" state machine.
+ */
+public interface VasyanPlaybackCoreInterface {
+    
+    fun `addToQueueJson`(`trackJson`: kotlin.String)
+    
+    fun `appendWaveTracksJson`(`tracksJson`: kotlin.String): kotlin.UInt
+    
+    fun `clear`()
+    
+    fun `currentTrackJson`(): kotlin.String?
+    
+    fun `cycleRepeatMode`(): FfiRepeatMode
+    
+    fun `needsWaveRefill`(): kotlin.Boolean
+    
+    fun `nextTrackJson`(`manual`: kotlin.Boolean): kotlin.String?
+    
+    fun `playIndexJson`(`index`: kotlin.UInt): kotlin.String?
+    
+    fun `playNextJson`(`trackJson`: kotlin.String)
+    
+    fun `prevTrackJson`(): kotlin.String?
+    
+    fun `removeAt`(`index`: kotlin.UInt)
+    
+    fun `setQueueJson`(`tracksJson`: kotlin.String, `startIndex`: kotlin.UInt): kotlin.String?
+    
+    fun `setRepeatMode`(`mode`: FfiRepeatMode)
+    
+    fun `startWaveJson`(`vibe`: kotlin.String, `tracksJson`: kotlin.String): kotlin.String?
+    
+    fun `toggleShuffle`(): kotlin.Boolean
+    
+    fun `waveExcludeIds`(): List<kotlin.String>
+    
+    companion object
+}
+
+/**
+ * Cross-platform queue, shuffle/repeat, and "My Wave" state machine.
+ */
+open class VasyanPlaybackCore: Disposable, AutoCloseable, VasyanPlaybackCoreInterface {
+
+    constructor(pointer: Pointer) {
+        this.pointer = pointer
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(pointer))
+    }
+
+    /**
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noPointer: NoPointer) {
+        this.pointer = null
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(pointer))
+    }
+    constructor() :
+        this(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_constructor_vasyanplaybackcore_new(
+        _status)
+}
+    )
+
+    protected val pointer: Pointer?
+    protected val cleanable: UniffiCleaner.Cleanable
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithPointer(block: (ptr: Pointer) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the pointer being freed concurrently.
+        try {
+            return block(this.uniffiClonePointer())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val pointer: Pointer?) : Runnable {
+        override fun run() {
+            pointer?.let { ptr ->
+                uniffiRustCall { status ->
+                    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_free_vasyanplaybackcore(ptr, status)
+                }
+            }
+        }
+    }
+
+    fun uniffiClonePointer(): Pointer {
+        return uniffiRustCall() { status ->
+            UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_clone_vasyanplaybackcore(pointer!!, status)
+        }
+    }
+
+    
+    @Throws(FfiException::class)override fun `addToQueueJson`(`trackJson`: kotlin.String)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_add_to_queue_json(
+        it, FfiConverterString.lower(`trackJson`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(FfiException::class)override fun `appendWaveTracksJson`(`tracksJson`: kotlin.String): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_append_wave_tracks_json(
+        it, FfiConverterString.lower(`tracksJson`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `clear`()
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_clear(
+        it, _status)
+}
+    }
+    
+    
+
+    override fun `currentTrackJson`(): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_current_track_json(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `cycleRepeatMode`(): FfiRepeatMode {
+            return FfiConverterTypeFfiRepeatMode.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_cycle_repeat_mode(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `needsWaveRefill`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_needs_wave_refill(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `nextTrackJson`(`manual`: kotlin.Boolean): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_next_track_json(
+        it, FfiConverterBoolean.lower(`manual`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `playIndexJson`(`index`: kotlin.UInt): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_play_index_json(
+        it, FfiConverterUInt.lower(`index`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(FfiException::class)override fun `playNextJson`(`trackJson`: kotlin.String)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_play_next_json(
+        it, FfiConverterString.lower(`trackJson`),_status)
+}
+    }
+    
+    
+
+    override fun `prevTrackJson`(): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_prev_track_json(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `removeAt`(`index`: kotlin.UInt)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_remove_at(
+        it, FfiConverterUInt.lower(`index`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(FfiException::class)override fun `setQueueJson`(`tracksJson`: kotlin.String, `startIndex`: kotlin.UInt): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_set_queue_json(
+        it, FfiConverterString.lower(`tracksJson`),FfiConverterUInt.lower(`startIndex`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `setRepeatMode`(`mode`: FfiRepeatMode)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_set_repeat_mode(
+        it, FfiConverterTypeFfiRepeatMode.lower(`mode`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(FfiException::class)override fun `startWaveJson`(`vibe`: kotlin.String, `tracksJson`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_start_wave_json(
+        it, FfiConverterString.lower(`vibe`),FfiConverterString.lower(`tracksJson`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `toggleShuffle`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_toggle_shuffle(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `waveExcludeIds`(): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanplaybackcore_wave_exclude_ids(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
+    
+
+    
+    
+    companion object
+    
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeVasyanPlaybackCore: FfiConverter<VasyanPlaybackCore, Pointer> {
+
+    override fun lower(value: VasyanPlaybackCore): Pointer {
+        return value.uniffiClonePointer()
+    }
+
+    override fun lift(value: Pointer): VasyanPlaybackCore {
+        return VasyanPlaybackCore(value)
+    }
+
+    override fun read(buf: ByteBuffer): VasyanPlaybackCore {
+        // The Rust code always writes pointers as 8 bytes, and will
+        // fail to compile if they don't fit.
+        return lift(Pointer(buf.getLong()))
+    }
+
+    override fun allocationSize(value: VasyanPlaybackCore) = 8UL
+
+    override fun write(value: VasyanPlaybackCore, buf: ByteBuffer) {
+        // The Rust code always expects pointers written as 8 bytes,
+        // and will fail to compile if they don't fit.
+        buf.putLong(Pointer.nativeValue(lower(value)))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a Pointer/Arc<T>
+// to the live Rust struct on the other side of the FFI.
+//
+// Each instance implements core operations for working with the Rust `Arc<T>` and the
+// Kotlin Pointer to work with the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque pointer to the underlying Rust struct.
+//     Method calls need to read this pointer from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its pointer should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the pointer, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the pointer, but is interrupted
+//      before it can pass the pointer over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read pointer value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
+ * Cross-platform stream resolver with LRU cache, platform priority, `sp:*` YT Music matching,
+ * and 600ms YT-vs-Relay racing.
+ */
+public interface VasyanStreamResolverInterface {
+    
+    fun `clearCache`()
+    
+    fun `getCached`(`trackId`: kotlin.String): FfiResolvedStream?
+    
+    fun `invalidate`(`trackId`: kotlin.String)
+    
+    fun `markPreferRelay`()
+    
+    fun `resolveTrack`(`trackId`: kotlin.String, `title`: kotlin.String, `artist`: kotlin.String, `durationMs`: kotlin.ULong, `hasPlatformPriority`: kotlin.Boolean, `preferredPlatform`: kotlin.String, `verifyStream`: kotlin.Boolean): FfiResolvedStream
+    
+    companion object
+}
+
+/**
+ * Cross-platform stream resolver with LRU cache, platform priority, `sp:*` YT Music matching,
+ * and 600ms YT-vs-Relay racing.
+ */
+open class VasyanStreamResolver: Disposable, AutoCloseable, VasyanStreamResolverInterface {
+
+    constructor(pointer: Pointer) {
+        this.pointer = pointer
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(pointer))
+    }
+
+    /**
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noPointer: NoPointer) {
+        this.pointer = null
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(pointer))
+    }
+    constructor(`baseUrl`: kotlin.String) :
+        this(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_constructor_vasyanstreamresolver_new(
+        FfiConverterString.lower(`baseUrl`),_status)
+}
+    )
+
+    protected val pointer: Pointer?
+    protected val cleanable: UniffiCleaner.Cleanable
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithPointer(block: (ptr: Pointer) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the pointer being freed concurrently.
+        try {
+            return block(this.uniffiClonePointer())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val pointer: Pointer?) : Runnable {
+        override fun run() {
+            pointer?.let { ptr ->
+                uniffiRustCall { status ->
+                    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_free_vasyanstreamresolver(ptr, status)
+                }
+            }
+        }
+    }
+
+    fun uniffiClonePointer(): Pointer {
+        return uniffiRustCall() { status ->
+            UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_clone_vasyanstreamresolver(pointer!!, status)
+        }
+    }
+
+    override fun `clearCache`()
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanstreamresolver_clear_cache(
+        it, _status)
+}
+    }
+    
+    
+
+    override fun `getCached`(`trackId`: kotlin.String): FfiResolvedStream? {
+            return FfiConverterOptionalTypeFfiResolvedStream.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanstreamresolver_get_cached(
+        it, FfiConverterString.lower(`trackId`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `invalidate`(`trackId`: kotlin.String)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanstreamresolver_invalidate(
+        it, FfiConverterString.lower(`trackId`),_status)
+}
+    }
+    
+    
+
+    override fun `markPreferRelay`()
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanstreamresolver_mark_prefer_relay(
+        it, _status)
+}
+    }
+    
+    
+
+    
+    @Throws(FfiException::class)override fun `resolveTrack`(`trackId`: kotlin.String, `title`: kotlin.String, `artist`: kotlin.String, `durationMs`: kotlin.ULong, `hasPlatformPriority`: kotlin.Boolean, `preferredPlatform`: kotlin.String, `verifyStream`: kotlin.Boolean): FfiResolvedStream {
+            return FfiConverterTypeFfiResolvedStream.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanstreamresolver_resolve_track(
+        it, FfiConverterString.lower(`trackId`),FfiConverterString.lower(`title`),FfiConverterString.lower(`artist`),FfiConverterULong.lower(`durationMs`),FfiConverterBoolean.lower(`hasPlatformPriority`),FfiConverterString.lower(`preferredPlatform`),FfiConverterBoolean.lower(`verifyStream`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+
+    
+    
+    companion object
+    
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeVasyanStreamResolver: FfiConverter<VasyanStreamResolver, Pointer> {
+
+    override fun lower(value: VasyanStreamResolver): Pointer {
+        return value.uniffiClonePointer()
+    }
+
+    override fun lift(value: Pointer): VasyanStreamResolver {
+        return VasyanStreamResolver(value)
+    }
+
+    override fun read(buf: ByteBuffer): VasyanStreamResolver {
+        // The Rust code always writes pointers as 8 bytes, and will
+        // fail to compile if they don't fit.
+        return lift(Pointer(buf.getLong()))
+    }
+
+    override fun allocationSize(value: VasyanStreamResolver) = 8UL
+
+    override fun write(value: VasyanStreamResolver, buf: ByteBuffer) {
+        // The Rust code always expects pointers written as 8 bytes,
+        // and will fail to compile if they don't fit.
+        buf.putLong(Pointer.nativeValue(lower(value)))
+    }
+}
+
+
 
 data class FfiDownloadResult (
     var `bytesWritten`: kotlin.ULong, 
@@ -1776,6 +2780,37 @@ public object FfiConverterTypeFfiError : FfiConverterRustBuffer<FfiException> {
 
 
 
+
+enum class FfiRepeatMode {
+    
+    OFF,
+    ALL,
+    ONE;
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiRepeatMode: FfiConverterRustBuffer<FfiRepeatMode> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiRepeatMode.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiRepeatMode) = 4UL
+
+    override fun write(value: FfiRepeatMode, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
 sealed class FfiYouTubePollStatus {
     
     object Pending : FfiYouTubePollStatus()
@@ -1958,6 +2993,66 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
         } else {
             buf.put(1)
             FfiConverterString.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeFfiResolvedStream: FfiConverterRustBuffer<FfiResolvedStream?> {
+    override fun read(buf: ByteBuffer): FfiResolvedStream? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeFfiResolvedStream.read(buf)
+    }
+
+    override fun allocationSize(value: FfiResolvedStream?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeFfiResolvedStream.allocationSize(value)
+        }
+    }
+
+    override fun write(value: FfiResolvedStream?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeFfiResolvedStream.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
+    override fun read(buf: ByteBuffer): List<kotlin.String> {
+        val len = buf.getInt()
+        return List<kotlin.String>(len) {
+            FfiConverterString.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.String>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterString.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.String>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterString.write(it, buf)
         }
     }
 }

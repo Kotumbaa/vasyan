@@ -1,10 +1,8 @@
-use std::time::Duration;
 use vasyan_core::api::LinerApi;
 use vasyan_core::audio::{
     effective_audio_volume, normalization_gain, play_cached_bytes, prepare_and_play,
     ActiveStreamSource, AudioEngine,
 };
-use vasyan_core::innertube;
 use vasyan_core::logger;
 use vasyan_core::models::{ResolvedRelayStream, Track};
 use vasyan_core::storage;
@@ -184,111 +182,16 @@ pub async fn resolve_and_play_track(
     }
 }
 
-async fn resolve_sp_via_youtube_search(
-    api: &LinerApi,
-    track: &Track,
-) -> Result<ResolvedRelayStream, String> {
-    let artist = track
-        .artists
-        .iter()
-        .map(|a| a.name.as_str())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let query = format!("{artist} {}", track.title).trim().to_string();
-    if query.is_empty() {
-        return Err("Empty query for sp: track".to_string());
-    }
-    let candidates = api.search_tracks(&query).await?;
-    let orig_lower = track.title.to_lowercase();
-    let unwanted = [
-        "remix",
-        "cover",
-        "slowed",
-        "reverb",
-        "sped up",
-        "nightcore",
-        "8d",
-        "live",
-        "instrumental",
-    ];
-    let best = candidates
-        .into_iter()
-        .filter(|c| c.id.len() == 11 && !c.id.starts_with("sp:") && !c.id.starts_with("sc:"))
-        .min_by_key(|c| {
-            let tl = c.title.to_lowercase();
-            let penalty: u64 = unwanted
-                .iter()
-                .filter(|&&tag| tl.contains(tag) && !orig_lower.contains(tag))
-                .count() as u64
-                * 120_000;
-            let diff = if track.duration_ms > 0 && c.duration_ms > 0 {
-                track.duration_ms.abs_diff(c.duration_ms)
-            } else {
-                30_000
-            };
-            penalty + diff
-        })
-        .ok_or_else(|| "No YouTube Music match".to_string())?;
-    logger::log(
-        "player",
-        format!("Matched {} ({}) -> YT {} ({})", track.id, track.title, best.id, best.title),
-    );
-    innertube::resolve_youtube_audio(api.http(), &best.id).await
-}
-
 async fn resolve_with_priority(
     api: &LinerApi,
     track: &Track,
     preferred_platform: &str,
 ) -> Result<ResolvedRelayStream, String> {
-    if preferred_platform == "soundcloud" || track.id.starts_with("sc:") {
-        match api.resolve_stream(track).await {
-            Ok(s) => return Ok(s),
-            Err(e) => {
-                logger::log("player", format!("SoundCloud/Relay failed ({e}), trying YT"));
-            }
-        }
-        return if track.id.starts_with("sp:") || track.id.starts_with("sc:") {
-            resolve_sp_via_youtube_search(api, track).await
-        } else {
-            innertube::resolve_youtube_audio(api.http(), &track.id).await
-        };
-    }
+    use std::sync::OnceLock;
+    use vasyan_core::stream_resolver::{PlatformPriority, StreamResolver};
 
-    if track.id.starts_with("sp:") {
-        match tokio::time::timeout(
-            Duration::from_secs(6),
-            resolve_sp_via_youtube_search(api, track),
-        )
-        .await
-        {
-            Ok(Ok(yt)) => return Ok(yt),
-            Ok(Err(e)) => {
-                logger::log(
-                    "player",
-                    format!("YouTube Music match failed for {} ({e}), falling back to relay", track.id),
-                );
-            }
-            Err(_) => {
-                logger::log(
-                    "player",
-                    format!("YouTube Music match timed out for {}, falling back to relay", track.id),
-                );
-            }
-        }
-        return api.resolve_stream(track).await;
-    }
-
-    let yt_fut = innertube::resolve_youtube_audio(api.http(), &track.id);
-    match tokio::time::timeout(Duration::from_secs(6), yt_fut).await {
-        Ok(Ok(yt)) => Ok(yt),
-        Ok(Err(e)) => {
-            logger::log("player", format!("YouTube failed ({e}), falling back to relay"));
-            api.resolve_stream(track).await
-        }
-        Err(_) => {
-            logger::log("player", "YouTube timed out (6s), falling back to relay");
-            api.resolve_stream(track).await
-        }
-    }
+    static RESOLVER: OnceLock<StreamResolver> = OnceLock::new();
+    let resolver = RESOLVER.get_or_init(StreamResolver::new);
+    let priority = PlatformPriority::from_str_opt(true, preferred_platform);
+    resolver.resolve(api, track, priority, true).await
 }

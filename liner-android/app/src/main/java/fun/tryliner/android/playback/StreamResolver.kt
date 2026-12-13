@@ -2,6 +2,7 @@ package `fun`.tryliner.android.playback
 
 import android.net.Uri
 import android.util.Log
+import `fun`.tryliner.android.BuildConfig
 import `fun`.tryliner.android.core.RustCoreBridge
 import `fun`.tryliner.android.core.model.SearchResult
 import `fun`.tryliner.android.core.model.Track
@@ -9,10 +10,12 @@ import `fun`.tryliner.android.core.network.InnertubeClient
 import `fun`.tryliner.android.core.network.LinerApiClient
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -55,6 +58,7 @@ internal class StreamResolver(
         synchronized(streamCacheLock) {
             streamCache.remove(trackId)
         }
+        RustCoreBridge.getStreamResolver(BuildConfig.LINER_API_BASE_URL)?.invalidate(trackId)
     }
 
     fun clearCache() {
@@ -62,14 +66,45 @@ internal class StreamResolver(
             streamCache.clear()
         }
         preferRelayUntilMs = 0L
+        RustCoreBridge.getStreamResolver(BuildConfig.LINER_API_BASE_URL)?.clearCache()
     }
 
     fun markPreferRelay(durationMs: Long = RELAY_PREFERENCE_TTL_MS) {
         preferRelayUntilMs = System.currentTimeMillis() + durationMs
+        RustCoreBridge.getStreamResolver(BuildConfig.LINER_API_BASE_URL)?.markPreferRelay()
     }
 
     suspend fun resolveDirectOrRelay(track: Track, now: Long): CachedResolvedStream {
         Log.i(TAG, "Resolving stream for ${track.id} (${track.title})")
+        val prefs = playbackPreferencesStore?.preferences?.value ?: PlaybackPreferences()
+        val rustResolver = RustCoreBridge.getStreamResolver(BuildConfig.LINER_API_BASE_URL)
+        if (rustResolver != null) {
+            val preferred = when (prefs.preferredPlatform) {
+                PreferredPlatform.SOUNDCLOUD -> "soundcloud"
+                PreferredPlatform.YOUTUBE -> "youtube"
+            }
+            val rustResolved = withContext(Dispatchers.IO) {
+                rustResolver.resolveTrack(
+                    trackId = track.id,
+                    title = track.title,
+                    artist = track.artistNames,
+                    durationMs = track.durationMs.coerceAtLeast(0L).toULong(),
+                    hasPlatformPriority = prefs.hasPlatformPriority,
+                    preferredPlatform = preferred,
+                    verifyStream = false,
+                )
+            }
+            val isSc = rustResolved.source == "soundcloud" || rustResolved.isHls
+            val ttlMs = if (isSc) 12L * 60L * 1000L else 5L * 60L * 60L * 1000L
+            Log.i(TAG, "Resolved via Rust StreamResolver for ${track.id}: source=${rustResolved.source} hls=${rustResolved.isHls}")
+            return CachedResolvedStream(
+                url = rustResolved.url,
+                isHls = rustResolved.isHls,
+                sourceLabel = if (isSc) "SC" else "YT",
+                expiresAtMs = now + ttlMs,
+                loudnessDb = rustResolved.loudnessDb,
+            )
+        }
         if (track.id.startsWith("sc:", ignoreCase = true)) {
             return runCatching { resolveViaWorkerRelay(track, now) }
                 .getOrElse { relayErr ->
@@ -79,8 +114,6 @@ internal class StreamResolver(
                         ?: throw relayErr
                 }
         }
-
-        val prefs = playbackPreferencesStore?.preferences?.value ?: PlaybackPreferences()
 
         if (track.id.startsWith("sp:", ignoreCase = true)) {
             val preferSc = prefs.hasPlatformPriority && prefs.preferredPlatform == PreferredPlatform.SOUNDCLOUD
