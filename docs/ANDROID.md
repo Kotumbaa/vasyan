@@ -48,6 +48,10 @@ liner-android\
   - Приоритет источника задаётся в `PlaybackPreferencesStore` (диалог в `LibraryScreen`): при выключенном приоритете работает гонка `600 ms` + `select` между YouTube и Worker relay (`apiClient.resolveStream()`), с запоминанием `preferRelayUntilMs` на 5 минут.
   - Следующий трек очереди предзагружается в LRU `streamCache` (`MAX_STREAM_CACHE_ENTRIES = 50`) через `1s` после старта текущего.
   - При смене сети (4G ↔ Wi-Fi) `onPlayerError` и `playIndex` автоматически повторяют резолв/воспроизведение с текущей позиции `positionMs` до 3 раз (`1.5s * attempt`).
+- **Общее Rust-ядро (`vasyan-core` + `vasyan-ffi` через UniFFI):**
+  - `LinerApplication.onCreate()` инициализирует [`RustCoreBridge`](file:///c:/liner_mod/liner-android/app/src/main/java/fun/tryliner/android/core/RustCoreBridge.kt) (`libvasyan_ffi.so`, пакет `vasyan.core.ffi`) с `dataDir = context.filesDir`.
+  - `StreamResolver.resolveDirectInnertube()` использует `vasyan-core::innertube` (`TVHTML5` OAuth → `VISIONOS` → `ANDROID_VR` → `IOS`), а `TrackDownloadManager` — `vasyan-core::download` (HLS `#EXT-X-MAP` fMP4 + чанки googlevideo + замер громкости ITU-R BS.1770 через Symphonia), с безопасным fallback на Kotlin при отсутствии `.so` (JVM-тесты / неподдерживаемые ABI).
+  - Сборка `.so` и генерация Kotlin-биндингов: `liner-desktop-rs\scripts\build-android-ffi.ps1` (`cargo ndk -t arm64-v8a -P 26` + `uniffi-bindgen`).
 - **Адаптивные чанки и офлайн:**
   - `ChunkedGoogleVideoDataSource` меняет размер чанка по запасу буфера впереди: `64 KB` → `128 KB` → `256 KB` → `512 KB` → `1 MB` → `2 MB`.
   - `TrackDownloadManager` поддерживает `sp:*`/`sc:*` через Worker relay + `downloadHls()` (включая `#EXT-X-MAP:URI="..."` init-сегмент для fMP4 и автоочистку битых `styp`-файлов без заголовка при старте), сериализует удаление под `downloadSemaphore`, а `redownloadAll()` перекачивает все офлайн-треки.

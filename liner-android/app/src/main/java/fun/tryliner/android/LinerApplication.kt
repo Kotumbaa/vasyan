@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
+import `fun`.tryliner.android.core.RustCoreBridge
 import `fun`.tryliner.android.playback.LinerPlaybackService
 
 class LinerApplication : Application() {
@@ -13,6 +14,7 @@ class LinerApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        RustCoreBridge.init(this)
         createPlaybackNotificationChannel()
         container = AppContainer(this)
     }

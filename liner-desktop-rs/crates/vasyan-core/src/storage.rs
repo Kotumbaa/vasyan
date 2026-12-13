@@ -3,7 +3,17 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::RwLock;
 use std::time::SystemTime;
+
+static CUSTOM_DATA_DIR: RwLock<Option<PathBuf>> = RwLock::new(None);
+
+/// Override the application data directory (e.g., Android `context.filesDir`).
+pub fn set_app_data_dir(dir: PathBuf) {
+    if let Ok(mut guard) = CUSTOM_DATA_DIR.write() {
+        *guard = Some(dir);
+    }
+}
 
 fn default_volume() -> f32 {
     0.5
@@ -45,6 +55,11 @@ impl Default for AppSettings {
 }
 
 pub fn app_data_dir() -> PathBuf {
+    if let Ok(guard) = CUSTOM_DATA_DIR.read() {
+        if let Some(dir) = guard.as_ref() {
+            return dir.join("vasyan-rs");
+        }
+    }
     let base = std::env::var("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
@@ -52,6 +67,11 @@ pub fn app_data_dir() -> PathBuf {
 }
 
 fn cache_dir() -> PathBuf {
+    if let Ok(guard) = CUSTOM_DATA_DIR.read() {
+        if let Some(dir) = guard.as_ref() {
+            return dir.join("vasyan-rs").join("cache");
+        }
+    }
     let base = std::env::var("LOCALAPPDATA")
         .or_else(|_| std::env::var("APPDATA"))
         .map(PathBuf::from)

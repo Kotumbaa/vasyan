@@ -1,15 +1,24 @@
+#[cfg(feature = "desktop-audio")]
 use rodio::Source;
 use std::io::Cursor;
+#[cfg(feature = "desktop-audio")]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+#[cfg(feature = "desktop-audio")]
 use std::time::Duration;
+#[cfg(feature = "desktop-audio")]
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{CodecParameters, Decoder, DecoderOptions, CODEC_TYPE_NULL};
+#[cfg(feature = "desktop-audio")]
 use symphonia::core::errors::Error as SymphoniaError;
+#[cfg(feature = "desktop-audio")]
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
+#[cfg(not(feature = "desktop-audio"))]
+use symphonia::core::formats::{FormatOptions, FormatReader};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
+#[cfg(feature = "desktop-audio")]
 use symphonia::core::units::Time;
 
 pub(super) struct SharedBytes(pub(super) Arc<Vec<u8>>);
@@ -53,14 +62,18 @@ pub(super) fn probe_audio_bytes(
 
     Ok((format, track_id, decoder, codec_params))
 }
-pub(super) struct CountingSource {
+#[cfg(feature = "desktop-audio")]
+mod desktop {
+    use super::*;
+
+pub struct CountingSource {
     inner: SymphoniaSource,
     played_samples: Arc<AtomicU64>,
     local_samples: u64,
 }
 
 impl CountingSource {
-    pub(super) fn new(inner: SymphoniaSource, played_samples: Arc<AtomicU64>) -> Self {
+    pub fn new(inner: SymphoniaSource, played_samples: Arc<AtomicU64>) -> Self {
         Self {
             inner,
             played_samples,
@@ -352,3 +365,9 @@ impl Source for SymphoniaSource {
         }
     }
 }
+}
+
+#[cfg(feature = "desktop-audio")]
+pub(super) use desktop::CountingSource;
+#[cfg(feature = "desktop-audio")]
+pub use desktop::SymphoniaSource;

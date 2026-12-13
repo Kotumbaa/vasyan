@@ -2,6 +2,7 @@ package `fun`.tryliner.android.playback
 
 import android.net.Uri
 import android.util.Log
+import `fun`.tryliner.android.core.RustCoreBridge
 import `fun`.tryliner.android.core.model.Track
 import `fun`.tryliner.android.core.network.InnertubeClient
 import `fun`.tryliner.android.core.network.LinerApiClient
@@ -169,6 +170,23 @@ internal class StreamResolver(
     }
 
     private suspend fun resolveDirectInnertube(track: Track, now: Long): CachedResolvedStream {
+        if (RustCoreBridge.isAvailable) {
+            val rustResult = runCatching { RustCoreBridge.resolveYoutubeAudio(track.id) }
+            val resolved = rustResult.getOrNull()
+            if (resolved != null) {
+                Log.i(TAG, "Resolved direct stream via Rust core for ${track.id}: host=${Uri.parse(resolved.url).host}")
+                return CachedResolvedStream(
+                    url = resolved.url,
+                    isHls = resolved.isHls,
+                    sourceLabel = "YT",
+                    expiresAtMs = now + 5L * 60L * 60L * 1000L,
+                    loudnessDb = resolved.loudnessDb
+                )
+            }
+            val err = rustResult.exceptionOrNull()
+            if (err is CancellationException) throw err
+            Log.w(TAG, "Rust Innertube failed for ${track.id} (${err?.message}), falling back to Kotlin Innertube")
+        }
         val fresh = innertubeClient.resolveAudioStream(track.id, verifyReachable = false)
         Log.i(TAG, "Resolved direct stream for ${track.id}: host=${Uri.parse(fresh.url).host}")
         val expMs = fresh.expiresAt

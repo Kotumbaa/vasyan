@@ -1,0 +1,25 @@
+[package]
+name = "vasyan-ffi"
+version = "0.1.0"
+edition = "2021"
+description = "UniFFI bindings exposing vasyan-core to Android (Kotlin)"
+
+[lib]
+name = "vasyan_ffi"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+default = []
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+vasyan-core = { path = "../vasyan-core", default-features = false }
+uniffi = "0.28"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "http2"] }
+thiserror = "2"

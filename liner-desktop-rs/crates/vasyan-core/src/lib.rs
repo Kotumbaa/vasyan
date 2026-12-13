@@ -1,6 +1,7 @@
 pub mod api;
 pub mod audio;
 pub mod cover;
+pub mod download;
 pub mod innertube;
 pub mod lan_connect;
 pub mod logger;

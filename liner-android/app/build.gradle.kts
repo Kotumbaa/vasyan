@@ -112,6 +112,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.guava)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    implementation("net.java.dev.jna:jna:5.15.0@aar")
 
     testImplementation(libs.junit5.api)
     testRuntimeOnly(libs.junit5.engine)

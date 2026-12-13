@@ -1,41 +1,47 @@
 mod decoder;
+#[cfg(feature = "desktop-audio")]
 mod engine;
 mod loudness;
+#[cfg(feature = "desktop-audio")]
 mod output;
+#[cfg(feature = "desktop-audio")]
 mod streaming;
 
+#[cfg(feature = "desktop-audio")]
 pub use decoder::SymphoniaSource;
+#[cfg(feature = "desktop-audio")]
 pub use engine::AudioEngine;
 pub use loudness::{effective_audio_volume, measure_bytes_loudness_db, normalization_gain};
+#[cfg(feature = "desktop-audio")]
 pub use streaming::{
     play_cached_bytes, play_from_source, prepare_and_play, ActiveStreamSource, HlsSegment,
 };
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop-audio"))]
 pub(crate) use streaming::download_progressive_bytes;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop-audio"))]
 use crate::logger;
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop-audio"))]
 use loudness::measure_samples_loudness_db;
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop-audio"))]
 use output::{
     choose_buffer_size, format_boost_flags, AudioOutput, BOOST_DONE, BOOST_TIME_CRITICAL_OK,
 };
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop-audio"))]
 use rodio::cpal;
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop-audio"))]
 use rodio::cpal::traits::HostTrait;
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop-audio"))]
 use rodio::Source;
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop-audio"))]
 use std::sync::atomic::Ordering;
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop-audio"))]
 use std::sync::Arc;
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop-audio"))]
 use std::thread;
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop-audio"))]
 use std::time::Duration;
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop-audio"))]
 mod tests {
     use super::*;
 

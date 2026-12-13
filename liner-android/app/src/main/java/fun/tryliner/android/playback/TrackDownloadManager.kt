@@ -3,6 +3,7 @@ package `fun`.tryliner.android.playback
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import `fun`.tryliner.android.core.RustCoreBridge
 import `fun`.tryliner.android.core.model.Track
 import `fun`.tryliner.android.core.network.InnertubeClient
 import `fun`.tryliner.android.core.network.LinerApiClient
@@ -263,6 +264,22 @@ class TrackDownloadManager(
             try {
                 val stream = resolveStreamForDownload(track)
                 part.delete()
+                if (RustCoreBridge.isAvailable) {
+                    val rustDownload = runCatching {
+                        setState(track.id, TrackDownloadState.Downloading(0.15f))
+                        RustCoreBridge.downloadStreamToFile(stream.url, stream.isHls, part.absolutePath)
+                    }
+                    val result = rustDownload.getOrNull()
+                    if (result != null && part.exists() && part.length() > 0L) {
+                        setState(track.id, TrackDownloadState.Downloading(1f))
+                        Log.i(TAG, "Downloaded ${track.id} via Rust core (${result.bytesWritten} B, loudness=${result.loudnessDb})")
+                        return result.loudnessDb ?: stream.loudnessDb
+                    }
+                    val rustErr = rustDownload.exceptionOrNull()
+                    if (rustErr is CancellationException) throw rustErr
+                    Log.w(TAG, "Rust download failed for ${track.id} (${rustErr?.message}), falling back to Kotlin downloader")
+                    part.delete()
+                }
                 if (stream.isHls) {
                     downloadHls(stream.url, part) { progress ->
                         setState(track.id, TrackDownloadState.Downloading(progress))
