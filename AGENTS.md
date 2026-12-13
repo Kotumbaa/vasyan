@@ -1,6 +1,6 @@
 # AGENTS.md — `c:\liner_mod` (`vasyan`)
 
-Экосистема **vasyan** (форк Liner): self-hosted Cloudflare Worker бэкенд, два десктоп-клиента (Electron и Rust: `vasyan` / `vasyan-gpui`) и Android-клиент. Этот файл — компактная карта и единый свод инвариантов. Детали по каждой подсистеме вынесены в тематические документы в `docs\`:
+Экосистема **vasyan** (форк Liner): self-hosted Cloudflare Worker бэкенд, нативный Rust десктоп-клиент (`vasyan-gpui` / `vasyan-core`, а архивная Electron-версия `liner-desktop/` вынесена в ветку `archive/electron`) и Android-клиент (Kotlin + Jetpack Compose + Media3 + `vasyan-ffi`). Этот файл — компактная карта и единый свод инвариантов. Детали по каждой подсистеме вынесены в тематические документы в `docs\`:
 
 - **Бэкенд (`liner-worker/`):** `docs\WORKER.md`
 - **Десктоп (`liner-desktop/` + `liner-desktop-rs/`):** `docs\DESKTOP.md`
@@ -22,9 +22,8 @@ c:\liner_mod\
 ├── .agents\skills\vasyan-ops\        # Операционные runbook'и (SKILL.md)
 ├── playlist-to-likes.js              # Утилита переноса треков плейлиста в лайки
 ├── liner-worker\                     # REST + SSE бэкенд (Cloudflare Workers + D1 + Workers AI)
-├── liner-desktop\                    # Electron + React + Vite FSD десктоп-клиент
-├── liner-desktop-rs\                 # Нативный Rust десктоп-клиент (iced + rodio + symphonia, ветка desktop-rust)
-└── liner-android\                    # Kotlin + Jetpack Compose + Media3 Android-клиент
+├── liner-desktop-rs\                 # Нативный Rust десктоп-клиент (vasyan-gpui + vasyan-core + vasyan-ffi)
+└── liner-android\                    # Kotlin + Jetpack Compose + Media3 + Rust vasyan-ffi Android-клиент
 ```
 
 ---
