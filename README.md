@@ -20,13 +20,13 @@
 | --- | --- | --- |
 | **Windows** · 10/11 x64 (Rust + GPUI) | [0.2.0](https://github.com/Kotumbaa/vasyan/releases/tag/win-v0.2.0) | [**EXE**](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.2.0/vasyan-gpui.exe) · [ZIP](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.2.0/Vasyan-0.2.0-win-x64.zip) |
 | **Android** · 8.0+ (`arm64-v8a`, Rust core) | [0.4.0](https://github.com/Kotumbaa/vasyan/releases/tag/v0.4.0) | [**APK**](https://github.com/Kotumbaa/vasyan/releases/download/v0.4.0/app-debug.apk) |
-| **Mac с Apple Silicon** · macOS 13+ (архив Electron) | [0.2.12 beta 1](https://github.com/Kotumbaa/vasyan/releases/tag/macos-v0.2.12-beta.1) | [**DMG**](https://github.com/Kotumbaa/vasyan/releases/download/macos-v0.2.12-beta.1/Vasyan-0.2.12-arm64.dmg) · [ZIP](https://github.com/Kotumbaa/vasyan/releases/download/macos-v0.2.12-beta.1/Vasyan-0.2.12-arm64.zip) |
+| **Mac с Apple Silicon** · macOS 13+ (архив) | [0.2.12 beta 1](https://github.com/Kotumbaa/vasyan/releases/tag/macos-v0.2.12-beta.1) | [**DMG**](https://github.com/Kotumbaa/vasyan/releases/download/macos-v0.2.12-beta.1/Vasyan-0.2.12-arm64.dmg) · [ZIP](https://github.com/Kotumbaa/vasyan/releases/download/macos-v0.2.12-beta.1/Vasyan-0.2.12-arm64.zip) |
 
 **На Android** открой скачанный APK на телефоне. Встроенная проверка обновлений сама уведомит о новых релизах на GitHub (также доступна в «Медиатека → Настройки»).
 
-**На Mac** открой DMG и перетащи Vasyan в «Программы». Бета собрана из архивной Electron-ветки (`archive/electron`), подписана локально и не прошла нотаризацию Apple. [Проверки и ограничения беты](https://github.com/Kotumbaa/vasyan/releases/tag/macos-v0.2.12-beta.1).
+**На Mac** открой DMG и перетащи Vasyan в «Программы». Бета подписана локально и не прошла нотаризацию Apple. [Проверки и ограничения беты](https://github.com/Kotumbaa/vasyan/releases/tag/macos-v0.2.12-beta.1).
 
-Версии для iPhone пока нет, но Swift-биндинги общего Rust-ядра уже генерируются в `liner-desktop-rs/bindings/swift/`.
+Версии для iPhone пока нет, но Swift-биндинги общего Rust-ядра уже генерируются в `vasyan-desktop/bindings/swift/`.
 
 ## Возможности
 
@@ -52,11 +52,8 @@
 
 | Компонент | Назначение |
 | --- | --- |
-| [`liner-desktop-rs`](liner-desktop-rs/) | Нативный клиент на Rust + GPUI (`vasyan-gpui`), общее ядро `vasyan-core` и UniFFI-слой `vasyan-ffi` (Kotlin + Swift) |
-| [`liner-android`](liner-android/) | Android-приложение на Kotlin, Jetpack Compose, Media3 и нативном `vasyan-ffi` |
-| [`liner-worker`](liner-worker/) | Self-hosted бэкенд на Cloudflare Workers, D1 и Workers AI |
-| [`archive/electron`](https://github.com/Kotumbaa/vasyan/tree/archive/electron) | Архивная ветка Electron-клиента (`liner-desktop`) |
+| [`vasyan-desktop`](vasyan-desktop/) | Нативный клиент на Rust + GPUI (`vasyan-gpui`), общее ядро `vasyan-core` и UniFFI-слой `vasyan-ffi` (Kotlin + Swift) |
+| [`vasyan-android`](vasyan-android/) | Android-приложение (`app.vasyan.android`) на Kotlin, Jetpack Compose, Media3 и нативном `vasyan-ffi` |
+| [`vasyan-worker`](vasyan-worker/) | Self-hosted бэкенд на Cloudflare Workers, D1 и Workers AI |
 
 [Настройка и сборка](docs/DEVELOPMENT.md) · [Схема и API](docs/ARCHITECTURE.md) · [Все релизы](https://github.com/Kotumbaa/vasyan/releases)
-
-Vasyan — форк Liner. Условия использования и распространения архивной Electron-версии приведены в [лицензии Liner](https://github.com/Kotumbaa/vasyan/blob/archive/electron/liner-desktop/LICENSE).

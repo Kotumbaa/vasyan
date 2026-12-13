@@ -1,10 +1,10 @@
 # AGENTS.md — `c:\liner_mod` (`vasyan`)
 
-Экосистема **vasyan** (форк Liner): self-hosted Cloudflare Worker бэкенд, нативный Rust десктоп-клиент (`vasyan-gpui` / `vasyan-core`, а архивная Electron-версия `liner-desktop/` вынесена в ветку `archive/electron`) и Android-клиент (Kotlin + Jetpack Compose + Media3 + `vasyan-ffi`). Этот файл — компактная карта и единый свод инвариантов. Детали по каждой подсистеме вынесены в тематические документы в `docs\`:
+Экосистема **vasyan**: self-hosted Cloudflare Worker бэкенд (`vasyan-worker`), нативный Rust десктоп-клиент (`vasyan-gpui` / `vasyan-core`) и Android-клиент (`app.vasyan.android` — Kotlin + Jetpack Compose + Media3 + `vasyan-ffi`). Этот файл — компактная карта и единый свод инвариантов. Детали по каждой подсистеме вынесены в тематические документы в `docs\`:
 
-- **Бэкенд (`liner-worker/`):** `docs\WORKER.md`
-- **Десктоп (`liner-desktop/` + `liner-desktop-rs/`):** `docs\DESKTOP.md`
-- **Android (`liner-android/`):** `docs\ANDROID.md`
+- **Бэкенд (`vasyan-worker/`):** `docs\WORKER.md`
+- **Десктоп (`vasyan-desktop/`):** `docs\DESKTOP.md`
+- **Android (`vasyan-android/`):** `docs\ANDROID.md`
 - **Дизайн-система «Atmospheric Monochrome Glass»:** `docs\DESIGN_SYSTEM.md` (и `liner-desktop\docs\DESIGN.md`)
 - **Протокол LAN Connect:** `docs\LAN_CONNECT.md`
 - **Операционные runbook'и (D1, ADB, `logcat`, деплой, сборка):** `.agents\skills\vasyan-ops\SKILL.md`
@@ -21,9 +21,9 @@ c:\liner_mod\
 ├── docs\                             # Тематические доки: WORKER.md, DESKTOP.md, ANDROID.md, DESIGN_SYSTEM.md, LAN_CONNECT.md, ARCHITECTURE.md
 ├── .agents\skills\vasyan-ops\        # Операционные runbook'и (SKILL.md)
 ├── playlist-to-likes.js              # Утилита переноса треков плейлиста в лайки
-├── liner-worker\                     # REST + SSE бэкенд (Cloudflare Workers + D1 + Workers AI)
-├── liner-desktop-rs\                 # Нативный Rust десктоп-клиент (vasyan-gpui + vasyan-core + vasyan-ffi)
-└── liner-android\                    # Kotlin + Jetpack Compose + Media3 + Rust vasyan-ffi Android-клиент
+├── vasyan-worker\                    # REST + SSE бэкенд (Cloudflare Workers + D1 + Workers AI)
+├── vasyan-desktop\                   # Нативный Rust десктоп-клиент (vasyan-gpui + vasyan-core + vasyan-ffi)
+└── vasyan-android\                   # Kotlin + Jetpack Compose + Media3 + Rust vasyan-ffi Android-клиент
 ```
 
 ---
@@ -40,9 +40,9 @@ c:\liner_mod\
 ---
 
 ## 3. Критические инварианты бэкенда, Auth и ребрендинга
-- **Worker URL:** `https://liner-worker.vasyan.workers.dev` (лимит `100k req/day`), D1: `liner-db` (`da54d369-1579-47ef-9fce-d0110fbde605`).
+- **Worker URL:** `https://vasyan-worker.vasyan.workers.dev` (лимит `100k req/day`), D1: `liner-db` (`da54d369-1579-47ef-9fce-d0110fbde605`).
 - **`/v1/auth/refresh`:** Никогда не делать деструктивный отзыв `refresh_tokens` при обновлении access-токена (параллельные запросы разлогинят клиента). `AuthSession.expiresAt` всегда в миллисекундах.
-- **Rebranding:** Весь видимый UI, заголовки, установщики и Android `app_name` — **`vasyan`**. **Не переименовывать** внутренние ключи: `fun.tryliner.android`, `com.hkamori.liner`, `executableName: "liner"`, `linerElectron`, `liner-connect-beacon`, `LINER_DISCOVER`, `liner://`.
+- **Идентификаторы:** Весь видимый UI, заголовки, Android `applicationId = "app.vasyan.android"`, LAN Connect (`VASYAN_DISCOVER`, `vasyan-connect-beacon`), deep link (`vasyan://`) — **`vasyan`**.
 
 ---
 
@@ -66,10 +66,9 @@ c:\liner_mod\
 ---
 
 ## 6. Команды проверки и сборки
-- **Worker (`liner-worker`):** `npx tsc --noEmit` | `npx wrangler deploy`
-- **Desktop Electron (`liner-desktop`):** `npx --yes pnpm exec tsc -b; npx --yes pnpm exec vite build` | `npx --yes pnpm electron:build:win`
-- **Desktop Rust (`liner-desktop-rs`):** `cargo test --workspace` | `cargo build --release -p vasyan-gpui` (или `cargo build --release`)
-- **Android (`liner-android`):** `.\gradlew.bat testDebugUnitTest assembleDebug`
+- **Worker (`vasyan-worker`):** `npx tsc --noEmit` | `npx wrangler deploy`
+- **Desktop Rust (`vasyan-desktop`):** `cargo test --workspace` | `cargo build --release -p vasyan-gpui`
+- **Android (`vasyan-android`):** `.\gradlew.bat testDebugUnitTest assembleDebug`
 - **macOS / Apple Silicon (Electron):** [локальная сборка](docs/DEVELOPMENT.md#mac-с-apple-silicon) (`macos-v0.2.12-beta.1` на `feb3080`, `v0.3.0` — Android; при выпуске обновляй таблицу в `README.md`).
 
 ---
