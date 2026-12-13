@@ -1128,28 +1128,67 @@ async function handleExplorePopular(reqCtx: RequestContext): Promise<Response> {
     });
   }
 
-  if (items.length < Math.min(limit, 20)) {
+  if (items.length < limit && cutoff) {
     try {
-      const fallback = await searchRaw("top hits", "track");
-      for (const entry of fallback) {
+      const { results: allTimeRows } = await reqCtx.env.DB.prepare(
+        `SELECT track_id, MAX(track_snapshot) AS track_snapshot, COUNT(*) AS play_count, COUNT(DISTINCT user_id) AS unique_listeners
+         FROM playback_history
+         GROUP BY track_id
+         ORDER BY play_count DESC, unique_listeners DESC, MAX(listened_at) DESC
+         LIMIT ?`,
+      )
+        .bind(limit)
+        .all<{
+          track_id: string;
+          track_snapshot: string;
+          play_count: number;
+          unique_listeners: number;
+        }>();
+      for (const row of allTimeRows ?? []) {
         if (items.length >= limit) break;
-        if (entry.type !== "track" || seenIds.has(entry.id)) continue;
-        seenIds.add(entry.id);
+        const track = parseTrackSnapshot(row.track_snapshot, row.track_id);
+        if (!track.id || track.title === "Unknown track" || seenIds.has(track.id)) continue;
+        seenIds.add(track.id);
         items.push({
           rank: items.length + 1,
-          track: {
-            id: entry.id,
-            title: entry.title,
-            artists: entry.artists,
-            album: entry.album ?? null,
-            durationMs: entry.durationMs,
-            cover: entry.cover ?? null,
-            explicit: entry.explicit ?? null,
-            type: "track",
-          },
-          playCount: 0,
-          uniqueListeners: 0,
-          score: Math.max(0.1, 1 - items.length * 0.02),
+          track,
+          playCount: Number(row.play_count) || 0,
+          uniqueListeners: Number(row.unique_listeners) || 0,
+          score: Number(row.play_count) || 0,
+        });
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  if (items.length < limit) {
+    try {
+      const { results: likedRows } = await reqCtx.env.DB.prepare(
+        `SELECT track_id, MAX(track_snapshot) AS track_snapshot, COUNT(DISTINCT user_id) AS like_count
+         FROM liked_tracks
+         GROUP BY track_id
+         ORDER BY like_count DESC, MAX(liked_at) DESC
+         LIMIT ?`,
+      )
+        .bind(limit)
+        .all<{
+          track_id: string;
+          track_snapshot: string;
+          like_count: number;
+        }>();
+      for (const row of likedRows ?? []) {
+        if (items.length >= limit) break;
+        const track = parseTrackSnapshot(row.track_snapshot, row.track_id);
+        if (!track.id || track.title === "Unknown track" || seenIds.has(track.id)) continue;
+        seenIds.add(track.id);
+        const likes = Number(row.like_count) || 1;
+        items.push({
+          rank: items.length + 1,
+          track,
+          playCount: likes,
+          uniqueListeners: likes,
+          score: likes,
         });
       }
     } catch {
