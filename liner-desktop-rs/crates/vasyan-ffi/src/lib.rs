@@ -1,9 +1,13 @@
 use reqwest::Client;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::runtime::Runtime;
 use vasyan_core::api::LinerApi;
+use vasyan_core::lan_connect::{
+    LanCommandPayload, LanConnectHandle, LanPlaybackStatePayload,
+};
 use vasyan_core::models::{Track, TrackArtist};
 use vasyan_core::playback_core::{PlaybackCore, RepeatMode};
 use vasyan_core::stream_resolver::{PlatformPriority, StreamResolver};
@@ -411,6 +415,78 @@ impl VasyanPlaybackCore {
         self.inner
             .lock()
             .map(|g| g.wave_exclude_ids())
+            .unwrap_or_default()
+    }
+
+    pub fn snapshot_json(&self) -> String {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|g| serde_json::to_string(&g.snapshot()).ok())
+            .unwrap_or_else(|| "{}".to_string())
+    }
+}
+
+/// Cross-platform LAN Connect handle (UDP 45788 + WebSocket 45789) backed by `vasyan-core`.
+#[derive(uniffi::Object)]
+pub struct VasyanLanConnect {
+    handle: LanConnectHandle,
+    events: Arc<Mutex<VecDeque<String>>>,
+}
+
+#[uniffi::export]
+impl VasyanLanConnect {
+    #[uniffi::constructor]
+    pub fn start(user_id: Option<String>) -> Arc<Self> {
+        let rt = runtime();
+        let events: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let events_bg = Arc::clone(&events);
+        let (handle, mut rx) = LanConnectHandle::start(rt.handle(), user_id);
+        rt.spawn(async move {
+            while let Some(ev) = rx.recv().await {
+                if let Ok(json_str) = serde_json::to_string(&ev) {
+                    if let Ok(mut q) = events_bg.lock() {
+                        if q.len() >= 128 {
+                            q.pop_front();
+                        }
+                        q.push_back(json_str);
+                    }
+                }
+            }
+        });
+        Arc::new(Self { handle, events })
+    }
+
+    pub fn device_id(&self) -> String {
+        self.handle.device_id().to_string()
+    }
+
+    pub fn device_name(&self) -> String {
+        self.handle.device_name().to_string()
+    }
+
+    pub fn set_user_id(&self, user_id: Option<String>) {
+        self.handle.set_user_id(user_id);
+    }
+
+    pub fn send_state_json(&self, state_json: String) -> Result<(), FfiError> {
+        let payload: LanPlaybackStatePayload =
+            serde_json::from_str(&state_json).map_err(|e| FfiError::from(e.to_string()))?;
+        self.handle.send_desktop_state(payload);
+        Ok(())
+    }
+
+    pub fn send_command_json(&self, command_json: String) -> Result<(), FfiError> {
+        let cmd: LanCommandPayload =
+            serde_json::from_str(&command_json).map_err(|e| FfiError::from(e.to_string()))?;
+        self.handle.send_command(cmd);
+        Ok(())
+    }
+
+    pub fn poll_events_json(&self) -> Vec<String> {
+        self.events
+            .lock()
+            .map(|mut q| q.drain(..).collect())
             .unwrap_or_default()
     }
 }

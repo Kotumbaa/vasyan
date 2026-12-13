@@ -20,15 +20,19 @@ try {
     cargo ndk -t arm64-v8a -P 26 -o $jniLibsDir build --release -p vasyan-ffi
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-    # 2. Build unstripped host library for UniFFI metadata & generate Kotlin bindings
+    # 2. Build unstripped host library for UniFFI metadata & generate Kotlin + Swift bindings
     cargo build -p vasyan-ffi
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $hostLib = Join-Path $rsDir "target\debug\vasyan_ffi.dll"
     $configPath = Join-Path $rsDir "crates\vasyan-ffi\uniffi.toml"
+    $swiftOutDir = Join-Path $rsDir "bindings\swift"
+    New-Item -ItemType Directory -Force -Path $swiftOutDir | Out-Null
     cargo run --manifest-path (Join-Path $rsDir "Cargo.toml") -p vasyan-ffi --features bindgen --bin uniffi-bindgen -- generate --library $hostLib --language kotlin --config $configPath --out-dir $kotlinOutDir
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    cargo run --manifest-path (Join-Path $rsDir "Cargo.toml") -p vasyan-ffi --features bindgen --bin uniffi-bindgen -- generate --library $hostLib --language swift --config $configPath --out-dir $swiftOutDir
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-    Write-Host "Successfully built arm64-v8a libvasyan_ffi.so and generated Kotlin bindings in $kotlinOutDir"
+    Write-Host "Successfully built arm64-v8a libvasyan_ffi.so and generated Kotlin ($kotlinOutDir) + Swift ($swiftOutDir) bindings"
 } finally {
     Pop-Location
 }

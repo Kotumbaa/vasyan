@@ -13,6 +13,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import `fun`.tryliner.android.core.RustCoreBridge
 import `fun`.tryliner.android.core.lyrics.LyricsFormat
 import `fun`.tryliner.android.core.lyrics.LyricsParser
 import `fun`.tryliner.android.core.lyrics.SyncedLyrics
@@ -21,6 +22,9 @@ import `fun`.tryliner.android.core.model.Track
 import `fun`.tryliner.android.core.network.InnertubeClient
 import `fun`.tryliner.android.core.network.LinerApiClient
 import `fun`.tryliner.android.core.network.ResolvedAudioStream
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import vasyan.core.ffi.FfiRepeatMode
 import java.io.File
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
@@ -109,6 +113,9 @@ class PlayerController(
     private var resolveJob: Job? = null
     private var prefetchJob: Job? = null
     private val streamResolver = StreamResolver(apiClient, innertubeClient, playbackPreferencesStore)
+    private val rustPlaybackCore = RustCoreBridge.createPlaybackCore()
+    private val trackJson = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+    private val trackListSerializer = ListSerializer(Track.serializer())
     private val lyricsController = LyricsController(apiClient, scope) { lyrics, loading ->
         _state.update { it.copy(lyrics = lyrics, isLyricsLoading = loading) }
     }
@@ -281,6 +288,12 @@ class PlayerController(
 
         waveJob?.cancel()
         waveRefillJob?.cancel()
+        runCatching {
+            rustPlaybackCore?.setQueueJson(
+                trackJson.encodeToString(trackListSerializer, ordered),
+                targetIndex.toUInt()
+            )
+        }
         _state.update {
             it.copy(
                 queue = ordered,
@@ -327,6 +340,12 @@ class PlayerController(
                 return@launch
             }
             recordWaveSeen(resp.items)
+            runCatching {
+                rustPlaybackCore?.startWaveJson(
+                    resp.vibe,
+                    trackJson.encodeToString(trackListSerializer, resp.items)
+                )
+            }
             _state.update {
                 it.copy(
                     queue = resp.items,
@@ -367,10 +386,14 @@ class PlayerController(
     private fun maybeRefillWave(currentIndex: Int) {
         val cur = _state.value
         if (!cur.isWaveActive || waveRefillJob?.isActive == true) return
-        if (cur.queue.isEmpty() || currentIndex < cur.queue.size - 3) return
+        rustPlaybackCore?.playIndexJson(currentIndex.toUInt())
+        val needsRefill = rustPlaybackCore?.needsWaveRefill()
+            ?: (cur.queue.isNotEmpty() && currentIndex >= cur.queue.size - 3)
+        if (!needsRefill) return
 
         val vibe = cur.waveVibe
-        val exclude = (waveSeenIds.toList() + cur.queue.map { it.id }).distinct().takeLast(150)
+        val exclude = rustPlaybackCore?.waveExcludeIds()?.takeIf { it.isNotEmpty() }
+            ?: (waveSeenIds.toList() + cur.queue.map { it.id }).distinct().takeLast(150)
         waveRefillJob = scope.launch {
             val resp = withContext(Dispatchers.IO) {
                 runCatching {
@@ -380,6 +403,11 @@ class PlayerController(
 
             if (resp.items.isEmpty() || !_state.value.isWaveActive) return@launch
             recordWaveSeen(resp.items)
+            runCatching {
+                rustPlaybackCore?.appendWaveTracksJson(
+                    trackJson.encodeToString(trackListSerializer, resp.items)
+                )
+            }
             _state.update { latest ->
                 if (!latest.isWaveActive) return@update latest
                 val existingIds = latest.queue.mapTo(HashSet()) { it.id }
@@ -533,11 +561,17 @@ class PlayerController(
     }
 
     fun cycleRepeatMode() {
+        val rustNext = rustPlaybackCore?.cycleRepeatMode()
         _state.update { current ->
-            val nextMode = when (current.repeatMode) {
-                RepeatMode.OFF -> RepeatMode.ALL
-                RepeatMode.ALL -> RepeatMode.ONE
-                RepeatMode.ONE -> RepeatMode.OFF
+            val nextMode = when (rustNext) {
+                FfiRepeatMode.OFF -> RepeatMode.OFF
+                FfiRepeatMode.ALL -> RepeatMode.ALL
+                FfiRepeatMode.ONE -> RepeatMode.ONE
+                null -> when (current.repeatMode) {
+                    RepeatMode.OFF -> RepeatMode.ALL
+                    RepeatMode.ALL -> RepeatMode.ONE
+                    RepeatMode.ONE -> RepeatMode.OFF
+                }
             }
             current.copy(repeatMode = nextMode)
         }
@@ -548,6 +582,9 @@ class PlayerController(
         if (current.queue.isEmpty() || current.currentIndex < 0) {
             playSingle(track)
             return
+        }
+        runCatching {
+            rustPlaybackCore?.playNextJson(trackJson.encodeToString(Track.serializer(), track))
         }
         val insertIndex = (current.currentIndex + 1).coerceAtMost(current.queue.size)
         val updated = current.queue.toMutableList().apply {

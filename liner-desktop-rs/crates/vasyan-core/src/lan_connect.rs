@@ -160,7 +160,8 @@ pub struct LanCommandPayload {
     pub target_device_id: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LanRemoteCommand {
     pub action: LanCommandAction,
     pub position_ms: Option<u64>,
@@ -173,7 +174,8 @@ pub struct LanRemoteCommand {
     pub from_device_name: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", content = "data", rename_all = "camelCase")]
 pub enum LanConnectEvent {
     PeersChanged(Vec<LanPeerInfo>),
     RemoteState(LanRemoteState),

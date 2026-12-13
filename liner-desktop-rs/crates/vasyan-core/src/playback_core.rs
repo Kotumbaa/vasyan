@@ -1,10 +1,12 @@
 use crate::models::Track;
+use serde::Serialize;
 use std::collections::{HashSet, VecDeque};
 
 const MAX_WAVE_EXCLUDE_IDS: usize = 150;
 const WAVE_REFILL_THRESHOLD: usize = 3;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum RepeatMode {
     Off,
     All,
@@ -21,7 +23,8 @@ impl RepeatMode {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct QueueSnapshot {
     pub tracks: Vec<Track>,
     pub current_index: Option<usize>,
