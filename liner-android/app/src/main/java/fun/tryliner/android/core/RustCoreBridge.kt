@@ -2,12 +2,16 @@ package `fun`.tryliner.android.core
 
 import android.content.Context
 import android.util.Log
+import `fun`.tryliner.android.core.network.RawHttpExecutor
+import `fun`.tryliner.android.core.network.RawHttpResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import vasyan.core.ffi.FfiDownloadResult
+import vasyan.core.ffi.FfiHttpHeader
 import vasyan.core.ffi.FfiResolvedStream
 import vasyan.core.ffi.FfiYouTubeDeviceCode
 import vasyan.core.ffi.FfiYouTubePollStatus
+import vasyan.core.ffi.VasyanApiClient
 import vasyan.core.ffi.downloadStreamToFile as ffiDownloadStreamToFile
 import vasyan.core.ffi.initVasyanCore
 import vasyan.core.ffi.measureFileLoudnessDb as ffiMeasureFileLoudnessDb
@@ -28,6 +32,28 @@ object RustCoreBridge {
     @Volatile
     var isAvailable: Boolean = false
         private set
+
+    @Volatile
+    private var apiClient: VasyanApiClient? = null
+
+    fun createHttpExecutor(baseUrl: String): RawHttpExecutor? {
+        if (!isAvailable) return null
+        val client = apiClient ?: synchronized(this) {
+            apiClient ?: VasyanApiClient(baseUrl).also { apiClient = it }
+        }
+        Log.i(TAG, "LinerApiClient HTTP transport wired to Rust VasyanApiClient ($baseUrl)")
+        return RawHttpExecutor { method, url, headers, body ->
+            withContext(Dispatchers.IO) {
+                val ffiHeaders = headers.map { (k, v) -> FfiHttpHeader(name = k, value = v) }
+                val res = client.executeRaw(method, url, ffiHeaders, body)
+                RawHttpResponse(
+                    status = res.status.toInt(),
+                    body = res.body,
+                    headers = res.headers.map { it.name to it.value },
+                )
+            }
+        }
+    }
 
     fun init(context: Context) {
         if (isAvailable) return

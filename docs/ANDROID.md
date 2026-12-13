@@ -50,6 +50,7 @@ liner-android\
   - При смене сети (4G ↔ Wi-Fi) `onPlayerError` и `playIndex` автоматически повторяют резолв/воспроизведение с текущей позиции `positionMs` до 3 раз (`1.5s * attempt`).
 - **Общее Rust-ядро (`vasyan-core` + `vasyan-ffi` через UniFFI):**
   - `LinerApplication.onCreate()` инициализирует [`RustCoreBridge`](file:///c:/liner_mod/liner-android/app/src/main/java/fun/tryliner/android/core/RustCoreBridge.kt) (`libvasyan_ffi.so`, пакет `vasyan.core.ffi`) с `dataDir = context.filesDir`.
+  - `LinerApiClient` маршрутизирует все REST-запросы к Worker (поиск, каталог, библиотека, лайки, плейлисты, «Моя волна», авторизация, лирика, relay) через Rust `VasyanApiClient` (`reqwest` + `rustls-tls` + HTTP/2 + direct-IPv4 fallback) посредством `RawHttpExecutor`.
   - `StreamResolver.resolveDirectInnertube()` использует `vasyan-core::innertube` (`TVHTML5` OAuth → `VISIONOS` → `ANDROID_VR` → `IOS`), а `TrackDownloadManager` — `vasyan-core::download` (HLS `#EXT-X-MAP` fMP4 + чанки googlevideo + замер громкости ITU-R BS.1770 через Symphonia), с безопасным fallback на Kotlin при отсутствии `.so` (JVM-тесты / неподдерживаемые ABI).
   - Сборка `.so` и генерация Kotlin-биндингов: `liner-desktop-rs\scripts\build-android-ffi.ps1` (`cargo ndk -t arm64-v8a -P 26` + `uniffi-bindgen`).
 - **Адаптивные чанки и офлайн:**

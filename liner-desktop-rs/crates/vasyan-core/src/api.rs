@@ -30,6 +30,13 @@ fn format_net_err(prefix: &str, err: &reqwest::Error) -> String {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct RawHttpResponse {
+    pub status: u16,
+    pub body: String,
+    pub headers: Vec<(String, String)>,
+}
+
 #[derive(Clone)]
 pub struct LinerApi {
     client: Client,
@@ -42,14 +49,18 @@ pub struct LinerApi {
 
 impl LinerApi {
     pub fn new(initial_session: Option<AuthSession>) -> Self {
+        Self::with_base_url(DEFAULT_API_BASE_URL.to_string(), initial_session)
+    }
+
+    pub fn with_base_url(base_url: String, initial_session: Option<AuthSession>) -> Self {
         let client = Client::builder()
-            .user_agent("vasyan-desktop-rs/0.1.0")
+            .user_agent("vasyan-core/0.1.0")
             .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(12))
+            .timeout(Duration::from_secs(15))
             .build()
             .expect("Failed to build HTTP client");
         let direct_client = Client::builder()
-            .user_agent("vasyan-desktop-rs/0.1.0")
+            .user_agent("vasyan-core/0.1.0")
             .no_proxy()
             .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
             .connect_timeout(Duration::from_secs(5))
@@ -60,10 +71,57 @@ impl LinerApi {
             client,
             direct_client,
             prefer_direct: Arc::new(AtomicBool::new(false)),
-            base_url: DEFAULT_API_BASE_URL.to_string(),
+            base_url: base_url.trim().trim_end_matches('/').to_string(),
             session: Arc::new(RwLock::new(initial_session)),
             refresh_lock: Arc::new(Mutex::new(())),
         }
+    }
+
+    /// Executes an arbitrary HTTP request through the shared resilient `reqwest` + `rustls`
+    /// transport (including automatic direct-IPv4 fallback when a system proxy fails).
+    pub async fn execute_raw(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(String, String)],
+        body: Option<&str>,
+    ) -> Result<RawHttpResponse, String> {
+        let http_method = reqwest::Method::from_bytes(method.as_bytes())
+            .map_err(|e| format!("Invalid HTTP method '{method}': {e}"))?;
+        let res = self
+            .send_resilient(|c| {
+                let mut req = c.request(http_method.clone(), url);
+                for (k, v) in headers {
+                    req = req.header(k.as_str(), v.as_str());
+                }
+                if let Some(b) = body {
+                    req = req.body(b.to_string());
+                }
+                req
+            })
+            .await
+            .map_err(|e| format_net_err("Network error", &e))?;
+
+        let status = res.status().as_u16();
+        let resp_headers = res
+            .headers()
+            .iter()
+            .filter_map(|(k, v)| {
+                v.to_str()
+                    .ok()
+                    .map(|val| (k.as_str().to_string(), val.to_string()))
+            })
+            .collect();
+        let resp_body = res
+            .text()
+            .await
+            .map_err(|e| format!("Read response body failed: {e}"))?;
+
+        Ok(RawHttpResponse {
+            status,
+            body: resp_body,
+            headers: resp_headers,
+        })
     }
 
     async fn send_resilient<F>(&self, build: F) -> Result<reqwest::Response, reqwest::Error>

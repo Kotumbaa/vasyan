@@ -42,11 +42,15 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Headers
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import java.io.IOException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -167,6 +171,21 @@ private data class RawImportedSession(
  * edge-key header (`x-liner-edge`), correlation headers, server clock synchronization,
  * PoW login/register challenges, atomic 401 token refresh & retry, and SSE lyrics streaming.
  */
+data class RawHttpResponse(
+    val status: Int,
+    val body: String,
+    val headers: List<Pair<String, String>>,
+)
+
+fun interface RawHttpExecutor {
+    suspend fun execute(
+        method: String,
+        url: String,
+        headers: List<Pair<String, String>>,
+        body: String?,
+    ): RawHttpResponse
+}
+
 class LinerApiClient(
     private val sessionStorage: SessionStorage,
     private val signer: WasmRequestSigner = WasmRequestSigner(),
@@ -177,6 +196,7 @@ class LinerApiClient(
     private val userAgent: String = DEFAULT_USER_AGENT,
     private val humanCheckProvider: HumanCheckProvider? = null,
     private val json: Json = defaultJson(),
+    private val rawHttpExecutor: RawHttpExecutor? = null,
 ) {
     private val normalizedBaseUrl = baseUrl.trim().trimEnd('/')
     private val refreshMutex = Mutex()
@@ -813,7 +833,37 @@ class LinerApiClient(
             builder.header(k, v)
         }
 
-        return httpClient.newCall(builder.build()).await()
+        val builtRequest = builder.build()
+        if (rawHttpExecutor != null) {
+            val reqHeaders = builtRequest.headers.let { h ->
+                (0 until h.size).map { i -> h.name(i) to h.value(i) }
+            }
+            val rawRes = try {
+                rawHttpExecutor.execute(method, builtRequest.url.toString(), reqHeaders, body)
+            } catch (e: IOException) {
+                throw e
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                throw IOException(e.message ?: "Rust HTTP transport error", e)
+            }
+            val respHeaders = Headers.Builder().apply {
+                for ((name, value) in rawRes.headers) {
+                    runCatching { addUnsafeNonAscii(name, value) }
+                }
+            }.build()
+            val contentType = respHeaders["content-type"]?.toMediaTypeOrNull() ?: JSON_MEDIA_TYPE
+            return Response.Builder()
+                .request(builtRequest)
+                .protocol(Protocol.HTTP_2)
+                .code(rawRes.status)
+                .message("")
+                .headers(respHeaders)
+                .body(rawRes.body.toResponseBody(contentType))
+                .build()
+        }
+
+        return httpClient.newCall(builtRequest).await()
     }
 
     private suspend fun getValidAccessToken(): String? {

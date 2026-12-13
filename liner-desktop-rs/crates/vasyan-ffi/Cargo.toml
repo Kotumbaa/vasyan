@@ -22,4 +22,5 @@ vasyan-core = { path = "../vasyan-core", default-features = false }
 uniffi = "0.28"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "http2"] }
+serde_json = "1"
 thiserror = "2"

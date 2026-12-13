@@ -3,6 +3,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::runtime::Runtime;
+use vasyan_core::api::LinerApi;
+use vasyan_core::models::{Track, TrackArtist};
 use vasyan_core::youtube_auth::{DeviceCodeInfo, DevicePollStatus};
 
 uniffi::setup_scaffolding!();
@@ -73,6 +75,100 @@ pub enum FfiYouTubePollStatus {
     SlowDown,
     Authorized,
     Expired { reason: String },
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiHttpHeader {
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiHttpResponse {
+    pub status: u16,
+    pub body: String,
+    pub headers: Vec<FfiHttpHeader>,
+}
+
+/// Shared cross-platform API client backed by `vasyan-core::api::LinerApi`
+/// (reqwest + rustls-tls + HTTP/2 + resilient direct-IPv4 fallback).
+#[derive(uniffi::Object)]
+pub struct VasyanApiClient {
+    api: LinerApi,
+}
+
+#[uniffi::export]
+impl VasyanApiClient {
+    #[uniffi::constructor]
+    pub fn new(base_url: String) -> Arc<Self> {
+        let _ = runtime();
+        Arc::new(Self {
+            api: LinerApi::with_base_url(base_url, None),
+        })
+    }
+
+    pub fn execute_raw(
+        &self,
+        method: String,
+        url: String,
+        headers: Vec<FfiHttpHeader>,
+        body: Option<String>,
+    ) -> Result<FfiHttpResponse, FfiError> {
+        let pairs: Vec<(String, String)> =
+            headers.into_iter().map(|h| (h.name, h.value)).collect();
+        let res = runtime()
+            .block_on(self.api.execute_raw(&method, &url, &pairs, body.as_deref()))
+            .map_err(FfiError::from)?;
+        Ok(FfiHttpResponse {
+            status: res.status,
+            body: res.body,
+            headers: res
+                .headers
+                .into_iter()
+                .map(|(name, value)| FfiHttpHeader { name, value })
+                .collect(),
+        })
+    }
+
+    pub fn popular_json(&self) -> Result<String, FfiError> {
+        let tracks = runtime()
+            .block_on(self.api.get_popular())
+            .map_err(FfiError::from)?;
+        serde_json::to_string(&tracks).map_err(|e| FfiError::from(e.to_string()))
+    }
+
+    pub fn resolve_relay_stream(
+        &self,
+        video_id: String,
+        title: String,
+        artist: String,
+        duration_ms: Option<u64>,
+    ) -> Result<FfiResolvedStream, FfiError> {
+        let track = Track {
+            id: video_id,
+            title,
+            artists: if artist.is_empty() {
+                Vec::new()
+            } else {
+                vec![TrackArtist {
+                    id: None,
+                    name: artist,
+                }]
+            },
+            album: None,
+            duration_ms: duration_ms.unwrap_or(0),
+            cover: None,
+        };
+        let resolved = runtime()
+            .block_on(self.api.resolve_stream(&track))
+            .map_err(FfiError::from)?;
+        Ok(FfiResolvedStream {
+            url: resolved.url,
+            is_hls: resolved.is_hls,
+            source: resolved.source,
+            loudness_db: resolved.loudness_db,
+        })
+    }
 }
 
 /// Initializes the shared Rust core data directory (pass Android `context.filesDir.absolutePath`).

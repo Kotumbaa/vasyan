@@ -2,6 +2,7 @@ package `fun`.tryliner.android
 
 import android.content.Context
 import android.os.Build
+import `fun`.tryliner.android.core.RustCoreBridge
 import `fun`.tryliner.android.core.crypto.WasmRequestSigner
 import `fun`.tryliner.android.core.model.DailyMixItem
 import `fun`.tryliner.android.core.model.Track
@@ -51,7 +52,8 @@ class AppContainer(context: Context) {
         userAgent = userAgent,
         humanCheckProvider = HumanCheckProvider { request ->
             requestHumanCheck(request)
-        }
+        },
+        rawHttpExecutor = RustCoreBridge.createHttpExecutor(apiBaseUrl),
     )
     val innertubeClient = InnertubeClient()
 
