@@ -64,6 +64,86 @@ interface LastFmTrackRef {
   title: string;
 }
 
+interface ArtistBanditArm {
+  pulls: number;
+  alpha: number; // positive engagement (likes, completions, loops)
+  beta: number; // negative engagement (skips, early drop-offs)
+}
+
+const VIBE_EXPLORATION_C: Record<WaveVibe, number> = {
+  favorite: 0.25,
+  all: 0.85,
+  energy: 1.15,
+  calm: 1.15,
+  discover: 2.0,
+};
+
+function normalizeArtistKey(track: Track): string {
+  return (track.artists[0]?.name ?? "").toLowerCase().trim() || track.id;
+}
+
+/** Standard normal sample via Box-Muller transform. */
+function sampleStandardNormal(): number {
+  let u = 0;
+  let v = 0;
+  while (u <= 1e-12) u = Math.random();
+  while (v <= 1e-12) v = Math.random();
+  return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+}
+
+/** Marsaglia-Tsang Gamma(shape, 1) sampler for Thompson Sampling Beta draws. */
+function sampleGamma(shape: number): number {
+  if (shape <= 0) return 0;
+  if (shape < 1) {
+    let u = 0;
+    while (u <= 1e-12) u = Math.random();
+    return sampleGamma(shape + 1) * Math.pow(u, 1 / shape);
+  }
+  const d = shape - 1 / 3;
+  const c = 1 / Math.sqrt(9 * d);
+  for (let i = 0; i < 64; i++) {
+    let x = 0;
+    let v = 0;
+    do {
+      x = sampleStandardNormal();
+      v = 1 + c * x;
+    } while (v <= 0);
+    v = v * v * v;
+    const u = Math.random();
+    if (u < 1 - 0.0331 * x * x * x * x) return d * v;
+    if (Math.log(Math.max(u, 1e-12)) < 0.5 * x * x + d * (1 - v + Math.log(v))) {
+      return d * v;
+    }
+  }
+  return d;
+}
+
+/** Thompson Sampling draw from Beta(alpha, beta) in [0, 1]. */
+function sampleBeta(alpha: number, beta: number): number {
+  const ga = sampleGamma(Math.max(0.1, alpha));
+  const gb = sampleGamma(Math.max(0.1, beta));
+  const sum = ga + gb;
+  return sum > 0 ? ga / sum : 0.5;
+}
+
+/**
+ * UCT / UCB1 + Thompson Sampling hybrid score for an artist arm:
+ *   score = 0.65 * (mean_reward + c * sqrt(ln(N) / (n + 1))) + 0.35 * Beta(alpha, beta)
+ */
+function scoreArtistBandit(
+  arm: ArtistBanditArm | undefined,
+  totalPulls: number,
+  explorationC: number,
+): number {
+  const alpha = arm ? arm.alpha : 1.0;
+  const beta = arm ? arm.beta : 1.0;
+  const pulls = arm ? arm.pulls : 0;
+  const meanReward = alpha / (alpha + beta);
+  const ucbBonus = explorationC * Math.sqrt(Math.log(Math.max(2, totalPulls)) / (pulls + 1));
+  const thompson = sampleBeta(alpha, beta);
+  return 0.65 * (meanReward + ucbBonus) + 0.35 * thompson;
+}
+
 function formatTrackForEmbedding(track: Track, tags: string[] = []): string {
   const artists = track.artists.map((a) => a.name).filter(Boolean).join(", ");
   const album = track.album?.title ? ` | album: ${track.album.title}` : "";
@@ -783,7 +863,20 @@ export async function buildMyWaveBatch(
   const likedIds = new Set<string>();
   const knownIds = new Set<string>();
   const skippedIds = new Set<string>();
+  const trackLoops = new Map<string, number>();
+  const recentHistoryIds = new Set<string>();
   const seedMap = new Map<string, ScoredSeed>();
+  const artistArms = new Map<string, ArtistBanditArm>();
+  let totalBanditPulls = 2;
+
+  const ensureArm = (key: string): ArtistBanditArm => {
+    let arm = artistArms.get(key);
+    if (!arm) {
+      arm = { pulls: 0, alpha: 1.0, beta: 1.0 };
+      artistArms.set(key, arm);
+    }
+    return arm;
+  };
 
   for (const row of likedRows) {
     likedIds.add(row.track_id);
@@ -791,19 +884,51 @@ export async function buildMyWaveBatch(
     const track = parseTrackSnapshot(row.track_snapshot, row.track_id);
     if (!track.id) continue;
     seedMap.set(track.id, { track, score: 1.8, tags: [] });
+    const arm = ensureArm(normalizeArtistKey(track));
+    arm.pulls += 1;
+    arm.alpha += 1.2;
+    totalBanditPulls += 1;
   }
 
-  for (const row of historyRows) {
+  for (let idx = 0; idx < historyRows.length; idx++) {
+    const row = historyRows[idx];
     knownIds.add(row.track_id);
-    if (row.skipped === 1 && !likedIds.has(row.track_id)) {
-      skippedIds.add(row.track_id);
-      continue;
-    }
+    if (idx < 40) recentHistoryIds.add(row.track_id);
     const track = parseTrackSnapshot(row.track_snapshot, row.track_id);
+    const arm = track.id ? ensureArm(normalizeArtistKey(track)) : null;
+
+    if (row.skipped === 1) {
+      if (arm) {
+        arm.pulls += 1;
+        arm.beta += likedIds.has(row.track_id) ? 0.35 : 1.0;
+        totalBanditPulls += 1;
+      }
+      if (!likedIds.has(row.track_id)) {
+        skippedIds.add(row.track_id);
+        continue;
+      }
+    }
+
     if (!track.id) continue;
-    const delta =
-      (row.completed ? 0.65 : (Number(row.completion_rate) || 0) * 0.45) +
-      Math.min(Number(row.loop_count) || 0, 3) * 0.35;
+    const loops = Math.min(Number(row.loop_count) || 0, 4);
+    if (loops > 0) {
+      trackLoops.set(track.id, (trackLoops.get(track.id) ?? 0) + loops);
+    }
+    const completion = Math.max(0, Math.min(1, Number(row.completion_rate) || 0));
+    const delta = (row.completed ? 0.65 : completion * 0.45) + Math.min(loops, 3) * 0.35;
+
+    if (arm && row.skipped !== 1) {
+      arm.pulls += 1;
+      if (row.completed || completion >= 0.6) {
+        arm.alpha += (row.completed ? 0.8 : completion * 0.6) + loops * 0.45;
+      } else if (completion < 0.25) {
+        arm.beta += 0.4;
+      } else {
+        arm.alpha += completion * 0.35;
+      }
+      totalBanditPulls += 1;
+    }
+
     const existing = seedMap.get(track.id);
     if (existing) {
       existing.score += delta;
@@ -812,8 +937,18 @@ export async function buildMyWaveBatch(
     }
   }
 
-  // Pick randomized weighted seeds from top personal pool
-  const allScored = Array.from(seedMap.values()).sort((a, b) => b.score - a.score);
+  const explorationC = VIBE_EXPLORATION_C[vibe];
+
+  // Pick seeds using UCT/UCB1 + Thompson Sampling over artist arms
+  const allScored = Array.from(seedMap.values()).sort((a, b) => {
+    const sa =
+      a.score * 0.4 +
+      scoreArtistBandit(artistArms.get(normalizeArtistKey(a.track)), totalBanditPulls, explorationC);
+    const sb =
+      b.score * 0.4 +
+      scoreArtistBandit(artistArms.get(normalizeArtistKey(b.track)), totalBanditPulls, explorationC);
+    return sb - sa;
+  });
   let seedPool = allScored.filter(
     (s) => s.track.id && !s.track.id.startsWith("sp:") && !s.track.id.startsWith("sc:"),
   );
@@ -823,7 +958,7 @@ export async function buildMyWaveBatch(
     if (likedSeeds.length > 0) seedPool = likedSeeds;
   }
 
-  const topSeeds = shuffleInPlace(seedPool.slice(0, 18)).slice(0, 3);
+  const topSeeds = seedPool.slice(0, 3);
   const seedTrackIds = topSeeds.map((s) => s.track.id);
 
   // If few direct YouTube seeds exist (e.g. mostly Spotify-imported likes), resolve 1-2 sp:/sc: seeds
@@ -922,6 +1057,31 @@ export async function buildMyWaveBatch(
     for (const list of extraVibeRadios) list.forEach(addCandidate);
   }
 
+  // Rank candidates with UCT/UCB1 + Thompson Sampling balancing exploitation & exploration
+  const rankWithBandit = (tracks: Track[]): Track[] => {
+    const scored = tracks.map((t) => {
+      const arm = artistArms.get(normalizeArtistKey(t));
+      let s = scoreArtistBandit(arm, totalBanditPulls, explorationC);
+      const isLiked = likedIds.has(t.id);
+      const isKnown = knownIds.has(t.id);
+      const loops = Math.min(trackLoops.get(t.id) ?? 0, 3);
+      if (vibe === "favorite") {
+        if (isLiked) s += 0.55;
+        s += loops * 0.22;
+      } else if (vibe === "discover") {
+        if (!isKnown) s += 0.45;
+        if (!arm) s += 0.25;
+      } else {
+        if (!isKnown) s += 0.2;
+        if (isLiked) s += 0.15;
+        if (recentHistoryIds.has(t.id)) s -= 0.25;
+      }
+      return { track: t, score: s };
+    });
+    scored.sort((a, b) => b.score - a.score);
+    return scored.map((e) => e.track);
+  };
+
   // In "favorite" mode, prioritize liked & frequently-played tracks (~75%) over radio discoveries
   let items: Track[];
   if (vibe === "favorite") {
@@ -933,17 +1093,16 @@ export async function buildMyWaveBatch(
           !skippedIds.has(s.track.id) &&
           (likedIds.has(s.track.id) || s.score >= 1.25),
       )
-      .sort((a, b) => b.score - a.score)
       .map((s) => ({
         ...s.track,
         viewer: { liked: likedIds.has(s.track.id) },
       }));
 
     const familiarTarget = Math.min(familiarTracks.length, Math.ceil(limit * 0.75));
-    const familiarChosen = spreadByArtist(shuffleInPlace(familiarTracks), familiarTarget);
+    const familiarChosen = spreadByArtist(rankWithBandit(familiarTracks), familiarTarget);
     const chosenIds = new Set(familiarChosen.map((t) => t.id));
 
-    const discoveryPool = shuffleInPlace(
+    const discoveryPool = rankWithBandit(
       Array.from(candidateMap.values()).filter((t) => !chosenIds.has(t.id)),
     );
     const discoveryChosen = spreadByArtist(
@@ -952,8 +1111,8 @@ export async function buildMyWaveBatch(
     );
     items = [...familiarChosen, ...discoveryChosen].slice(0, limit);
   } else {
-    const shuffled = shuffleInPlace(Array.from(candidateMap.values()));
-    items = spreadByArtist(shuffled, limit);
+    const ranked = rankWithBandit(Array.from(candidateMap.values()));
+    items = spreadByArtist(ranked, limit);
   }
 
   const seedArtists = Array.from(
