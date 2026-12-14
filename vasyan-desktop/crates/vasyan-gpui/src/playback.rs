@@ -99,6 +99,7 @@ pub async fn resolve_and_play_track(
     };
 
     let mut current_stream = resolved;
+    let mut retried_yt = false;
     let mut retried_relay = false;
 
     loop {
@@ -156,15 +157,31 @@ pub async fn resolve_and_play_track(
             }
             Err(e) => {
                 let cancelled = e == "Прервано переключением трека";
-                if !cancelled && !retried_relay && stream_source == "youtube" {
-                    retried_relay = true;
-                    logger::log(
-                        "player",
-                        format!("YouTube stream failed ({e}), falling back to relay"),
-                    );
-                    if let Ok(relay_stream) = api.resolve_stream(&track).await {
-                        current_stream = relay_stream;
-                        continue;
+                if !cancelled && stream_source == "youtube" {
+                    shared_stream_resolver().invalidate(&track.id);
+                    if !retried_yt {
+                        retried_yt = true;
+                        logger::log(
+                            "player",
+                            format!("YouTube stream failed ({e}), retrying fresh YouTube resolve"),
+                        );
+                        if let Ok(fresh) =
+                            resolve_with_priority(&api, &track, &preferred_platform).await
+                        {
+                            current_stream = fresh;
+                            continue;
+                        }
+                    }
+                    if !retried_relay {
+                        retried_relay = true;
+                        logger::log(
+                            "player",
+                            format!("YouTube stream failed ({e}), falling back to relay"),
+                        );
+                        if let Ok(relay_stream) = api.resolve_stream(&track).await {
+                            current_stream = relay_stream;
+                            continue;
+                        }
                     }
                 }
                 return PlayTrackOutcome {
@@ -182,16 +199,22 @@ pub async fn resolve_and_play_track(
     }
 }
 
+fn shared_stream_resolver() -> &'static vasyan_core::stream_resolver::StreamResolver {
+    use std::sync::OnceLock;
+    use vasyan_core::stream_resolver::StreamResolver;
+
+    static RESOLVER: OnceLock<StreamResolver> = OnceLock::new();
+    RESOLVER.get_or_init(StreamResolver::new)
+}
+
 async fn resolve_with_priority(
     api: &LinerApi,
     track: &Track,
     preferred_platform: &str,
 ) -> Result<ResolvedRelayStream, String> {
-    use std::sync::OnceLock;
-    use vasyan_core::stream_resolver::{PlatformPriority, StreamResolver};
+    use vasyan_core::stream_resolver::PlatformPriority;
 
-    static RESOLVER: OnceLock<StreamResolver> = OnceLock::new();
-    let resolver = RESOLVER.get_or_init(StreamResolver::new);
+    let resolver = shared_stream_resolver();
     let priority = PlatformPriority::from_str_opt(true, preferred_platform);
     resolver.resolve(api, track, priority, true).await
 }

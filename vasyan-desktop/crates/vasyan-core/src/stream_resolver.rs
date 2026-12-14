@@ -180,7 +180,7 @@ impl StreamResolver {
                 }
             }
             let timeout_dur = if verify_stream {
-                Duration::from_secs(6)
+                Duration::from_secs(10)
             } else {
                 Duration::from_secs(4)
             };
@@ -228,7 +228,7 @@ impl StreamResolver {
             }
             PlatformPriority::YouTube => {
                 let yt_timeout = if verify_stream {
-                    Duration::from_secs(6)
+                    Duration::from_secs(10)
                 } else {
                     Duration::from_secs(3)
                 };

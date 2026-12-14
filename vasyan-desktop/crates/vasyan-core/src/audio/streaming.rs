@@ -104,25 +104,34 @@ async fn fetch_chunk_with_retry(
             req = req.header("User-Agent", ua.as_str());
         }
         match req.send().await {
-            Ok(resp) => match resp.error_for_status() {
-                Ok(ok_resp) => match ok_resp.bytes().await {
-                    Ok(bytes) => {
-                        if bytes.len() == expected {
-                            return Ok((start, bytes.to_vec()));
-                        }
-                        last_err = format!(
-                            "Чанк {start}-{end}: получено {} из {expected} байт",
-                            bytes.len()
-                        );
-                    }
-                    Err(e) => {
-                        last_err = format!("Ошибка чтения чанка {start}-{end}: {e}");
-                    }
-                },
-                Err(e) => {
-                    last_err = format!("HTTP ошибка аудио: {e}");
+            Ok(resp) => {
+                let status = resp.status();
+                if matches!(status.as_u16(), 401 | 403 | 404 | 410) {
+                    return Err(format!(
+                        "HTTP ошибка аудио: HTTP status client error ({status}) for url ({})",
+                        resp.url()
+                    ));
                 }
-            },
+                match resp.error_for_status() {
+                    Ok(ok_resp) => match ok_resp.bytes().await {
+                        Ok(bytes) => {
+                            if bytes.len() == expected {
+                                return Ok((start, bytes.to_vec()));
+                            }
+                            last_err = format!(
+                                "Чанк {start}-{end}: получено {} из {expected} байт",
+                                bytes.len()
+                            );
+                        }
+                        Err(e) => {
+                            last_err = format!("Ошибка чтения чанка {start}-{end}: {e}");
+                        }
+                    },
+                    Err(e) => {
+                        last_err = format!("HTTP ошибка аудио: {e}");
+                    }
+                }
+            }
             Err(e) => {
                 last_err = format!("Ошибка загрузки чанка {start}-{end}: {e}");
             }
@@ -141,41 +150,27 @@ pub(crate) async fn download_progressive_bytes(
 
     if is_googlevideo_url(&stream.url) {
         if let Some(total) = total.filter(|&n| n > 0 && n <= 128 * 1024 * 1024) {
-            const CHUNK_SIZE: u64 = 512 * 1024;
-            const CONCURRENCY: usize = 4;
+            // Use sequential 1 MB ranged chunks over a single keep-alive connection.
+            // Parallel TCP connections through rotating/dual-stack VPN proxies often land
+            // on a different exit IP (`mip=...`) mid-track and trigger googlevideo 403s.
+            const CHUNK_SIZE: u64 = 1024 * 1024;
 
-            let sem = Arc::new(tokio::sync::Semaphore::new(CONCURRENCY));
-            let mut join_set = tokio::task::JoinSet::new();
+            let mut output = Vec::with_capacity(total as usize);
             let mut chunk_count = 0usize;
             let mut start = 0u64;
             while start < total {
                 let end = (start + CHUNK_SIZE).min(total) - 1;
-                let permit = sem
-                    .clone()
-                    .acquire_owned()
-                    .await
-                    .map_err(|_| "Семафор загрузки закрыт".to_string())?;
-                let c = client.clone();
-                let u = stream.url.clone();
-                let ua = stream.user_agent.clone();
-                join_set.spawn(async move {
-                    let _permit = permit;
-                    fetch_chunk_with_retry(c, u, ua, start, end).await
-                });
+                let (_, chunk_bytes) = fetch_chunk_with_retry(
+                    client.clone(),
+                    stream.url.clone(),
+                    stream.user_agent.clone(),
+                    start,
+                    end,
+                )
+                .await?;
+                output.extend_from_slice(&chunk_bytes);
                 chunk_count += 1;
-                start += CHUNK_SIZE;
-            }
-
-            let mut output = vec![0u8; total as usize];
-            while let Some(joined) = join_set.join_next().await {
-                let (offset, chunk_bytes) =
-                    joined.map_err(|e| format!("Ошибка задачи загрузки: {e}"))??;
-                let start_idx = offset as usize;
-                let end_idx = start_idx + chunk_bytes.len();
-                if end_idx > output.len() {
-                    return Err("Чанк выходит за пределы длины потока".to_string());
-                }
-                output[start_idx..end_idx].copy_from_slice(&chunk_bytes);
+                start = end + 1;
             }
 
             logger::log(
