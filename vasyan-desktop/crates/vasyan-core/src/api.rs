@@ -53,18 +53,29 @@ impl LinerApi {
     }
 
     pub fn with_base_url(base_url: String, initial_session: Option<AuthSession>) -> Self {
-        let client = Client::builder()
+        let mut client_builder = Client::builder()
             .user_agent("vasyan-core/0.1.0")
             .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(15));
+        #[cfg(target_os = "windows")]
+        {
+            client_builder = client_builder.use_native_tls();
+        }
+        let client = client_builder
             .build()
             .expect("Failed to build HTTP client");
-        let direct_client = Client::builder()
+
+        let mut direct_builder = Client::builder()
             .user_agent("vasyan-core/0.1.0")
             .no_proxy()
             .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
             .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(15));
+        #[cfg(target_os = "windows")]
+        {
+            direct_builder = direct_builder.use_native_tls();
+        }
+        let direct_client = direct_builder
             .build()
             .expect("Failed to build direct HTTP client");
         Self {

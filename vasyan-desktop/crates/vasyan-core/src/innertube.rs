@@ -377,18 +377,31 @@ async fn assert_stream_reachable(
         0
     };
     let probe_url = url_with_range(url, offset, offset);
-    let res = client
-        .get(&probe_url)
-        .timeout(Duration::from_secs(5))
-        .header("User-Agent", user_agent)
-        .send()
-        .await
-        .map_err(|e| format!("stream probe network: {}", format_reqwest_err(&e)))?;
-    let status = res.status();
-    if !status.is_success() {
-        return Err(format!("stream url rejected with {}", status.as_u16()));
+    let mut last_err = String::new();
+    for attempt in 0..2 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+        }
+        match client
+            .get(&probe_url)
+            .timeout(Duration::from_secs(4))
+            .header("User-Agent", user_agent)
+            .send()
+            .await
+        {
+            Ok(res) => {
+                let status = res.status();
+                if status.is_success() {
+                    return Ok(());
+                }
+                return Err(format!("stream url rejected with {}", status.as_u16()));
+            }
+            Err(e) => {
+                last_err = format!("stream probe network: {}", format_reqwest_err(&e));
+            }
+        }
     }
-    Ok(())
+    Err(last_err)
 }
 
 async fn try_profile(
@@ -539,7 +552,7 @@ mod tests {
     async fn test_live_youtube_resolve() {
         let api = crate::api::LinerApi::new(None);
 
-        for id in ["dQw4w9WgXcQ"] {
+        for id in ["enIs5hIdA_A", "fPDo_OA5nJg", "WcqzljWYK4s"] {
             let t0 = Instant::now();
             let resolved = resolve_youtube_audio(api.http(), id)
                 .await
