@@ -154,7 +154,11 @@ impl LinerApi {
     }
 
     pub fn http(&self) -> &Client {
-        &self.client
+        if self.prefer_direct.load(Ordering::Relaxed) {
+            &self.direct_client
+        } else {
+            &self.client
+        }
     }
 
     pub async fn login(&self, email: String, password: String) -> Result<AuthSession, String> {
