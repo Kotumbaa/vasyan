@@ -7,7 +7,7 @@ struct WireTrack: Codable {
 
     init(_ track: Track) {
         id = track.id; title = track.title; artist = track.artist
-        coverUrl = track.artwork?.absoluteString ?? ""; durationMs = track.durationMs ?? 0
+        coverUrl = track.artwork?.absoluteString ?? ""; durationMs = PeerBeacon.milliseconds((track.durationMs ?? 0) / 1000)
     }
 
     var song: Track {
@@ -129,8 +129,8 @@ struct Packet: Codable {
                     let song = player.track.flatMap { $0.local ? nil : WireTrack($0) }
                     send(Packet(type: "state", deviceId: id, deviceName: "iPhone", platform: "ios",
                                 track: song, isPlaying: player.playing && song != nil,
-                                isSlave: claim.phone && song != nil, positionMs: player.time.seconds * 1000,
-                                durationMs: player.duration * 1000, updatedAt: Date().timeIntervalSince1970 * 1000,
+                                isSlave: claim.phone && song != nil, positionMs: PeerBeacon.milliseconds(player.time.seconds),
+                                durationMs: PeerBeacon.milliseconds(player.duration), updatedAt: PeerBeacon.milliseconds(Date().timeIntervalSince1970),
                                 volume: player.level))
                 } else {
                     attempts += 1
@@ -153,7 +153,7 @@ struct Packet: Codable {
 
     func command(_ action: String, seconds: Double? = nil, volume: Double? = nil) {
         guard peer != nil else { return }
-        send(Packet(type: "command", positionMs: seconds.map { $0 * 1000 }, action: action, volume: volume))
+        send(Packet(type: "command", positionMs: seconds.map(PeerBeacon.milliseconds), action: action, volume: volume))
     }
 
     func transfer(toPhone: Bool) {
@@ -164,7 +164,7 @@ struct Packet: Codable {
             command("handoff")
         } else if !toPhone, let song = player.track, !song.local {
             player.pause()
-            send(Packet(type: "command", track: WireTrack(song), positionMs: player.time.seconds * 1000,
+            send(Packet(type: "command", track: WireTrack(song), positionMs: PeerBeacon.milliseconds(player.time.seconds),
                         action: "handoff", queue: player.queue.dropFirst(player.index).prefix(50)
                             .filter { !$0.local }.map(WireTrack.init), startIndex: 0))
         }
@@ -398,7 +398,9 @@ struct Devices: View {
         udp.prohibitedInterfaceTypes = [.cellular]
         let socket = NWConnection(host: NWEndpoint.Host(ip), port: 45788, using: udp)
         listen(socket, uid: uid)
-        socket.send(content: Data("LINER_DISCOVER".utf8), completion: .contentProcessed { _ in })
+        for probe in PeerBeacon.probes {
+            socket.send(content: Data(probe.utf8), completion: .contentProcessed { _ in })
+        }
     }
     private func listen(_ socket: NWConnection, uid: String) {
         guard searching, uid == user, sockets.count < 64, case .hostPort(let host, _) = socket.endpoint,

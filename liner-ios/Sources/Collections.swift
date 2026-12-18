@@ -75,6 +75,28 @@ struct QueueActions: View {
 
 // Resolve first. Saving is always a separate, explicit action after reviewing the matches.
 struct ImportPage: View {
+    @EnvironmentObject private var account: Account
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var confirmFavorites = false
+    @ViewState private var importing = false
+    private func importLikes() {
+        let generation = account.epoch
+        let reviewed = tracks
+        importing = true
+        Task {
+            defer { importing = false }
+            guard account.epoch == generation else { return }
+            do {
+                let count = try await account.importFavorites(reviewed)
+                withAnimation(reduceMotion ? nil : .spring(duration: 0.32)) {
+                    status = count == 0 ? "Все треки уже в избранном" : "Добавлено в избранное · \(count)"
+                }
+            } catch {
+                if account.epoch == generation { status = error.localizedDescription }
+            }
+        }
+    }
+
     @ViewState private var text = ""
     @ViewState private var tracks: [Track] = []
     @ViewState private var title = ""
@@ -131,6 +153,17 @@ struct ImportPage: View {
             if !tracks.isEmpty && request == nil {
                 Section {
                     Button("Сохранить в плейлист · \(tracks.count)", systemImage: "text.badge.plus") { save = true }
+                    if account.uid != nil {
+                        Button(importing ? "Сохраняем…" : "Добавить в избранное", systemImage: "heart") {
+                            confirmFavorites = true
+                        }.disabled(account.busy)
+                            .confirmationDialog("Добавить треки в избранное?", isPresented: $confirmFavorites,
+                                                titleVisibility: .visible) {
+                                Button("Добавить новые треки", action: importLikes)
+                            } message: {
+                                Text("Порядок сохранится. Уже добавленные песни останутся на своих местах.")
+                            }
+                    }
                 } footer: { Text("Проверь найденные версии. Смахни строку влево, чтобы исключить её.") }
                 ForEach(Array(tracks.enumerated()), id: \.offset) { _, song in
                     HStack {
@@ -142,7 +175,8 @@ struct ImportPage: View {
                     }
                 }.onDelete { tracks.remove(atOffsets: $0) }
             }
-        }.navigationTitle("Импорт").onDisappear { request?.cancel() }
+        }.disabled(importing).navigationTitle("Импорт").onDisappear { request?.cancel() }
+            .onChange(of: account.epoch) { confirmFavorites = false }
             .sheet(isPresented: $save) { AddSongs(songs: tracks, title: title) }
     }
 }

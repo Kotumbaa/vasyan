@@ -47,7 +47,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 struct Worker {
-    static let host = "liner-worker.vasyan.workers.dev"
+    static let host = "vasyan-worker.vasyan.workers.dev"
     static let live = Worker(http: URLSession(configuration: .ephemeral,
                                               delegate: NoRedirect(), delegateQueue: nil))
     let http: URLSession
@@ -59,7 +59,7 @@ struct Worker {
     }
 
     func call(_ path: String, method: String = "GET", query: [String: String] = [:],
-                      body: Data? = nil, token: String? = nil) async throws -> Data {
+                      body: Data? = nil, token: String? = nil, timeout: TimeInterval = 40) async throws -> Data {
         var c = URLComponents()
         c.scheme = "https"
         c.host = Self.host
@@ -69,7 +69,7 @@ struct Worker {
             c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         }
         guard let url = c.url else { throw URLError(.badURL) }
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 40)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         req.httpMethod = method
         req.httpBody = body
         if body != nil { req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
@@ -99,8 +99,8 @@ struct Worker {
         return try JSONDecoder().decode(Session.self, from: data)
     }
 
-    func search(_ text: String) async throws -> [Track] {
-        let data = try await call("catalog/search", query: ["q": text, "type": "track"])
+    func search(_ text: String, timeout: TimeInterval = 40) async throws -> [Track] {
+        let data = try await call("catalog/search", query: ["q": text, "type": "track"], timeout: timeout)
         return try JSONDecoder().decode(Tracks.self, from: data).items
     }
 

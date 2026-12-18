@@ -38,6 +38,31 @@ struct PlaybackQueue: Codable {
         tracks.insert(song, at: next ? min(tracks.count, index + 1) : tracks.count)
         if shuffled { original.append(song) }
     }
+    // Keep requests small, prioritizing the current song, recent plays and queued tracks.
+    var waveExclusions: [String] {
+        var seen = Set<String>(), ids = [String]()
+        func include(_ song: Track) {
+            if !song.id.hasPrefix("file:"), seen.insert(song.id).inserted { ids.append(song.id) }
+        }
+        for song in tracks.prefix(index + 1).reversed() {
+            include(song)
+            if ids.count == 150 { return ids }
+        }
+        for song in tracks.dropFirst(index + 1) {
+            include(song)
+            if ids.count == 150 { break }
+        }
+        return ids
+    }
+
+    mutating func appendUnique(_ songs: [Track]) -> Bool {
+        var seen = Set(tracks.map(\.id))
+        let fresh = songs.filter { !$0.id.isEmpty && seen.insert($0.id).inserted }
+        tracks.append(contentsOf: fresh)
+        if shuffled { original.append(contentsOf: fresh) }
+        return !fresh.isEmpty
+    }
+
     mutating func remove(_ i: Int) {
         guard tracks.indices.contains(i), i != index else { return }
         let removed = tracks.remove(at: i)
@@ -77,11 +102,17 @@ struct DesktopPeer: Codable, Equatable {
 }
 
 struct PeerBeacon: Decodable {
+    static let probes = ["VASYAN_DISCOVER", "LINER_DISCOVER"]
+    // The Rust receiver uses serde_json::Value.as_u64, which rejects fractional numbers.
+    static func milliseconds(_ seconds: Double) -> Double {
+        guard seconds.isFinite, seconds >= 0, seconds < 9e12 else { return 0 }
+        return (seconds * 1000).rounded()
+    }
     let type, deviceName, deviceId, userId: String
     let wsPort: Int
     static func parse(_ data: Data, ip: String, uid: String) -> DesktopPeer? {
         guard data.count <= 4096, let b = try? JSONDecoder().decode(Self.self, from: data),
-              b.wsPort == 45789, b.type == "liner-connect-beacon" else { return nil }
+              b.wsPort == 45789, ["vasyan-connect-beacon", "liner-connect-beacon"].contains(b.type) else { return nil }
         return DesktopPeer.accept(ip: ip, name: b.deviceName, id: b.deviceId, expected: nil,
                                   platform: "desktop", user: b.userId, account: uid)
     }

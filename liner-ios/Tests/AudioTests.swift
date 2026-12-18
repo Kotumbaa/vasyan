@@ -1,5 +1,22 @@
 import AVFoundation
 
+private final class StreamStub: URLProtocol {
+    static var routes = [String: (Int, String)]()
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let url = request.url!
+        precondition(request.value(forHTTPHeaderField: "Authorization") == nil)
+        precondition([Worker.host, "www.youtube.com"].contains(url.host))
+        guard let (code, body) = Self.routes[url.path] else { fatalError("Unexpected source \(url.path)") }
+        let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
 @main struct AudioTests {
     @MainActor static func main() async throws {
         for width: CGFloat in [242,315,352] {
@@ -39,6 +56,64 @@ import AVFoundation
         precondition((try? AudioSource.direct(Data(reply.replacingOccurrences(of: "OK", with: "LOGIN_REQUIRED").utf8))) == nil)
         precondition((try? AudioSource.direct(Data(reply.replacingOccurrences(of: ".com/", with: ".com.evil.test/").utf8))) == nil)
         precondition(AudioSource.video("yt:abcdefghijk") == "abcdefghijk" && AudioSource.video("sp:abcdefgh") == nil)
+        func candidate(_ id: String, _ title: String, _ length: Double, artist: String = "Singer") -> Track {
+            Track(id: id, title: title, artists: [.init(id: nil, name: artist)], durationMs: length,
+                  album: nil, cover: nil, explicit: nil, audioVariant: nil, type: nil)
+        }
+        let imported = candidate("sp:abc", "A Song", 180000)
+        let unrelated = [candidate("aaaaaaaaaaa", "A Song (Remix)", 180000),
+                         candidate("bbbbbbbbbbb", "A Song - Live", 180000),
+                         candidate("ccccccccccc", "A Song", 180000, artist: "Other"),
+                         candidate("ddddddddddd", "A Song", 200000),
+                         candidate("eeeeeeeeeee", "Different", 180000),
+                         candidate("fffffffffff", "A Song About Time", 180000)]
+        precondition(AudioSource.match(imported, among: unrelated) == nil)
+        let choices = unrelated + [candidate("ffffffffff1", "A Song", 184000),
+                                   candidate("ffffffffff2", "A SONG", 181000)]
+        precondition(AudioSource.match(imported, among: choices) == "ffffffffff2")
+        precondition(AudioSource.match(candidate("sc:123", "A song (Live)", 180000), among: choices) == "bbbbbbbbbbb")
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StreamStub.self]
+        let api = Worker(http: URLSession(configuration: config))
+        let workerRoute = (200, "{\"url\":\"https://\(Worker.host)/v1/stream/play\"}")
+        StreamStub.routes = ["/v1/stream/resolve": workerRoute]
+        let workerOnly = try await AudioSource.resolve(imported, source: .worker, worker: api)
+        precondition(workerOnly.url.host == Worker.host)
+        let cooldown = try await AudioSource.resolve(choices.last!, source: .automatic, worker: api, preferRelay: true)
+        precondition(cooldown.url.host == Worker.host)
+        let sc = candidate("sc:123", "A Song", 180000)
+        let preferredSC = try await AudioSource.resolve(sc, source: .automatic, worker: api)
+        precondition(preferredSC.url.host == Worker.host)
+        let results = try JSONEncoder().encode(["items": choices])
+        StreamStub.routes = ["/v1/catalog/search": (200, String(decoding: results, as: UTF8.self)),
+                             "/youtubei/v1/player": (200, reply), "/v1/stream/resolve": (502, "{}")]
+        let matched = try await AudioSource.resolve(imported, source: .automatic, worker: api)
+        let alternateSC = try await AudioSource.resolve(sc, source: .automatic, worker: api)
+        precondition(matched.url.host == "r.googlevideo.com" && alternateSC.url == matched.url)
+        StreamStub.routes["/youtubei/v1/player"] = (403, "{}")
+        StreamStub.routes["/v1/stream/resolve"] = workerRoute
+        let fallback = try await AudioSource.resolve(imported, source: .automatic, worker: api)
+        precondition(fallback.url.host == Worker.host)
+        print("PASS: Worker-only mode, Spotify matching, SoundCloud priority and HTTP 403 fallback")
+        var urls = StreamCache()
+        let start = Date(timeIntervalSince1970: 10000)
+        let relay = Worker.Stream(url: URL(string: "https://\(Worker.host)/v1/stream/play")!, loudnessDb: nil)
+        urls.store(relay, for: "short", now: start)
+        precondition(urls.lookup("short", now: start.addingTimeInterval(659)) != nil)
+        precondition(urls.lookup("short", now: start.addingTimeInterval(660)) == nil)
+        let signed = Worker.Stream(url: URL(string: "https://r.googlevideo.com/videoplayback?expire=10100")!, loudnessDb: nil)
+        urls.store(signed, for: "expires", now: start)
+        precondition(urls.lookup("expires", now: start) != nil)
+        precondition(urls.lookup("expires", now: start.addingTimeInterval(41)) == nil)
+        for i in 0..<50 { urls.store(relay, for: String(i)) }
+        _ = urls.lookup("0")
+        urls.store(relay, for: "50")
+        precondition(urls.lookup("0") != nil && urls.lookup("1") == nil)
+        urls.remove("0")
+        precondition(urls.lookup("0") == nil)
+        urls.directFailed(now: start)
+        precondition(urls.preferRelayUntil == start.addingTimeInterval(300))
+        print("PASS: recording selection, source cooldown, stream LRU and signed URL expiry")
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -59,6 +134,9 @@ import AVFoundation
         precondition(Set(cache.tracks(owner: "one", source: .worker).map(\.id)) == ["a","c"])
         precondition(cache.lookup(song("c"), owner: "two", source: .worker) == nil)
         precondition(cache.lookup(song("a"), owner: "one", source: .youtube) == nil)
+        precondition(cache.lookup(song("a"), owner: "one", source: .automatic)?.loudnessDb == 4)
+        precondition(cache.lookup(song("a"), owner: "two", source: .automatic) == nil)
+        precondition(Set(cache.tracks(owner: "one", source: .automatic).map(\.id)) == ["a","c"])
         try cache.trim(0)
         precondition(cache.tracks(owner: "one", source: .worker).isEmpty && fm.fileExists(atPath: sample.path))
         print("Cache, source and HLS OK")

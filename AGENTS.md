@@ -22,6 +22,7 @@ c:\liner_mod\
 ├── docs\                             # Тематические доки: WORKER.md, DESKTOP.md, ANDROID.md, DESIGN_SYSTEM.md, LAN_CONNECT.md, ARCHITECTURE.md
 ├── .agents\skills\vasyan-ops\        # Операционные runbook'и (SKILL.md)
 ├── playlist-to-likes.js              # Утилита переноса треков плейлиста в лайки
+├── liner-ios\                        # SwiftUI и AVFoundation для iPhone, ветка ios-native
 ├── vasyan-worker\                    # REST + SSE бэкенд (Cloudflare Workers + D1 + Workers AI)
 ├── vasyan-desktop\                   # Нативный Rust десктоп-клиент (vasyan-gpui + vasyan-core + vasyan-ffi)
 └── vasyan-android\                   # Kotlin + Jetpack Compose + Media3 + Rust vasyan-ffi Android-клиент

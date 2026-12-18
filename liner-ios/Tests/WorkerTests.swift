@@ -21,6 +21,19 @@ private final class Stub: URLProtocol {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [Stub.self]
         let api = Worker(http: URLSession(configuration: config))
+        let build = IPhoneBuild(version: "0.6.0", number: 7)
+        precondition(IPhoneBuild(version: "0.10.0", number: 1).newer(than: build))
+        precondition(IPhoneBuild(version: "0.6.0", number: 8).newer(than: build))
+        precondition(!IPhoneBuild(version: "0.5.1", number: 99).newer(than: build))
+        precondition(!build.newer(than: build))
+        Stub.reply = { req in
+            precondition(req.url?.host == "raw.githubusercontent.com" && req.url!.path.contains("/ios-native/"))
+            precondition(req.value(forHTTPHeaderField: "Authorization") == nil)
+            return (200, #"{objects = {B = {isa = XCBuildConfiguration; name = Release; buildSettings = {PRODUCT_BUNDLE_IDENTIFIER = dev.vasyan.ios.localplayer; MARKETING_VERSION = 0.6.0; CURRENT_PROJECT_VERSION = 7; }; }; }; }"#)
+        }
+        let remote = try await IPhoneBuild.latest(http: api.http)
+        precondition(remote == build && (try? IPhoneBuild.parse(Data("{}".utf8))) == nil)
+        print("PASS: iPhone-specific update check, numeric versions and build numbers")
         let json = #"{"id":"yt:a/b","title":"Трек","artists":[{"name":"Artist"}],"cover":{"url":"https://example.org/c.jpg"}}"#
         Stub.reply = { req in
             precondition(req.url!.host == Worker.host && req.url!.path == "/v1/catalog/search")
@@ -37,6 +50,14 @@ private final class Stub: URLProtocol {
         }
         let hits: [SearchHit] = try await api.catalog("A", kind: .all, spotify: false)
         precondition(hits.compactMap(\.song).count == 1 && hits.compactMap(\.item).count == 3)
+        precondition(Worker.host == "vasyan-worker.vasyan.workers.dev")
+        let updated = Data(#"{"type":"vasyan-connect-beacon","deviceName":"PC","deviceId":"win","userId":"me","wsPort":45789}"#.utf8)
+        precondition(PeerBeacon.parse(updated, ip: "10.0.0.4", uid: "me")?.id == "win")
+        precondition(PeerBeacon.parse(updated, ip: "10.0.0.4", uid: "other") == nil)
+        precondition(PeerBeacon.probes == ["VASYAN_DISCOVER", "LINER_DISCOVER"])
+        let ms = try JSONEncoder().encode(PeerBeacon.milliseconds(123.456789))
+        precondition(String(decoding: ms, as: UTF8.self) == "123457")
+        precondition(PeerBeacon.milliseconds(.nan) == 0 && PeerBeacon.milliseconds(-1) == 0)
         let beacon = Data(#"{"type":"liner-connect-beacon","deviceName":"Mac","deviceId":"mac1","userId":"me","wsPort":45789}"#.utf8)
         precondition(PeerBeacon.parse(beacon, ip: "192.168.1.2", uid: "me")?.name == "Mac")
         precondition(PeerBeacon.parse(beacon, ip: "8.8.8.8", uid: "me") == nil)
@@ -85,6 +106,29 @@ private final class Stub: URLProtocol {
         let different = try await api.syncedText(song, duration: 150)
         precondition(!Lyric.timed(different))
         print("PASS: timed fallback, playback position, pause, reverse seek, offset and duration mismatch")
+        Stub.reply = { req in
+            precondition(req.url!.absoluteString.contains("durationMs=92000"))
+            return (200, #"data: {"candidate":{"lyrics":{"format":"plain","content":"One\nTwo"}}}"# + "\n\n" +
+                    #"data: {"candidate":{"matchedTrack":{"durationMs":94000},"lyrics":{"format":"lrc","content":"[00:02]One\n[00:07]Two"}}}"#)
+        }
+        let preferred = try await api.syncedText(song, duration: 92)
+        precondition(preferred.map(\.time) == [2, 7])
+        precondition(Lyric.active(preferred, at: 7, offset: 0) == 1)
+        precondition(Lyric.active(preferred, at: 0, offset: 0) == nil)
+        Stub.reply = { req in
+            if req.url!.host == "lrclib.net" { return (200, "[]") }
+            return (200, #"data: {"candidate":{"matchedTrack":{"durationMs":165000},"lyrics":{"format":"lrc","content":"[00:02]One\n[00:04]Two"}}}"#)
+        }
+        let longCut = try await api.syncedText(song, duration: 92)
+        precondition(longCut.map(\.text) == ["One", "Two"] && longCut.allSatisfy { $0.time == nil })
+        Stub.reply = { req in
+            if req.url!.path.hasSuffix("/lyrics") { return (200, #"data: {"type":"done"}"#) }
+            precondition(req.url!.path == "/v1/me/lyrics/search")
+            return (200, #"{"candidate":{"lyrics":{"format":"plain","content":"[00:12]One\n[00:17]Two"}}}"#)
+        }
+        let secondTry = try await api.syncedText(song, duration: 92)
+        precondition(secondTry.map(\.time) == [12, 17])
+        print("PASS: new and legacy LAN, integer wire time, latest SSE candidate and recording length")
         var top = song
         top.playCount = 7
         precondition(TrackOrder.popular.before(top, song))
@@ -127,6 +171,23 @@ private final class Stub: URLProtocol {
         print("PASS: search, popular, likes pagination, PUT, DELETE, progressive, HLS, foreign URL, 401")
 
         let a = likes[0], b = likes[1], c = likes[2]
+        let added = Worker.newFavorites([b,a,b,c], excluding: [a.id])
+        precondition(added == [b,c])
+        Stub.reply = { req in
+            precondition(req.httpMethod == "POST" && req.url!.path == "/v1/me/library/tracks")
+            precondition(req.value(forHTTPHeaderField: "Authorization") == "Bearer test")
+            return (201, #"{"added":2,"rejected":0}"#)
+        }
+        try await api.addFavorites(added, token: "test")
+        Stub.reply = { _ in (201, #"{"added":1,"rejected":1}"#) }
+        do { try await api.addFavorites(added, token: "test"); fatalError("Partial likes accepted") }
+        catch is ServiceError {}
+        var wave = PlaybackQueue()
+        wave.start(likes, at: 198)
+        precondition(wave.waveExclusions.count == 150 && wave.waveExclusions.first == "198")
+        precondition(wave.appendUnique([a, b, song, song]) && wave.tracks.count == likes.count + 1)
+        precondition(!wave.appendUnique([a, song]) && wave.current == likes[198])
+        print("PASS: ordered likes import, partial writes and wave deduplication")
         var queue = PlaybackQueue()
         queue.start([a,b,c], at: 1)
         queue.move(0, to: 2)

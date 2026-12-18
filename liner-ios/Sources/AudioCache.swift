@@ -14,7 +14,11 @@ extension Track {
 
 enum AudioSource: String, CaseIterable {
     case worker = "Vasyan", youtube = "YouTube", automatic = "Автоматически"
-    static var preference: Self { Self(rawValue: UserDefaults.standard.string(forKey: "source") ?? "") ?? .worker }
+    static var preference: Self {
+        Self(rawValue: UserDefaults.standard.string(forKey: "source") ?? "") ?? .automatic
+    }
+    // Existing 0.5.1 installations may still have the former default's offline mix.
+    var cacheSources: [Self] { self == .automatic ? [.automatic, .worker] : [self] }
     static func video(_ id: String) -> String? {
         let key = id.hasPrefix("yt:") ? String(id.dropFirst(3)) : id
         return key.utf8.count == 11 && key.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil ? key : nil
@@ -45,32 +49,98 @@ enum AudioSource: String, CaseIterable {
         throw URLError(.resourceUnavailable)
     }
 
-    static func resolve(_ song: Track, source: Self, worker: Worker = .live) async throws -> Worker.Stream {
-        guard source != .worker, let id = video(song.id) else { return try await worker.resolve(song) }
-        if source == .automatic {
-            return try await firstStream(direct: { try await youtubeStream(id, worker) },
-                                         relay: { try await worker.resolve(song) })
+    // Match imported tracks by recording, not just by the nearest duration.
+    static func match(_ song: Track, among candidates: [Track]) -> String? {
+        func words(_ value: String) -> [String] {
+            value.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
         }
-        do { return try await youtubeStream(id, worker) }
+        let title = words(song.title)
+        let artist = words(song.artists.first?.name ?? "").joined()
+        guard !title.isEmpty, !artist.isEmpty else { return nil }
+        let variants = ["remix", "cover", "slowed", "reverb", "sped up", "nightcore", "8d",
+                        "live", "instrumental", "karaoke", "acoustic", "кавер", "ремикс"]
+        func versions(_ parts: [String]) -> [String] {
+            let padded = " " + parts.joined(separator: " ") + " "
+            return variants.filter { padded.contains(" " + $0 + " ") }
+        }
+        let recording = versions(title)
+        var best: (id: String, cost: Double)?
+        for candidate in candidates {
+            guard let id = video(candidate.id), candidate.artists.contains(where: {
+                words($0.name).joined() == artist
+            }) else { continue }
+            let name = words(candidate.title)
+            guard !name.isEmpty, versions(name) == recording else { continue }
+            let shorter = min(title.count, name.count)
+            guard title.prefix(shorter) == name.prefix(shorter) else { continue }
+            let extras = (title.count > name.count ? title : name).dropFirst(shorter)
+            guard extras.isEmpty || ["feat", "ft", "official", "audio", "video", "lyrics", "remastered"].contains(extras.first ?? "")
+            else { continue }
+            var delta = 15_000.0
+            if let a = song.durationMs, let b = candidate.durationMs, a > 0, b > 0 {
+                delta = abs(a - b)
+                guard delta <= 12_000 else { continue }
+            }
+            let cost = delta + (name == title ? 0 : 4_000)
+            if cost < (best?.cost ?? .infinity) { best = (id, cost) }
+        }
+        return best?.id
+    }
+
+    static func resolve(_ song: Track, source: Self, worker: Worker = .live,
+                        preferRelay: Bool = false) async throws -> Worker.Stream {
+        guard !song.id.hasPrefix("file:") else { throw URLError(.unsupportedURL) }
+        guard source != .worker else { return try await worker.resolve(song) }
+        let spotify = song.id.hasPrefix("sp:")
+        let soundCloud = song.id.hasPrefix("sc:")
+        let direct: @Sendable () async throws -> Worker.Stream = {
+            if let id = video(song.id) { return try await youtubeStream(id, worker) }
+            guard spotify || soundCloud, !song.artist.isEmpty, !song.title.isEmpty else {
+                throw URLError(.resourceUnavailable)
+            }
+            let candidates = try await worker.search(song.artist + " " + song.title, timeout: 4)
+            try Task.checkCancellation()
+            guard let id = match(song, among: candidates) else { throw URLError(.resourceUnavailable) }
+            return try await youtubeStream(id, worker)
+        }
+        if soundCloud || (source == .automatic && preferRelay && !spotify) {
+            do { return try await worker.resolve(song) }
+            catch { try Task.checkCancellation(); return try await direct() }
+        }
+        if source == .automatic {
+            return try await firstStream(delay: spotify ? .seconds(4) : .milliseconds(600),
+                                         direct: direct, relay: { try await worker.resolve(song) })
+        }
+        do { return try await direct() }
         catch { try Task.checkCancellation(); return try await worker.resolve(song) }
     }
 
-    // Give direct audio a short head start. An error from one source cannot cancel the other.
+    // Start the relay immediately on a direct failure, or after the head start expires.
     static func firstStream(delay: Duration = .milliseconds(600),
                             direct: @escaping @Sendable () async throws -> Worker.Stream,
                             relay: @escaping @Sendable () async throws -> Worker.Stream) async throws -> Worker.Stream {
-        try await withThrowingTaskGroup(of: Worker.Stream.self) { group in
+        try await withThrowingTaskGroup(of: Worker.Stream?.self) { group in
             group.addTask { try await direct() }
-            group.addTask { try await Task.sleep(for: delay); return try await relay() }
+            group.addTask { try await Task.sleep(for: delay); return nil }
             defer { group.cancelAll() }
+            var relayStarted = false
             var last: Error = URLError(.resourceUnavailable)
             while !group.isEmpty {
                 do {
-                    if let value = try await group.next() {
+                    if let result = try await group.next(), let stream = result {
                         try Task.checkCancellation()
-                        return value
+                        return stream
                     }
-                } catch { try Task.checkCancellation(); last = error }
+                } catch {
+                    try Task.checkCancellation()
+                    last = error
+                    if relayStarted { continue }
+                    // Direct failed before the timer. Do not wait on it if the relay also fails.
+                    group.cancelAll()
+                    return try await relay()
+                }
+                relayStarted = true
+                group.addTask { try await relay() }
             }
             throw last
         }
@@ -86,6 +156,43 @@ enum AudioSource: String, CaseIterable {
         let (data, response) = try await worker.http.data(for: req)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         return try direct(data)
+    }
+}
+
+// Short-lived URLs never leave memory. The player clears them on account and network changes.
+struct StreamCache {
+    private struct Entry {
+        let id: String
+        let stream: Worker.Stream
+        let expires: Date
+    }
+    private var entries = [Entry]()
+    private(set) var preferRelayUntil = Date.distantPast
+    mutating func remove(_ id: String) { entries.removeAll { $0.id == id } }
+    mutating func lookup(_ id: String, now: Date = Date()) -> Worker.Stream? {
+        guard let i = entries.firstIndex(where: { $0.id == id }) else { return nil }
+        let entry = entries.remove(at: i)
+        guard entry.expires.timeIntervalSince(now) > 60 else { return nil }
+        entries.append(entry)
+        return entry.stream
+    }
+    mutating func store(_ stream: Worker.Stream, for id: String, now: Date = Date()) {
+        remove(id)
+        guard !stream.url.isFileURL else { return }
+        let relay = stream.url.host == Worker.host
+        let ttl = relay ? 12 * 60 : 5 * 3600
+        var expires = now.addingTimeInterval(Double(ttl))
+        if !relay, let fields = URLComponents(url: stream.url, resolvingAgainstBaseURL: false)?.queryItems,
+           let raw = fields.first(where: { $0.name == "expire" })?.value,
+           let time = Double(raw), time.isFinite {
+            expires = min(expires, Date(timeIntervalSince1970: time))
+        }
+        guard expires.timeIntervalSince(now) > 60 else { return }
+        if entries.count >= 50 { entries.removeFirst() }
+        entries.append(Entry(id: id, stream: stream, expires: expires))
+    }
+    mutating func directFailed(now: Date = Date()) {
+        preferRelayUntil = now.addingTimeInterval(300)
     }
 }
 
@@ -209,13 +316,20 @@ struct AudioCache {
         (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
     }
     func tracks(owner: String?, source: AudioSource) -> [Track] {
-        directories.compactMap(read).filter { $0.owner == owner && $0.source == source.rawValue }.map(\.song)
+        let saved = directories.compactMap(read).filter { $0.owner == owner }
+        var seen = Set<String>()
+        return source.cacheSources.flatMap { choice in
+            saved.filter { $0.source == choice.rawValue && seen.insert($0.song.id).inserted }.map(\.song)
+        }
     }
     func lookup(_ song: Track, owner: String?, source: AudioSource) -> Worker.Stream? {
-        let dir = directory(.init(song: song, db: nil, source: source.rawValue, owner: owner, ext: ""))
-        guard let r = read(dir), r.song.id == song.id, r.owner == owner, r.source == source.rawValue else { return nil }
-        try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: dir.path)
-        return .init(url: media(dir,r), loudnessDb: r.db)
+        for choice in source.cacheSources {
+            let dir = directory(.init(song: song, db: nil, source: choice.rawValue, owner: owner, ext: ""))
+            guard let r = read(dir), r.song.id == song.id, r.owner == owner, r.source == choice.rawValue else { continue }
+            try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: dir.path)
+            return .init(url: media(dir,r), loudnessDb: r.db)
+        }
+        return nil
     }
     func save(_ file: URL, record: Record, limit: Int) throws {
         let dir = directory(record)

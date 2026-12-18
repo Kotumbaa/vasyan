@@ -12,7 +12,7 @@ import Network
     @Published private(set) var track: Track?
     @Published private(set) var playing = false
     @Published private(set) var loading = false
-    // Only the expanded player needs half-second updates.
+    // Keep frequent time updates out of the rest of the interface.
     let time = PlaybackTime()
     private var position: Double {
         get { time.seconds }
@@ -87,7 +87,7 @@ import Network
     @Published var source = AudioSource.preference {
         didSet {
             UserDefaults.standard.set(source.rawValue, forKey: "source")
-            ahead?.cancel(); resolved = nil; nextSong = nil
+            ahead?.cancel(); streams = StreamCache(); nextSong = nil
             prepareNext()
         }
     }
@@ -124,7 +124,7 @@ import Network
     @Published private(set) var level = 1.0
     private var ahead: Task<Void, Never>?
     private var nextSong: Track?
-    private var resolved: (Track, Worker.Stream, Date)?
+    private var streams = StreamCache()
     private let player = AVPlayer()
     private var request: Task<Void, Never>?
     private var clock: Any?
@@ -138,7 +138,13 @@ import Network
     init() {
         network.pathUpdateHandler = { [weak self] path in
             Task { @MainActor in
-                guard let self, path.status == .satisfied, self.reconnect else { return }
+                guard let self else { return }
+                self.streams = StreamCache()
+                self.ahead?.cancel()
+                self.nextSong = nil
+                guard path.status == .satisfied else { return }
+                self.prepareNext()
+                guard self.reconnect else { return }
                 self.reconnect = false
                 self.resume()
             }
@@ -218,7 +224,7 @@ import Network
                 }.store(in: &observers)
         } else if queueOwner != account.uid {
             pause(); resetAudio(); stopWave(); coverRequest?.cancel()
-            ahead?.cancel(); nextSong = nil; resolved = nil
+            ahead?.cancel(); nextSong = nil; streams = StreamCache()
             events.removeAll(); itemWatch = nil; player.replaceCurrentItem(with: nil)
             track = nil; recent = []; playlist = PlaybackQueue(); owner = nil; listened = 0
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -275,19 +281,18 @@ import Network
     private func prepareNext() {
         let candidate = playlist.next.map { queue[$0] }
         let next = prefetch && playing && playlist.repeatMode != .one ? candidate : nil
-        if !prefetch { resolved = nil }
         guard next != nextSong else { return }
         ahead?.cancel()
         nextSong = next
         guard let next, !next.local, Offline.shared.url(next) == nil,
-              !(resolved?.0 == next && (resolved?.2 ?? .distantPast) > Date()) else { return }
+              streams.lookup(next.id) == nil else { return }
         ahead = Task {
             do {
                 try await Task.sleep(for: .seconds(1))
                 if AudioCache.shared.lookup(next, owner: queueOwner, source: source) != nil { return }
-                let stream = try await AudioSource.resolve(next, source: source)
+                let stream = try await AudioSource.resolve(next, source: source, preferRelay: streams.preferRelayUntil > Date())
                 try Task.checkCancellation()
-                resolved = (next, stream, Date().addingTimeInterval(600))
+                streams.store(stream, for: next.id)
             } catch { /* Normal playback retries on demand. */ }
         }
     }
@@ -306,7 +311,7 @@ import Network
               radio || mood != nil || awaitingMore else { return }
         let mood = self.mood
         let seed = queue.last(where: { !$0.local })
-        let ids = queue.map(\.id)
+        let ids = playlist.waveExclusions
         waveProblem = nil
         refill = Task {
             do {
@@ -317,10 +322,7 @@ import Network
                     songs = try await Worker.live.related(seed, excluding: ids)
                 } else { songs = [] }
                 try Task.checkCancellation()
-                let recent = Set(queue.suffix(150).map(\.id))
-                let fresh = songs.filter { !recent.contains($0.id) }
-                guard !fresh.isEmpty else { throw ServiceError(message: "Пока нет новых треков.") }
-                for song in fresh { playlist.add(song, next: false) }
+                guard playlist.appendUnique(songs) else { throw ServiceError(message: "Пока нет новых треков.") }
                 while queue.count > 300 && index > 150 { playlist.remove(0) }
                 refill = nil
                 publish()
@@ -358,6 +360,7 @@ import Network
 
     func previous() {
         if index > 0 && position < 4 { load(index - 1) }
+        else if index == 0 && position < 4 && playlist.repeatMode == .all && !queue.isEmpty { load(queue.count - 1) }
         else if graph != nil || player.currentItem != nil { seek(0) }
         else if track != nil { load(index) }
     }
@@ -404,6 +407,11 @@ import Network
         guard seconds.isFinite, duration > 0 else { return }
         backward = backward || seconds < position
         position = min(max(0, seconds), duration)
+        if graph == nil && player.currentItem?.status != .readyToPlay {
+            initialSeek = position
+            publish()
+            return
+        }
         if let graph {
             let restart = wantsPlayback
             graph.seek(position)
@@ -411,7 +419,8 @@ import Network
             publish()
             return
         }
-        player.seek(to: CMTime(seconds: position, preferredTimescale: 600))
+        player.seek(to: CMTime(seconds: position, preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: .zero)
         publish()
     }
 
@@ -421,7 +430,8 @@ import Network
         owner = account?.epoch
         pause()
         resetAudio()
-        currentSource = fallback ? .worker : source
+        // The current selection also owns cached files when its direct stream fails.
+        if !fallback { currentSource = source }
         initialSeek = seconds.isFinite ? max(0, seconds) : 0
         coverRequest?.cancel()
         artwork = nil
@@ -444,7 +454,7 @@ import Network
         }
         request = Task {
             do {
-                if fallback { try await Task.sleep(for: .milliseconds(attempt * 1500)) }
+                if fallback && attempt > 1 { try await Task.sleep(for: .milliseconds((attempt - 1) * 1500)) }
                 let stream: Worker.Stream
                 if !fallback, let file = Offline.shared.url(song) {
                     stream = .init(url: file, loudnessDb: Offline.shared.loudness(song))
@@ -453,9 +463,14 @@ import Network
                 else if !fallback, let cached = AudioCache.shared.lookup(song, owner: queueOwner, source: currentSource) {
                     stream = cached
                 }
-                else if !fallback, currentSource == source, let (match, cached, expiry) = resolved, match == song && expiry > Date() {
-                    stream = cached; resolved = nil
-                } else { stream = try await AudioSource.resolve(song, source: currentSource) }
+                else if !fallback, currentSource == source, let hit = streams.lookup(song.id) {
+                    stream = hit
+                } else {
+                    stream = try await AudioSource.resolve(song, source: fallback ? .worker : currentSource,
+                                                           preferRelay: streams.preferRelayUntil > Date())
+                    try Task.checkCancellation()
+                    if currentSource == source { streams.store(stream, for: song.id) }
+                }
                 try Task.checkCancellation()
                 request = nil
                 db = stream.loudnessDb
@@ -483,8 +498,7 @@ import Network
                 else if item.status == .readyToPlay {
                     let start = self.initialSeek
                     self.initialSeek = 0
-                    self.tick()
-                    if start > 0 { self.seek(start) }
+                    if start > 0 { self.seek(start) } else { self.tick() }
                 }
             }
         }
@@ -567,6 +581,8 @@ extension Player {
 
     private func streamFailure(_ message: String) {
         guard error == nil else { return }
+        if let track { streams.remove(track.id) }
+        if streamURL?.host?.hasSuffix(".googlevideo.com") == true { streams.directFailed() }
         if attempt < 3 && track?.local == false && wantsPlayback && network.currentPath.status != .unsatisfied {
             note("Повтор через Vasyan · \(attempt + 1) из 3")
             load(index, seconds: position, fallback: true)

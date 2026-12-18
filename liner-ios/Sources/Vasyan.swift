@@ -36,7 +36,7 @@ struct AccountPage: View {
     @ViewState private var name = ""
     @ViewState private var password = ""
     @ViewState private var error: String?
-    @AppStorage("preview") private var preview = false
+    @AppStorage("preview") private var preview = true
     @AppStorage("emptyStart") private var emptyStart = false
     @ViewState private var renew = false
     @EnvironmentObject private var offline: Offline
@@ -134,7 +134,7 @@ struct AccountPage: View {
                             Button("Очистить", role: .destructive) { player.trimCache(0) }
                         }
                 } header: { Text("Источник и загрузки") } footer: {
-                    Text("Источник меняется со следующего трека. В режимах YouTube и «Автоматически» YouTube получает ID видео. В автоматическом режиме при задержке ответа приложение параллельно ищет поток через Vasyan. Автокэш расходует дополнительный трафик, в том числе мобильный. Лимит общий для устройства.")
+                    Text("По умолчанию источник выбирается автоматически. Для песен из Spotify подбирается запись по артисту, названию и длительности. В режимах YouTube и «Автоматически» YouTube получает ID видео. Выбери Vasyan, чтобы слушать только через сервер. Настройка действует со следующего трека. Автокэш расходует дополнительный трафик, в том числе мобильный. Лимит общий для устройства.")
                 }
                 if let uid = account.uid {
                     PrivacySettings(uid: uid)
@@ -151,10 +151,53 @@ struct AccountPage: View {
                         }
                     }.navigationTitle("Журнал плеера")
                 }
-                LabeledContent("Версия Vasyan", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
+                BuildSettings()
             }.disabled(submitting).navigationTitle("Аккаунт")
                 .toolbar { Button("Готово") { dismiss() }.disabled(submitting) }
         }.interactiveDismissDisabled(submitting)
+    }
+}
+
+private struct BuildSettings: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var checking = false
+    @ViewState private var status = ""
+    @ViewState private var available = false
+    private let local = IPhoneBuild(
+        version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—",
+        number: Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
+    )
+
+    var body: some View {
+        Section {
+            LabeledContent("Версия Vasyan", value: "\(local.version) (\(local.number))")
+            Button {
+                checking = true
+                available = false
+                status = ""
+                Task {
+                    defer { checking = false }
+                    do {
+                        let found = try await IPhoneBuild.latest()
+                        available = found.newer(than: local)
+                        status = available ? "Доступна версия \(found.version) (\(found.number)). Установи её с Mac через Xcode."
+                                           : "Установлена актуальная версия."
+                    } catch { status = "Не удалось проверить версию. Повтори позже." }
+                }
+            } label: {
+                HStack {
+                    Label("Проверить обновления", systemImage: "arrow.triangle.2.circlepath")
+                    Spacer()
+                    if checking { ProgressView() }
+                }
+            }.disabled(checking)
+            if available {
+                Link("Открыть проект для iPhone", destination: URL(string: "https://github.com/Kotumbaa/vasyan/tree/ios-native/liner-ios")!)
+            }
+        } footer: {
+            Text(status.isEmpty ? "Проверка версии для iPhone на GitHub запускается вручную." : status)
+        }
+        .animation(reduceMotion ? nil : .spring(duration: 0.3), value: checking)
     }
 }
 

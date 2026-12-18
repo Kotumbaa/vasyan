@@ -11,6 +11,65 @@ struct DockPlayer: View {
     }
 }
 
+// Animate only titles that do not fit. No timer or layout updates are needed per frame.
+private struct TrackTitle: View {
+    let title: String
+    var compact = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        if reduceMotion || voiceOver || size.isAccessibilitySize {
+            Text(title).lineLimit(compact ? 1 : nil).fixedSize(horizontal: false, vertical: true)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                Text(title).lineLimit(1).fixedSize()
+                if phase == .active {
+                    MovingTitle(title: title).id(title)
+                } else {
+                    Text(title).lineLimit(1)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private struct MovingTitle: View {
+        let title: String
+        @ViewState private var width: CGFloat = 0
+        @ViewState private var moving = false
+        private let gap: CGFloat = 36
+
+        var body: some View {
+            Text(title).lineLimit(1).hidden()
+                .frame(maxWidth: .infinity)
+                .overlay(alignment: .leading) {
+                    HStack(spacing: gap) {
+                        Text(title)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                        Text(title)
+                    }.fixedSize()
+                        .offset(x: moving ? -(width + gap) : 0)
+                }
+                .clipped()
+                .mask(LinearGradient(stops: [
+                    .init(color: .white, location: 0.94), .init(color: .clear, location: 1)
+                ], startPoint: .leading, endPoint: .trailing))
+                .accessibilityElement(children: .ignore).accessibilityLabel(title)
+                .task(id: width) {
+                    moving = false
+                    guard width > 0 else { return }
+                    try? await Task.sleep(for: .seconds(1.4))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.linear(duration: Double(width + gap) / 31).repeatForever(autoreverses: false)) {
+                        moving = true
+                    }
+                }
+        }
+    }
+}
+
 struct MiniPlayer: View {
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var lan: Connect
@@ -24,7 +83,7 @@ struct MiniPlayer: View {
                     HStack(spacing: 10) {
                         Artwork(track: song, radius: 7).frame(width: compact ? 32 : 38)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(song.title).font(.subheadline.weight(.semibold))
+                            TrackTitle(title: song.title, compact: true).font(.subheadline.weight(.semibold))
                             if !compact {
                                 Text(remote ? "\(lan.peer ?? "Компьютер") · \(song.artist)" : player.error ?? song.artist).font(.caption)
                                     .foregroundStyle(player.error == nil ? Color.secondary : .orange)
@@ -129,7 +188,7 @@ struct NowPlaying: View {
     @Environment(\.dynamicTypeSize) private var fontSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var lyrics = false
-    @AppStorage("preview") private var preview = false
+    @AppStorage("preview") private var preview = true
     @ViewState private var info: Destination?
     @ViewState private var login = false
 
@@ -141,12 +200,13 @@ struct NowPlaying: View {
                 Button {
                     if let id = song.album?.id { info = .init(id: id, kind: .album) }
                 } label: {
-                    Text(song.title).font(.title3.bold()).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    TrackTitle(title: song.title).font(.title3.bold()).multilineTextAlignment(.leading)
                 }.buttonStyle(.plain).accessibilityHint("Открыть альбом")
                 Button {
                     if let id = song.artists.first?.id { info = .init(id: id, kind: .artist) }
                 } label: {
-                    Text(song.artist).font(.body.weight(.medium)).multilineTextAlignment(.leading).foregroundStyle(.white.opacity(0.75))
+                    Text(song.artist).font(.body.weight(.medium)).multilineTextAlignment(.leading)
+                        .lineLimit(fontSize.isAccessibilitySize ? nil : 2).foregroundStyle(.white.opacity(0.75))
                 }.buttonStyle(.plain).accessibilityHint("Открыть артиста")
             }
             Spacer(minLength: 0)
@@ -202,7 +262,11 @@ struct NowPlaying: View {
                     })
             }
             Spacer(minLength: 6)
-            if showPreview { LyricPreview(song: song, clock: clock) { lyrics = true } }
+            if showPreview {
+                LyricPreview(song: song, clock: clock) {
+                    withAnimation(reduceMotion ? nil : .spring(duration: 0.34)) { lyrics = true }
+                }
+            }
             metadata(song)
             Scrubber(clock: clock).id(song.id)
             transport
@@ -254,7 +318,7 @@ struct RemoteListening: View {
                             .frame(width: min(geo.size.width - 56, max(150, geo.size.height - 400)))
                             .shadow(color: .black.opacity(0.32), radius: 22, y: 14)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(song.title).font(.title3.bold()).lineLimit(2)
+                            TrackTitle(title: song.title).font(.title3.bold())
                             Text(song.artist).foregroundStyle(.secondary)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         let limit = max(1, (remote.durationMs ?? 0)/1000)

@@ -143,6 +143,31 @@ private enum Vault {
 
     func contains(_ track: Track) -> Bool { ids.contains(track.id) }
 
+    func importFavorites(_ songs: [Track]) async throws -> Int {
+        guard !busy else { throw ServiceError(message: "Дождись обновления избранного.") }
+        let generation = epoch
+        busy = true
+        defer { if generation == epoch { busy = false } }
+        // Bulk upsert changes likedAt. Re-read likes to keep earlier additions in place.
+        let existing = try await authorized(api.liked)
+        ids = Set(existing.map(\.id))
+        favorites = existing
+        synced = true
+        snapshot()
+        let additions = Worker.newFavorites(songs, excluding: ids)
+        guard !additions.isEmpty else { return 0 }
+        do {
+            try await authorized { try await api.addFavorites(additions, token: $0) }
+        } catch {
+            if generation == epoch { synced = false }
+            throw error
+        }
+        favorites = additions + existing
+        ids.formUnion(additions.map(\.id))
+        snapshot()
+        return additions.count
+    }
+
     func toggle(_ track: Track) async {
         guard !busy else { return }
         let generation = epoch

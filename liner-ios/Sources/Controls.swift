@@ -93,6 +93,7 @@ private extension View {
 }
 
 struct PlayerTools: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var player: Player
     @EnvironmentObject var account: Account
     @EnvironmentObject var offline: Offline
@@ -104,7 +105,7 @@ struct PlayerTools: View {
             Routes().frame(width: 44, height: 44).playerGlass()
             Spacer(minLength: 0)
             if player.track != nil {
-                Button { withAnimation(.easeInOut(duration: 0.22)) { lyrics.toggle() } } label: {
+                Button { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { lyrics.toggle() } } label: {
                     Image(systemName: lyrics ? "quote.bubble.fill" : "quote.bubble")
                         .frame(width: 44, height: 44).playerGlass()
                 }.accessibilityLabel(lyrics ? "Обложка" : "Текст")
@@ -178,6 +179,52 @@ struct UpNext: View {
     }
 }
 
+// Re-evaluate the lyrics when AVPlayer reports a different recording than the catalog.
+private struct LyricEdition: Hashable {
+    let id: String
+    let seconds: Double
+    init(_ song: Track?, duration: Double) {
+        id = song?.id ?? ""
+        let expected = (song?.durationMs ?? 0) / 1000
+        seconds = duration > 0 && duration.isFinite && (expected == 0 || abs(duration - expected) > 5)
+            ? duration.rounded() : expected
+    }
+
+    private struct Saved: Codable { let seconds: Double; let lines: [Lyric] }
+    private var name: String { "lyrics-" + AudioCache.key(id) }
+    private var cache: URL { URL.cachesDirectory.appendingPathComponent(name) }
+    private var personal: URL { URL.applicationSupportDirectory.appendingPathComponent(name) }
+
+    func read() -> [Lyric] {
+        let decoder = JSONDecoder()
+        if let data = try? Data(contentsOf: personal),
+           let lines = try? decoder.decode([Lyric].self, from: data) { return lines }
+        guard let data = try? Data(contentsOf: cache) else { return [] }
+        if let saved = try? decoder.decode(Saved.self, from: data) {
+            guard seconds <= 0 || abs(seconds - saved.seconds) <= 5 else { return [] }
+            return saved.lines
+        }
+        // Keep LRC imported in earlier versions.
+        return (try? decoder.decode([Lyric].self, from: data)) ?? []
+    }
+
+    func savePersonal(_ lines: [Lyric]) throws {
+        try FileManager.default.createDirectory(at: personal.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(lines).write(to: personal, options: .atomic)
+    }
+
+    func fetch(_ track: Track, replace: Bool = false) async throws -> [Lyric] {
+        let found = try await Worker.live.syncedText(track, duration: seconds)
+        try Task.checkCancellation()
+        guard !found.isEmpty else { return [] }
+        if !replace, let current = try? Data(contentsOf: personal),
+           let lines = try? JSONDecoder().decode([Lyric].self, from: current) { return lines }
+        try? JSONEncoder().encode(Saved(seconds: seconds, lines: found)).write(to: cache, options: .atomic)
+        // Explicit searches can preview another timing without deleting a user's own LRC.
+        return found
+    }
+}
+
 struct InlineLyrics: View {
     @ObservedObject var clock: PlaybackTime
     @EnvironmentObject var player: Player
@@ -200,6 +247,7 @@ struct InlineLyrics: View {
         Lyric.active(lines, at: clock.seconds, offset: offset)
     }
     var body: some View {
+        let edition = LyricEdition(player.track, duration: player.duration)
         VStack {
             HStack {
                 Menu(lines.isEmpty ? "Текст" : Lyric.timed(lines) ? "Синхронный текст" : "Без отметок времени") {
@@ -222,9 +270,8 @@ struct InlineLyrics: View {
                             .toolbar {
                                 Button("Сохранить") {
                                     let parsed = Lyric.parse(draft, synced: true)
-                                    let url = URL.cachesDirectory.appendingPathComponent("lyrics-" + AudioCache.key(song.id))
                                     do {
-                                        try JSONEncoder().encode(parsed).write(to: url, options: .atomic)
+                                        try LyricEdition(song, duration: player.duration).savePersonal(parsed)
                                         if song.id == player.track?.id {
                                             delay(0); reloadID = nil; refresh = UUID()
                                         }
@@ -247,6 +294,8 @@ struct InlineLyrics: View {
                         ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
                             Text(line.text).font(.system(.title2, design: .rounded, weight: .bold))
                                 .foregroundStyle(line.time == nil ? .white : current == i ? .white : Color.white.opacity(0.5))
+                                .scaleEffect(current == i ? 1 : 0.965, anchor: .leading)
+                                .animation(reduceMotion ? nil : .spring(duration: 0.32), value: current == i)
                                 .contextMenu {
                                     if let t = line.time {
                                         Button("Эта строка звучит сейчас") {
@@ -262,34 +311,40 @@ struct InlineLyrics: View {
                 .task(id: manualUntil) {
                     guard manualUntil != .distantPast else { return }
                     try? await Task.sleep(for: .seconds(3.5))
-                    if !Task.isCancelled, let active { proxy.scrollTo(active, anchor: .center) }
+                    if !Task.isCancelled, let active {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.32)) {
+                            proxy.scrollTo(active, anchor: .center)
+                        }
+                    }
                 }
                 .onChange(of: active, initial: true) { _, index in
-                    if let index, Date() > manualUntil {
-                        withAnimation(reduceMotion ? nil : .easeInOut) { proxy.scrollTo(index, anchor: .center) }
+                    if Date() > manualUntil, !lines.isEmpty {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.32)) {
+                            proxy.scrollTo(index ?? 0, anchor: index == nil ? .top : .center)
+                        }
                     }
                 }
             }.mask(LinearGradient(stops: [.init(color: .clear, location: 0),
                 .init(color: .black, location: 0.1), .init(color: .black, location: 0.88),
                 .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
-                .task(id: (player.track?.id ?? "") + refresh.uuidString) {
+                .task(id: edition.id + "/" + String(edition.seconds) + "/" + refresh.uuidString) {
                     lines = []; offset = 0; status = ""; manualUntil = .distantPast
                     guard let track = player.track else { return }
                     offset = UserDefaults.standard.double(forKey: "lyricDelay." + track.id)
-                    let cache = URL.cachesDirectory.appendingPathComponent("lyrics-" + AudioCache.key(track.id))
-                    if reloadID != track.id, let data = try? Data(contentsOf: cache),
-                       let saved = try? JSONDecoder().decode([Lyric].self, from: data) {
-                        lines = saved; if Lyric.timed(saved) || track.local { return }
-                    }
+                    let force = reloadID == track.id
                     reloadID = nil
+                    lines = edition.read()
+                    if !force && Lyric.timed(lines) { return }
                     guard !track.local || localConsent == track.id else { return }
                     status = "Ищем текст…"
                     do {
-                        let found = try await Worker.live.syncedText(track, duration: player.duration)
+                        let found = try await edition.fetch(track, replace: force)
                         try Task.checkCancellation()
-                        if !found.isEmpty { try? JSONEncoder().encode(found).write(to: cache, options: .atomic) }
-                        if !found.isEmpty { lines = found }; status = lines.isEmpty ? "Текст не найден" : ""
-                    } catch { if !Task.isCancelled { status = "Текст недоступен. " + error.localizedDescription } }
+                        if !found.isEmpty { lines = found }
+                        status = lines.isEmpty ? "Текст не найден" : ""
+                    } catch {
+                        if !Task.isCancelled { status = lines.isEmpty ? "Текст недоступен. " + error.localizedDescription : "" }
+                    }
                 }
         }
     }
@@ -300,8 +355,10 @@ struct LyricPreview: View {
     let song: Track
     @ObservedObject var clock: PlaybackTime
     let open: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var lines: [Lyric] = []
     var body: some View {
+        let edition = LyricEdition(song, duration: player.duration)
         let current = Lyric.active(lines, at: clock.seconds, offset: UserDefaults.standard.double(forKey: "lyricDelay." + song.id)) ?? -1
         Button(action: open) {
             VStack(spacing: 3) {
@@ -312,19 +369,15 @@ struct LyricPreview: View {
                     }
                 } else { Label("Текст песни", systemImage: "quote.bubble").font(.footnote) }
             }.lineLimit(2).frame(maxWidth: .infinity, minHeight: 58)
-        }.task(id: song.id) {
-            lines = []
-            let url = URL.cachesDirectory.appendingPathComponent("lyrics-" + AudioCache.key(song.id))
-            if let data = try? Data(contentsOf: url), let saved = try? JSONDecoder().decode([Lyric].self, from: data) {
-                lines = saved
-            }
+        }.animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: current)
+        .task(id: edition) {
+            lines = edition.read()
             if !song.local && !Lyric.timed(lines) {
                 do {
                     try await Task.sleep(for: .milliseconds(500))
-                    let found = try await Worker.live.syncedText(song, duration: player.duration)
+                    let found = try await edition.fetch(song)
                     try Task.checkCancellation()
-                    lines = found
-                    if !found.isEmpty { try? JSONEncoder().encode(found).write(to: url, options: .atomic) }
+                    if !found.isEmpty { lines = found }
                 } catch { }
             }
         }

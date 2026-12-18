@@ -112,6 +112,26 @@ extension Worker {
         return try JSONDecoder().decode(Items<Track>.self, from: data).items.filter { seen.insert($0.id).inserted }
     }
 
+    static func newFavorites(_ songs: [Track], excluding existing: Set<String>) -> [Track] {
+        var seen = existing
+        return songs.filter {
+            !$0.id.isEmpty && !$0.id.hasPrefix("file:") &&
+            $0.id == $0.id.trimmingCharacters(in: .whitespacesAndNewlines) && seen.insert($0.id).inserted
+        }
+    }
+
+    func addFavorites(_ songs: [Track], token: String) async throws {
+        struct Request: Encodable { let tracks: [Track]; let preserveOrder = true }
+        struct Result: Decodable { let added: Int; let rejected: Int }
+        guard !songs.isEmpty else { return }
+        let data = try await call("me/library/tracks", method: "POST",
+                                  body: JSONEncoder().encode(Request(tracks: songs)), token: token)
+        let result = try JSONDecoder().decode(Result.self, from: data)
+        guard result.added == songs.count, result.rejected == 0 else {
+            throw ServiceError(message: "Сервер принял только часть треков. Проверь избранное перед повтором.")
+        }
+    }
+
     func record(_ event: Listen, token: String) async throws {
         _ = try await call("me/playback/events", method: "POST", body: JSONEncoder().encode(event), token: token)
     }
@@ -159,32 +179,47 @@ extension Worker {
         return try JSONDecoder().decode(Session.self, from: data)
     }
 
-    func lyrics(_ track: Track) async throws -> [Lyric] {
+    func lyrics(_ track: Track, duration: Double = 0) async throws -> [Lyric] {
         struct Reply: Decodable {
             struct Match: Decodable {
                 struct Content: Decodable { let format: String; let content: String }
+                struct Metadata: Decodable { let durationMs: Double? }
                 let lyrics: Content
+                let matchedTrack: Metadata?
             }
             let candidate: Match
         }
+        let length = duration > 0 && duration.isFinite ? duration * 1000 : track.durationMs ?? 0
         let query = ["title": track.title, "artist": track.artists.first?.name ?? "",
-                     "durationMs": String(track.durationMs ?? 0)]
+                     "durationMs": String(format: "%.0f", length)]
+        func parse(_ data: Data) -> [Lyric] {
+            guard let reply = try? JSONDecoder().decode(Reply.self, from: data) else { return [] }
+            let match = reply.candidate
+            let content = match.lyrics.content
+            let lines = Lyric.parse(content, synced: match.lyrics.format.lowercased() == "lrc")
+            if let actual = match.matchedTrack?.durationMs, actual > 0, length > 0,
+               abs(actual - length) > 5000 {
+                // Keep the words if this is another edit of the song, but never borrow its timing.
+                return lines.filter { $0.text != "♪" }.map { Lyric(time: nil, text: $0.text) }
+            }
+            return lines
+        }
         if !track.id.hasPrefix("file:") {
             do {
-                let stream = try await call("tracks/" + segment(track.id) + "/lyrics", query: query)
+                let stream = try await call("tracks/" + segment(track.id) + "/lyrics", query: query, timeout: 10)
                 let events = String(decoding: stream, as: UTF8.self).components(separatedBy: .newlines)
+                var fallback: [Lyric] = []
                 for event in events where event.hasPrefix("data:") {
-                    if let reply = try? JSONDecoder().decode(Reply.self, from: Data(event.dropFirst(5).utf8)) {
-                        let l = reply.candidate.lyrics
-                        return Lyric.parse(l.content, synced: l.format == "lrc")
-                    }
+                    let parsed = parse(Data(event.dropFirst(5).utf8))
+                    if Lyric.timed(parsed) { return parsed }
+                    if fallback.isEmpty { fallback = parsed }
                 }
-                if events.contains(where: { $0.hasPrefix("data:") }) { return [] }
+                if !fallback.isEmpty { return fallback }
             } catch { try Task.checkCancellation() }
         }
-        let data = try await call("me/lyrics/search", query: query)
-        let lyrics = try JSONDecoder().decode(Reply.self, from: data).candidate.lyrics
-        return Lyric.parse(lyrics.content, synced: lyrics.format == "lrc")
+        do {
+            return parse(try await call("me/lyrics/search", query: query, timeout: 10))
+        } catch let error as ServiceError where error.status == 404 { return [] }
     }
 }
 
@@ -194,7 +229,11 @@ struct Lyric: Codable {
 
     static func parse(_ raw: String, synced: Bool) -> [Lyric] {
         let lines = raw.components(separatedBy: .newlines).filter { !$0.isEmpty }
-        if !synced { return lines.map { Lyric(time: nil, text: $0) } }
+        if !synced {
+            let parsed = parse(raw, synced: true)
+            if timed(parsed) { return parsed }
+            return lines.map { Lyric(time: nil, text: $0) }
+        }
         var result: [Lyric] = []
         let offset = lines.compactMap { line -> Double? in
             guard line.lowercased().hasPrefix("[offset:"), line.hasSuffix("]"),
@@ -215,6 +254,7 @@ struct Lyric: Codable {
                 .trimmingCharacters(in: .whitespaces)
             for time in times { result.append(Lyric(time: time, text: words.isEmpty ? "♪" : words)) }
         }
+        if result.isEmpty { return lines.map { Lyric(time: nil, text: $0) } }
         return result.sorted { ($0.time ?? 0) < ($1.time ?? 0) }
     }
 }
@@ -277,11 +317,18 @@ struct SearchHit: Decodable {
 
 extension Lyric {
     static func active(_ lines: [Lyric], at seconds: Double, offset: Double) -> Int? {
-        lines.lastIndex { ($0.time ?? .infinity) <= seconds - offset }
+        guard seconds.isFinite, offset.isFinite else { return nil }
+        var lo = 0, hi = lines.count
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if (lines[mid].time ?? .infinity) <= seconds - offset { lo = mid + 1 }
+            else { hi = mid }
+        }
+        return lo == 0 ? nil : lo - 1
     }
     static func timed(_ lines: [Lyric]) -> Bool {
         guard let first = lines.first?.time else { return false }
-        return lines.contains { ($0.time ?? first) > first }
+        return lines.contains { ($0.time ?? first) > first } && lines.contains { $0.text != "♪" }
     }
 }
 
@@ -289,7 +336,7 @@ extension Worker {
     func syncedText(_ track: Track, duration: Double) async throws -> [Lyric] {
         var original: [Lyric] = []
         var failure: Error?
-        do { original = try await lyrics(track) }
+        do { original = try await lyrics(track, duration: duration) }
         catch { try Task.checkCancellation(); failure = error }
         if Lyric.timed(original) { return original }
         let artist = track.artists.first?.name ?? ""
@@ -299,7 +346,7 @@ extension Worker {
             c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
             do {
                 var request = URLRequest(url: c.url!, timeoutInterval: 10)
-                request.setValue("Vasyan iOS/0.5.1", forHTTPHeaderField: "User-Agent")
+                request.setValue("Vasyan iOS/0.6.0", forHTTPHeaderField: "User-Agent")
                 let (data, response) = try await http.data(for: request)
                 struct Hit: Decodable {
                     let trackName, artistName, syncedLyrics: String?
@@ -324,5 +371,44 @@ extension Worker {
         }
         if let failure { throw failure }
         return original
+    }
+}
+
+// Only the iOS Release target on ios-native describes an installable iPhone build.
+// GitHub's "latest release" can be an APK or a Windows binary.
+struct IPhoneBuild: Equatable {
+    let version: String
+    let number: Int
+
+    static func parse(_ data: Data) throws -> IPhoneBuild {
+        guard data.count <= 512 * 1024,
+              let project = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let objects = project["objects"] as? [String: [String: Any]] else {
+            throw URLError(.cannotParseResponse)
+        }
+        for item in objects.values where item["name"] as? String == "Release" {
+            guard item["isa"] as? String == "XCBuildConfiguration",
+                  let settings = item["buildSettings"] as? [String: Any],
+                  settings["PRODUCT_BUNDLE_IDENTIFIER"] as? String == "dev.vasyan.ios.localplayer",
+                  let version = settings["MARKETING_VERSION"] as? String,
+                  version.range(of: #"^\d{1,5}(\.\d{1,5}){1,2}$"#, options: .regularExpression) != nil,
+                  let raw = settings["CURRENT_PROJECT_VERSION"] as? String, let number = Int(raw), number > 0
+            else { continue }
+            return IPhoneBuild(version: version, number: number)
+        }
+        throw URLError(.cannotParseResponse)
+    }
+
+    static func latest(http: URLSession = Worker.live.http) async throws -> IPhoneBuild {
+        let url = URL(string: "https://raw.githubusercontent.com/Kotumbaa/vasyan/ios-native/liner-ios/Vasyan.xcodeproj/project.pbxproj")!
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+        let (data, response) = try await http.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try parse(data)
+    }
+
+    func newer(than local: IPhoneBuild) -> Bool {
+        let order = version.compare(local.version, options: .numeric)
+        return order == .orderedDescending || (order == .orderedSame && number > local.number)
     }
 }
