@@ -40,7 +40,7 @@ fi
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$plist")" == dev.vasyan.ios.localplayer ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms:0' "$plist")" == iPhoneOS ]]
 [[ -x "$app/Vasyan" ]]
-xcrun lipo -verify_arch arm64 "$app/Vasyan"
+xcrun lipo "$app/Vasyan" -verify_arch arm64
 if codesign -d "$app" 2>/dev/null || [[ -n $(find "$app" \( -name _CodeSignature -o -name '*.mobileprovision' -o -name '*.p12' -o -name '*.pem' \) -print -quit) ]]; then
     echo 'Refusing to distribute a signed app or signing material' >&2
     exit 1
