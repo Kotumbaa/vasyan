@@ -1,0 +1,201 @@
+use super::VasyanApp;
+use crate::playback;
+use crate::runtime;
+use gpui::Context;
+use vasyan_core::audio::{effective_audio_volume, play_from_source};
+use vasyan_core::logger;
+use vasyan_core::storage;
+
+impl VasyanApp {    pub fn set_preferred_platform(&mut self, platform: String, cx: &mut Context<Self>) {
+        self.preferred_platform = platform;
+        self.save_settings();
+        cx.notify();
+    }
+
+
+    pub fn play_index(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(track) = self.queue.get(index).cloned() else {
+            return;
+        };
+        self.current_index = Some(index);
+        self.claim_local_slave();
+        self.lan_pending_seek = None;
+        self.set_playback_state(false, true);
+        self.position_ms = 0;
+        self.seek_preview_ms = None;
+        self.dragging_seek = false;
+        self.duration_ms = track.duration_ms;
+        self.active_stream = None;
+        self.lyrics_track_id = None;
+        self.lyrics_lines.clear();
+        self.lyrics_loading = false;
+        self.lyrics_error = None;
+        self.last_scrolled_lyric = None;
+        self.prev_active_lyric = None;
+        self.lyrics_scroll.reset();
+        self.track_anim_gen = self.track_anim_gen.wrapping_add(1);
+        self.sync_ambient();
+        self.enqueue_missing_covers(cx);
+        if self.now_playing_open {
+            self.load_lyrics_for_current(cx);
+        }
+        self.maybe_refill_wave(index, cx);
+        self.push_lan_state(true);
+        cx.notify();
+
+        let epoch = self.audio.next_epoch();
+        let api = self.api.clone();
+        let engine = self.audio.clone();
+        let user_vol = self.volume;
+        let preferred_platform = self.preferred_platform.clone();
+        let cache_max_mb = self.cache_max_mb;
+        let known_loudness = self.loudness_map.get(&track.id).copied();
+
+        cx.spawn(async move |this, cx| {
+            let outcome = runtime::run_tokio(playback::resolve_and_play_track(
+                api,
+                engine,
+                track,
+                epoch,
+                user_vol,
+                preferred_platform,
+                cache_max_mb,
+                known_loudness,
+            ))
+            .await;
+
+            let _ = this.update(cx, |app, cx| {
+                if app.audio.current_epoch() != outcome.epoch {
+                    return;
+                }
+                if let Some(db) = outcome.measured_loudness {
+                    app.loudness_map.insert(outcome.track_id.clone(), db);
+                    let snapshot = app.loudness_map.clone();
+                    runtime::tokio_runtime().spawn_blocking(move || {
+                        storage::save_loudness_map(&snapshot);
+                    });
+                }
+                match outcome.result {
+                    Ok(()) => {
+                        app.set_playback_state(true, false);
+                        app.current_norm_gain = outcome.norm_gain;
+                        app.duration_ms = outcome.duration_ms;
+                        app.stream_source_label = outcome.source_label;
+                        app.active_stream = outcome.active_stream;
+                        if let Some((pending_epoch, target_ms)) = app.lan_pending_seek.take() {
+                            if pending_epoch == outcome.epoch && target_ms > 0 {
+                                app.seek_to(target_ms, cx);
+                            }
+                        }
+                        app.push_lan_state(true);
+                    }
+                    Err(e) => {
+                        logger::log("gpui-player", format!("Playback error: {e}"));
+                        app.set_playback_state(false, false);
+                        app.push_lan_state(true);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn load_lyrics_for_current(&mut self, cx: &mut Context<Self>) {
+        let Some(track) = self.current_track().cloned() else {
+            return;
+        };
+        if self.lyrics_track_id.as_deref() == Some(track.id.as_str())
+            && (!self.lyrics_lines.is_empty()
+                || self.lyrics_loading
+                || self.lyrics_error.is_some())
+        {
+            return;
+        }
+        let track_id = track.id.clone();
+        self.lyrics_track_id = Some(track_id.clone());
+        self.lyrics_lines.clear();
+        self.lyrics_loading = true;
+        self.lyrics_error = None;
+        self.last_scrolled_lyric = None;
+        self.prev_active_lyric = None;
+        let api = self.api.clone();
+
+        cx.spawn(async move |this, cx| {
+            let res = runtime::run_tokio(async move { api.search_lyrics(&track).await }).await;
+            let _ = this.update(cx, |app, cx| {
+                if app.lyrics_track_id.as_deref() != Some(track_id.as_str()) {
+                    return;
+                }
+                app.lyrics_loading = false;
+                match res {
+                    Ok(lines) => app.lyrics_lines = lines,
+                    Err(e) => app.lyrics_error = Some(e),
+                }
+                app.wake_ticker();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn toggle_play_pause(&mut self, cx: &mut Context<Self>) {
+        if self.current_track().is_none() {
+            return;
+        }
+        if self.is_playing {
+            self.audio.pause();
+            self.set_playback_state(false, self.is_buffering);
+        } else {
+            self.claim_local_slave();
+            self.audio.resume();
+            self.set_playback_state(true, self.is_buffering);
+        }
+        self.push_lan_state(true);
+        cx.notify();
+    }
+
+
+    pub fn seek_to(&mut self, target_ms: u64, cx: &mut Context<Self>) {
+        self.position_ms = target_ms;
+        if let Some(src) = self.active_stream.clone() {
+            let epoch = self.audio.next_epoch();
+            self.set_playback_state(self.is_playing, true);
+            let api = self.api.clone();
+            let engine = self.audio.clone();
+            let effective_vol = effective_audio_volume(self.volume, self.current_norm_gain);
+            cx.spawn(async move |this, cx| {
+                let res = runtime::run_tokio(async move {
+                    play_from_source(
+                        api.http().clone(),
+                        engine,
+                        &src,
+                        epoch,
+                        target_ms,
+                        effective_vol,
+                    )
+                    .await
+                })
+                .await;
+                let _ = this.update(cx, |app, cx| {
+                    if app.audio.current_epoch() == epoch {
+                        app.set_playback_state(res.is_ok(), false);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        self.push_lan_state(true);
+        cx.notify();
+    }
+
+    pub fn set_volume_live(&mut self, vol: f32, cx: &mut Context<Self>) {
+        self.volume = vol.clamp(0.0, 1.0);
+        let eff = effective_audio_volume(self.volume, self.current_norm_gain);
+        self.audio.set_volume(eff);
+        self.push_lan_state(false);
+        cx.notify();
+    }
+
+}

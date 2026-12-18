@@ -18,45 +18,42 @@
 
 | Устройство | Сборка | Скачать |
 | --- | --- | --- |
-| **Mac с Apple Silicon** · macOS 13+ | [0.2.12 beta 1](https://github.com/Kotumbaa/vasyan/releases/tag/macos-v0.2.12-beta.1) | [**DMG**](https://github.com/Kotumbaa/vasyan/releases/download/macos-v0.2.12-beta.1/Vasyan-0.2.12-arm64.dmg) · [ZIP](https://github.com/Kotumbaa/vasyan/releases/download/macos-v0.2.12-beta.1/Vasyan-0.2.12-arm64.zip) |
-| **Android** · 8.0+ | [0.3.0](https://github.com/Kotumbaa/vasyan/releases/tag/v0.3.0) | [**APK**](https://github.com/Kotumbaa/vasyan/releases/download/v0.3.0/app-debug.apk) · отладочная сборка |
+| **Windows** · 10/11 x64 (Rust + GPUI) | [0.2.0](https://github.com/Kotumbaa/vasyan/releases/tag/win-v0.2.0) | [**EXE**](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.2.0/vasyan-gpui.exe) · [ZIP](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.2.0/Vasyan-0.2.0-win-x64.zip) |
+| **Android** · 8.0+ (`arm64-v8a`, Rust core) | [0.4.0](https://github.com/Kotumbaa/vasyan/releases/tag/v0.4.0) | [**APK**](https://github.com/Kotumbaa/vasyan/releases/download/v0.4.0/app-debug.apk) |
+| **Mac с Apple Silicon** · macOS 13+ (архив) | [0.2.12 beta 1](https://github.com/Kotumbaa/vasyan/releases/tag/macos-v0.2.12-beta.1) | [**DMG**](https://github.com/Kotumbaa/vasyan/releases/download/macos-v0.2.12-beta.1/Vasyan-0.2.12-arm64.dmg) · [ZIP](https://github.com/Kotumbaa/vasyan/releases/download/macos-v0.2.12-beta.1/Vasyan-0.2.12-arm64.zip) |
 
-**На Mac** открой DMG и перетащи Vasyan в «Программы». Бета подписана локально и не прошла нотаризацию Apple. macOS может заблокировать запуск. [Проверки и ограничения беты](https://github.com/Kotumbaa/vasyan/releases/tag/macos-v0.2.12-beta.1).
+**На Android** открой скачанный APK на телефоне. Встроенная проверка обновлений сама уведомит о новых релизах на GitHub (также доступна в «Медиатека → Настройки»).
 
-**На Android** открой скачанный APK на телефоне.
-
-Для Windows, Linux и Mac с Intel есть [конфигурации сборки](docs/DEVELOPMENT.md#другие-платформы).
+**На Mac** открой DMG и перетащи Vasyan в «Программы». Бета подписана локально и не прошла нотаризацию Apple. [Проверки и ограничения беты](https://github.com/Kotumbaa/vasyan/releases/tag/macos-v0.2.12-beta.1).
 
 **На iPhone с iOS 17+** доступна [тестовая версия 0.5.1 с установкой через Xcode](liner-ios/README.md). В репозитории опубликованы исходники. Для установки нужен Mac и собственная подпись.
 
 ## Возможности
 
-- **«Моя волна»** подбирает треки по истории и лайкам. Выбери «Незнакомое», «Бодрое» или «Спокойное», чтобы изменить подборку.
-- **Медиатека** хранит избранное и плейлисты в аккаунте. Можно импортировать плейлист из Spotify или добавить свои аудиофайлы на компьютере.
-- **Тексты песен** прокручиваются в такт музыке, если для трека есть синхронизированный текст.
+- **Единое Rust-ядро (`vasyan-core` + `vasyan-ffi`):** один общий движок для ПК, Android (через UniFFI) и [привязки для Swift](vasyan-desktop/bindings/swift). Клиент iOS использует Swift и AVFoundation. В Rust реализованы следующие функции — API, резолв потоков (`YouTube Music` + `SoundCloud` fallback), YouTube TV OAuth (`google.com/device`), скачивание треков, замер громкости (ITU-R BS.1770) и логика очереди.
+- **«Моя волна»:** персональный поток с балансом exploitation/exploration на базе **UCT/UCB1 + Thompson Sampling** по лайкам, дослушиваниям, повторам и скипам. Режимы: «Для меня», «Любимое», «Незнакомое», «Бодрое», «Спокойное».
+- **Медиатека и офлайн:** избранное, плейлисты, импорт плейлистов из Spotify, офлайн-загрузки с нормализацией громкости и синхронизированные тексты песен (LRC).
 
 <p align="center">
-  <a href="liner-desktop/.github/assets/library.png"><img src="liner-desktop/.github/assets/library.png" width="48%" alt="Медиатека с плейлистами и любимыми треками"></a>
-  <a href="liner-desktop/.github/assets/lyrics.png"><img src="liner-desktop/.github/assets/lyrics.png" width="48%" alt="Полноэкранный плеер с текстом песни"></a>
-  <br><sub>Медиатека и полноэкранный плеер. Скриншоты настольного клиента Liner, на котором основан Vasyan.</sub>
+  <a href="docs/assets/home.png"><img src="docs/assets/home.png" width="48%" alt="Главная: Моя волна и персональные миксы"></a>
+  <a href="docs/assets/now-playing.png"><img src="docs/assets/now-playing.png" width="48%" alt="Полноэкранный плеер с текстом песни"></a>
+  <br><sub>Главная страница и полноэкранный плеер нативного клиента Vasyan для Windows (Rust + GPUI).</sub>
 </p>
 
 ## Два устройства, один плеер
 
 1. Подключи компьютер и Android к одной доверенной сети и войди в один аккаунт Vasyan на обоих устройствах.
 2. Запусти трек на компьютере. Когда телефон обнаружит его через **LAN Connect**, в плеере появится панель удалённого управления.
-3. С телефона можно поставить трек на паузу, переключить его или продолжить слушать на самом телефоне.
+3. С телефона можно поставить трек на паузу, переключить его, изменить громкость или перехватить воспроизведение на телефон.
 
-Управление работает по локальной сети. Избранное, плейлисты и история синхронизируются через сервер проекта. [Что проверить, если устройства не видят друг друга](docs/DEVELOPMENT.md#lan-connect).
+Управление работает по локальной сети (UDP `45788` / WebSocket `45789`). Избранное, плейлисты и история синхронизируются через сервер проекта. [Что проверить, если устройства не видят друг друга](docs/DEVELOPMENT.md#lan-connect).
 
 ## Код и документация
 
 | Компонент | Назначение |
 | --- | --- |
-| [`liner-desktop`](liner-desktop/README.md) | Настольный плеер на Electron, React и Vite |
-| [`liner-android`](liner-android/) | Приложение на Kotlin, Jetpack Compose и Media3 |
-| [`liner-worker`](liner-worker/) | API на Cloudflare Workers, база D1 и рекомендации |
+| [`vasyan-desktop`](vasyan-desktop/) | Нативный клиент на Rust + GPUI (`vasyan-gpui`), общее ядро `vasyan-core` и UniFFI-слой `vasyan-ffi` (Kotlin + Swift) |
+| [`vasyan-android`](vasyan-android/) | Android-приложение (`app.vasyan.android`) на Kotlin, Jetpack Compose, Media3 и нативном `vasyan-ffi` |
+| [`vasyan-worker`](vasyan-worker/) | Self-hosted бэкенд на Cloudflare Workers, D1 и Workers AI |
 
 [Настройка и сборка](docs/DEVELOPMENT.md) · [Схема и API](docs/ARCHITECTURE.md) · [Все релизы](https://github.com/Kotumbaa/vasyan/releases)
-
-Vasyan — форк Liner. Условия использования, изменения и распространения настольного клиента приведены в [лицензии Liner](liner-desktop/LICENSE).

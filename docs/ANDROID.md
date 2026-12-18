@@ -18,7 +18,9 @@ liner-android\
     ├── data\EncryptedSessionStorage.kt
     ├── playback\
     │   ├── LinerPlaybackService.kt          # Foreground MediaSessionService (Media3)
-    │   ├── PlayerController.kt              # Очередь, RepeatMode, воспроизведение, Local/Remote, Моя волна
+    │   ├── PlayerController.kt              # Очередь, RepeatMode, воспроизведение, Local/Remote, Моя волна (оркестратор)
+    │   ├── StreamResolver.kt                # Резолв стрима: гонка YT vs Relay 600 ms, LRU-кэш (50), preferRelay на 5 мин
+    │   ├── LyricsController.kt              # SSE-лирика + fallback searchLyrics, отмена при уходе в фон
     │   ├── LanConnectManager.kt             # UDP discovery (45788) + WS клиент (45789)
     │   ├── RemoteMediaPlayer.kt             # Прокси Media3 Player для уведомления/громкости в LAN Remote режиме
     │   ├── LocalFirstDataSource.kt          # Чтение из SimpleCache (512 MB) / офлайн-загрузок с fallback в сеть
@@ -36,19 +38,24 @@ liner-android\
         ├── library\                         # LibraryScreen.kt, LibraryViewModel.kt (+ настройки источника)
         ├── playlist\                        # PlaylistDetailScreen.kt, PlaylistDetailViewModel.kt
         ├── artist\                          # ArtistScreen.kt, ArtistViewModel.kt
-        ├── player\                          # NowPlayingScreen.kt, MiniPlayerBar.kt
+        ├── player\                          # NowPlayingScreen.kt, NowPlayingLyrics.kt, NowPlayingWidgets.kt (MinimalScrubber, LanConnectPill, sheetDismissDrag), MiniPlayerBar.kt
         └── login\                           # LoginScreen.kt, LoginViewModel.kt (вход + регистрация + импорт токена)
 ```
 
 ## Стриминг, кэш, громкость и фон
-- **Быстрый fallback и гонка (`PlayerController.kt` + `InnertubeClient.kt`):**
+- **Быстрый fallback и гонка (`StreamResolver.kt` + `InnertubeClient.kt`):**
   - `InnertubeClient.resolveAudioStream` не блокируется на `sw.js_data` (запрашивает её только при `LOGIN_REQUIRED` или с таймаутом `3s`, синхронизировано через `visitorDataMutex`) и не делает лишний `assertStreamReachable`.
   - Приоритет источника задаётся в `PlaybackPreferencesStore` (диалог в `LibraryScreen`): при выключенном приоритете работает гонка `600 ms` + `select` между YouTube и Worker relay (`apiClient.resolveStream()`), с запоминанием `preferRelayUntilMs` на 5 минут.
   - Следующий трек очереди предзагружается в LRU `streamCache` (`MAX_STREAM_CACHE_ENTRIES = 50`) через `1s` после старта текущего.
   - При смене сети (4G ↔ Wi-Fi) `onPlayerError` и `playIndex` автоматически повторяют резолв/воспроизведение с текущей позиции `positionMs` до 3 раз (`1.5s * attempt`).
+- **Общее Rust-ядро (`vasyan-core` + `vasyan-ffi` через UniFFI):**
+  - `LinerApplication.onCreate()` инициализирует [`RustCoreBridge`](file:///c:/liner_mod/liner-android/app/src/main/java/fun/tryliner/android/core/RustCoreBridge.kt) (`libvasyan_ffi.so`, пакет `vasyan.core.ffi`) с `dataDir = context.filesDir`.
+  - `LinerApiClient` маршрутизирует все REST-запросы к Worker (поиск, каталог, библиотека, лайки, плейлисты, «Моя волна», авторизация, лирика, relay) через Rust `VasyanApiClient` (`reqwest` + `rustls-tls` + HTTP/2 + direct-IPv4 fallback) посредством `RawHttpExecutor`.
+  - `StreamResolver` делегирует резолв потоков в общий Rust `VasyanStreamResolver` (`vasyan-core::stream_resolver` — LRU-кэш, приоритет платформ, подбор `sp:*` в YouTube Music с фильтрацией remix/cover/slowed/live, `TVHTML5` OAuth и 600 ms гонка YT vs Relay), `PlayerController` синхронизирует очередь/«Мою волну»/режим повтора с `VasyanPlaybackCore`, а `TrackDownloadManager` качает и замеряет громкость через `vasyan-core::download` (HLS `#EXT-X-MAP` fMP4 + чанки googlevideo + Symphonia). В `vasyan-ffi` также экспортирован `VasyanLanConnect` (`lan_connect.rs`). В `PlaybackSettingsDialog` добавлен вход в YouTube TV OAuth (`google.com/device`) через `RustCoreBridge`.
+  - Сборка `.so` и генерация Kotlin + Swift (iOS) биндингов: `liner-desktop-rs\scripts\build-android-ffi.ps1` (`cargo ndk -t arm64-v8a -P 26` + `uniffi-bindgen` → `liner-android\app\src\main\java\vasyan\core\ffi\` и `liner-desktop-rs\bindings\swift\`).
 - **Адаптивные чанки и офлайн:**
   - `ChunkedGoogleVideoDataSource` меняет размер чанка по запасу буфера впереди: `64 KB` → `128 KB` → `256 KB` → `512 KB` → `1 MB` → `2 MB`.
-  - `TrackDownloadManager` поддерживает `sp:*`/`sc:*` через Worker relay + `downloadHls()`, сериализует удаление под `downloadSemaphore`, а `redownloadAll()` перекачивает все офлайн-треки.
+  - `TrackDownloadManager` поддерживает `sp:*`/`sc:*` через Worker relay + `downloadHls()` (включая `#EXT-X-MAP:URI="..."` init-сегмент для fMP4 и автоочистку битых `styp`-файлов без заголовка при старте), сериализует удаление под `downloadSemaphore`, а `redownloadAll()` перекачивает все офлайн-треки.
   - `LinerPlaybackService` использует `bufferForPlaybackMs = 250 ms` и освобождает `chunkedDataSourceFactory` в `onDestroy()`.
 - **Нормализация громкости:**
   - Статическая нормализация на уровне трека через `player.volume` (`10^(-loudnessDb/20)` в `[0.25, 1.0]`, либо `0.90f` при отсутствии `loudnessDb`), без real-time DSP (`LoudnessEnhancer` / `DynamicsProcessing`), чтобы не искажать динамику.

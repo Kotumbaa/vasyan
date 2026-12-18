@@ -1,0 +1,301 @@
+use crate::app::{DetailKind, DetailPageEntry, VasyanApp};
+use crate::icons;
+use crate::theme::{self, FONT_FAMILY};
+use crate::views::button::{ButtonSize, ButtonVariant, GlassButton};
+use crate::views::components::{self, BackHeader, TrackClickAction};
+use crate::views::feedback::StatusMessage;
+use crate::views::scroll_area::smooth_scroll_container;
+use crate::views::surface::GlassSurface;
+use gpui::{AnyElement, BoxShadow, Context, SharedString, div, point, prelude::*, px};
+use vasyan_core::models::AlbumDetails;
+
+pub fn render(app: &VasyanApp, entry: &DetailPageEntry, cx: &Context<VasyanApp>) -> AnyElement {
+    let accent = theme::rgb_f32(app.accent_rgb, 1.0);
+    let is_mix = entry.kind == DetailKind::Mix;
+    let header = BackHeader::new(
+        "album-back-btn",
+        if is_mix { "Плейлист" } else { "Альбом" },
+    )
+    .render(
+        app,
+        cx,
+        cx.listener(|this, _, _, cx| {
+            this.navigate_detail_back(cx);
+        }),
+    );
+
+    let content: AnyElement = if entry.loading && entry.album.is_none() {
+        div()
+            .w_full()
+            .py_12()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_sm()
+            .text_color(theme::text_secondary())
+            .child(if entry.title_hint.is_empty() {
+                "Загрузка альбома...".to_string()
+            } else {
+                format!("Загрузка «{}»...", entry.title_hint)
+            })
+            .into_any_element()
+    } else if let Some(err) = &entry.error {
+        div()
+            .w_full()
+            .p_5()
+            .rounded_2xl()
+            .bg(theme::hex_alpha(0xE05252, 0.14))
+            .text_sm()
+            .text_color(theme::hex_alpha(0xFFB0B0, 1.0))
+            .child(err.clone())
+            .into_any_element()
+    } else if let Some(album) = &entry.album {
+        render_loaded_album(app, album, is_mix, accent, cx)
+    } else {
+        div()
+            .py_8()
+            .text_sm()
+            .text_color(theme::text_muted())
+            .child("Альбом не найден")
+            .into_any_element()
+    };
+
+    smooth_scroll_container(
+        "album-scroll",
+        &app.detail_scroll,
+        |this| &mut this.detail_scroll,
+        cx,
+    )
+    .size_full()
+    .pr_2()
+        .font_family(FONT_FAMILY)
+        .child(
+            div()
+                .w_full()
+                .max_w(px(1200.0))
+                .mx_auto()
+                .flex()
+                .flex_col()
+                .gap_5()
+                .pb(px(116.0))
+                .child(header)
+                .child(content),
+        )
+        .into_any_element()
+}
+
+fn format_total_duration(ms: u64) -> String {
+    let total_mins = ms / 60_000;
+    let secs = (ms % 60_000) / 1_000;
+    if total_mins >= 60 {
+        let hrs = total_mins / 60;
+        let mins = total_mins % 60;
+        format!("{hrs} ч {mins} мин")
+    } else if total_mins > 0 {
+        format!("{total_mins} мин {secs:02} сек")
+    } else {
+        format!("{secs} сек")
+    }
+}
+
+fn render_loaded_album(
+    app: &VasyanApp,
+    album: &AlbumDetails,
+    is_mix: bool,
+    accent: gpui::Hsla,
+    cx: &Context<VasyanApp>,
+) -> AnyElement {
+    let cover = album
+        .cover
+        .as_ref()
+        .and_then(|c| c.url.as_deref())
+        .and_then(|u| app.cover_for_url(u));
+
+    let mut meta_parts: Vec<String> = Vec::new();
+    if let Some(year) = album.year {
+        if year > 0 {
+            meta_parts.push(year.to_string());
+        }
+    }
+    let count = album
+        .track_count
+        .filter(|&c| c > 0)
+        .unwrap_or(album.tracks.len());
+    if count > 0 {
+        meta_parts.push(format!("{count} треков"));
+    }
+    let total_ms = album.total_duration_ms();
+    if total_ms > 0 {
+        meta_parts.push(format_total_duration(total_ms));
+    }
+    let meta_text = meta_parts.join(" · ");
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_6()
+        .child(
+            GlassSurface::card(16.0).render(
+                app,
+                div()
+                    .w_full()
+                    .p_6()
+                    .flex()
+                    .items_center()
+                    .gap_6()
+                .child(
+                    div()
+                        .w(px(176.0))
+                        .h(px(176.0))
+                        .flex_none()
+                        .rounded(px(18.0))
+                        .shadow(vec![BoxShadow {
+                            color: theme::hex_alpha(0x000000, 0.45),
+                            offset: point(px(0.0), px(14.0)),
+                            blur_radius: px(32.0),
+                            spread_radius: px(0.0),
+                        }])
+                        .child(components::render_cover(cover, 176.0, 18.0)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(theme::text_muted())
+                                .child(if is_mix { "МИКС" } else { "АЛЬБОМ" }),
+                        )
+                        .child(
+                            div()
+                                .text_3xl()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(theme::text_primary())
+                                .child(album.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_2()
+                                .children(album.artists.iter().enumerate().map(|(idx, artist)| {
+                                    let a_id = artist.id.clone();
+                                    let a_name = artist.name.clone();
+                                    GlassButton::new(
+                                        SharedString::from(format!("album-artist-{idx}")),
+                                        SharedString::from(artist.name.clone()),
+                                    )
+                                    .size(ButtonSize::Sm)
+                                    .render(
+                                        app,
+                                        cx,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.open_artist_for_ref(
+                                                a_id.clone(),
+                                                a_name.clone(),
+                                                cx,
+                                            );
+                                        }),
+                                    )
+                                }))
+                                .when(album.artists.is_empty(), |el| {
+                                    el.child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(theme::text_secondary())
+                                            .child(album.artist_names()),
+                                    )
+                                }),
+                        )
+                        .when(!meta_text.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme::text_secondary())
+                                    .child(meta_text),
+                            )
+                        })
+                        .when(!album.tracks.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .mt_2()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2p5()
+                                    .child(
+                                        GlassButton::new("album-play-all", "Слушать")
+                                            .icon(icons::PLAY)
+                                            .variant(ButtonVariant::Primary)
+                                            .size(ButtonSize::Lg)
+                                            .render(
+                                                app,
+                                                cx,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.play_detail_collection(false, cx);
+                                                }),
+                                            ),
+                                    )
+                                    .child(
+                                        GlassButton::new("album-shuffle-play", "Перемешать")
+                                            .icon(icons::SHUFFLE)
+                                            .size(ButtonSize::Lg)
+                                            .render(
+                                                app,
+                                                cx,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.play_detail_collection(true, cx);
+                                                }),
+                                            ),
+                                    ),
+                            )
+                        }),
+                ),
+            ),
+        )
+        .when(album.tracks.is_empty(), |el| {
+            el.child(StatusMessage::muted(if is_mix {
+                "В миксе нет доступных треков"
+            } else {
+                "В альбоме нет доступных треков"
+            }))
+        })
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(album.tracks.iter().enumerate().map(|(idx, track)| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .w(px(28.0))
+                                .flex_none()
+                                .text_right()
+                                .text_xs()
+                                .text_color(theme::text_muted())
+                                .child(format!("{}", idx + 1)),
+                        )
+                        .child(
+                            div().flex_1().min_w_0().child(components::render_track_row(
+                                app,
+                                track,
+                                format!("album-track-{idx}"),
+                                TrackClickAction::PlayDetail(idx),
+                                accent,
+                                cx,
+                            )),
+                        )
+                })),
+        )
+        .into_any_element()
+}

@@ -1,0 +1,336 @@
+use super::VasyanApp;
+use crate::runtime;
+use gpui::Context;
+use vasyan_core::lan_connect::extract_user_id_from_session;
+use vasyan_core::storage::{self, AppSettings};
+
+impl VasyanApp {
+    pub(crate) fn save_settings(&self) {
+        let settings = AppSettings {
+            volume: self.volume,
+            wave_vibe: self.wave_vibe.clone(),
+            preferred_platform: self.preferred_platform.clone(),
+            cache_max_mb: self.cache_max_mb,
+        };
+        runtime::tokio_runtime().spawn(async move {
+            let _ = tokio::task::spawn_blocking(move || storage::save_settings(&settings)).await;
+        });
+    }
+
+    pub fn refresh_cache_stats(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let stats = runtime::run_tokio(async move {
+                tokio::task::spawn_blocking(storage::audio_cache_stats)
+                    .await
+                    .unwrap_or((0, 0))
+            })
+            .await;
+            let _ = this.update(cx, |app, cx| {
+                app.cache_stats = stats;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn clear_audio_cache_async(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let stats = runtime::run_tokio(async move {
+                tokio::task::spawn_blocking(|| {
+                    storage::clear_audio_cache();
+                    storage::audio_cache_stats()
+                })
+                .await
+                .unwrap_or((0, 0))
+            })
+            .await;
+            let _ = this.update(cx, |app, cx| {
+                app.cache_stats = stats;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn submit_login(&mut self, cx: &mut Context<Self>) {
+        let password = self.password_input.read(cx).value.clone();
+        self.submit_login_with_password(password, cx);
+    }
+
+    pub fn submit_login_with_password(&mut self, password: String, cx: &mut Context<Self>) {
+        if self.login_loading {
+            return;
+        }
+        let email = self.email_input.read(cx).value.trim().to_string();
+        if email.is_empty() || password.is_empty() {
+            self.login_error = Some("Введите email и пароль".to_string());
+            cx.notify();
+            return;
+        }
+        self.login_loading = true;
+        self.login_error = None;
+        cx.notify();
+
+        let api = self.api.clone();
+        cx.spawn(async move |this, cx| {
+            let res = runtime::run_tokio(async move { api.login(email, password).await }).await;
+            let _ = this.update(cx, |app, cx| {
+                app.login_loading = false;
+                match res {
+                    Ok(session) => {
+                        storage::save_session(Some(&session));
+                        app.logged_in = true;
+                        app.login_error = None;
+                        app.lan.set_user_id(extract_user_id_from_session(&session));
+                        app.load_initial_data(cx);
+                    }
+                    Err(e) => {
+                        app.login_error = Some(e);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn logout(&mut self, cx: &mut Context<Self>) {
+        self.audio.stop();
+        self.set_playback_state(false, false);
+        self.current_index = None;
+        self.queue.clear();
+        self.original_queue.clear();
+        self.active_stream = None;
+        self.logged_in = false;
+        self.now_playing_open = false;
+        self.queue_open = false;
+        self.queue_spring.set_target(0.0, true);
+        self.dragging_seek = false;
+        self.seek_preview_ms = None;
+        self.dragging_vol = false;
+        storage::save_session(None);
+        self.lan_is_local_slave = false;
+        self.lan_pending_seek = None;
+        self.lan.set_user_id(None);
+        self.detail_stack.clear();
+        self.detail_return_to_now_playing = false;
+        self.artist_cache.clear();
+        self.album_cache.clear();
+        self.resolved_artist_ids.clear();
+        self.search_artists.clear();
+        self.search_albums.clear();
+        let api = self.api.clone();
+        cx.spawn(async move |_, _| {
+            runtime::run_tokio(async move { api.logout().await }).await;
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn load_initial_data(&mut self, cx: &mut Context<Self>) {
+        self.home_loading = true;
+        self.home_error = None;
+        self.library_loading = true;
+        let api = self.api.clone();
+
+        cx.spawn(async move |this, cx| {
+            let (pop, mixes, liked, playlists) = runtime::run_tokio(async move {
+                tokio::join!(
+                    api.get_popular(),
+                    api.get_daily_mixes(),
+                    api.list_liked_tracks(),
+                    api.list_playlists()
+                )
+            })
+            .await;
+
+            let _ = this.update(cx, |app, cx| {
+                app.home_loading = false;
+                app.library_loading = false;
+                match pop {
+                    Ok(tracks) => app.popular = tracks,
+                    Err(e) => app.home_error = Some(e),
+                }
+                if let Ok(m) = mixes {
+                    app.mixes = m;
+                }
+                if let Ok(l) = liked {
+                    app.liked_ids = l.iter().map(|t| t.id.clone()).collect();
+                    app.liked_tracks = l;
+                }
+                if let Ok(p) = playlists {
+                    app.playlists = p;
+                }
+                app.enqueue_missing_covers(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn open_external_url(url: &str) {
+        if url.is_empty() {
+            return;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            if let Err(err) = std::process::Command::new("cmd")
+                .args(["/C", "start", "", url])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+            {
+                vasyan_core::logger::log("yt_auth", format!("Failed to open URL {url}: {err}"));
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+        }
+    }
+
+    pub fn start_youtube_oauth(&mut self, cx: &mut Context<Self>) {
+        if self.yt_oauth_loading {
+            return;
+        }
+        vasyan_core::logger::log("yt_auth", "Starting YouTube TV OAuth device flow");
+        self.yt_oauth_gen = self.yt_oauth_gen.wrapping_add(1);
+        let oauth_gen = self.yt_oauth_gen;
+        self.yt_oauth_loading = true;
+        self.yt_oauth_error = None;
+        self.yt_oauth_device = None;
+        cx.notify();
+
+        let http = self.api.http().clone();
+        cx.spawn(async move |this, cx| {
+            let start_http = http.clone();
+            let start_res = runtime::run_tokio(async move {
+                vasyan_core::youtube_auth::start_device_flow(&start_http).await
+            })
+            .await;
+            let info = match start_res {
+                Ok(info) => {
+                    vasyan_core::logger::log(
+                        "yt_auth",
+                        format!("Received device code for {}", info.verification_url),
+                    );
+                    info
+                }
+                Err(err) => {
+                    vasyan_core::logger::log("yt_auth", format!("start_device_flow error: {err}"));
+                    let _ = this.update(cx, |app, cx| {
+                        if app.yt_oauth_gen == oauth_gen {
+                            app.yt_oauth_loading = false;
+                            app.yt_oauth_error = Some(err);
+                            cx.notify();
+                        }
+                    });
+                    return;
+                }
+            };
+
+            let _ = this.update(cx, |app, cx| {
+                if app.yt_oauth_gen != oauth_gen {
+                    return;
+                }
+                app.yt_oauth_loading = false;
+                app.yt_oauth_device = Some(info.clone());
+                Self::open_external_url(&info.verification_url);
+                cx.notify();
+            });
+
+            let mut interval_secs = info.interval.max(3);
+            let deadline =
+                std::time::Instant::now() + std::time::Duration::from_secs(info.expires_in);
+
+            loop {
+                runtime::run_tokio(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
+                })
+                .await;
+
+                let active = this
+                    .update(cx, |app, _| app.yt_oauth_gen == oauth_gen)
+                    .unwrap_or(false);
+                if !active || std::time::Instant::now() >= deadline {
+                    let _ = this.update(cx, |app, cx| {
+                        if app.yt_oauth_gen == oauth_gen {
+                            app.yt_oauth_device = None;
+                            app.yt_oauth_error =
+                                Some("Время ожидания кода истекло, попробуйте снова".to_string());
+                            cx.notify();
+                        }
+                    });
+                    break;
+                }
+
+                let poll_http = http.clone();
+                let poll_info = info.clone();
+                match runtime::run_tokio(async move {
+                    vasyan_core::youtube_auth::poll_device_token(&poll_http, &poll_info).await
+                })
+                .await
+                {
+                    Ok(vasyan_core::youtube_auth::DevicePollStatus::Pending) => {}
+                    Ok(vasyan_core::youtube_auth::DevicePollStatus::SlowDown) => {
+                        interval_secs = (interval_secs + 5).min(20);
+                    }
+                    Ok(vasyan_core::youtube_auth::DevicePollStatus::Authorized(_)) => {
+                        let _ = this.update(cx, |app, cx| {
+                            if app.yt_oauth_gen == oauth_gen {
+                                app.yt_oauth_signed_in = true;
+                                app.yt_oauth_device = None;
+                                app.yt_oauth_error = None;
+                                cx.notify();
+                            }
+                        });
+                        break;
+                    }
+                    Ok(vasyan_core::youtube_auth::DevicePollStatus::Expired(msg)) => {
+                        let _ = this.update(cx, |app, cx| {
+                            if app.yt_oauth_gen == oauth_gen {
+                                app.yt_oauth_device = None;
+                                app.yt_oauth_error = Some(msg);
+                                cx.notify();
+                            }
+                        });
+                        break;
+                    }
+                    Err(err) => {
+                        let _ = this.update(cx, |app, cx| {
+                            if app.yt_oauth_gen == oauth_gen {
+                                app.yt_oauth_device = None;
+                                app.yt_oauth_error = Some(err);
+                                cx.notify();
+                            }
+                        });
+                        break;
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn cancel_youtube_oauth(&mut self, cx: &mut Context<Self>) {
+        self.yt_oauth_gen = self.yt_oauth_gen.wrapping_add(1);
+        self.yt_oauth_loading = false;
+        self.yt_oauth_device = None;
+        self.yt_oauth_error = None;
+        cx.notify();
+    }
+
+    pub fn sign_out_youtube_oauth(&mut self, cx: &mut Context<Self>) {
+        self.yt_oauth_gen = self.yt_oauth_gen.wrapping_add(1);
+        self.yt_oauth_signed_in = false;
+        self.yt_oauth_loading = false;
+        self.yt_oauth_device = None;
+        self.yt_oauth_error = None;
+        cx.notify();
+
+        runtime::tokio_runtime().spawn(async {
+            vasyan_core::youtube_auth::set_session(None).await;
+        });
+    }
+}

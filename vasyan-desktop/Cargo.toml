@@ -1,0 +1,33 @@
+[workspace]
+members = [".", "crates/vasyan-core", "crates/vasyan-ffi", "crates/vasyan-gpui"]
+resolver = "2"
+
+[package]
+name = "vasyan"
+version = "0.1.0"
+edition = "2021"
+description = "vasyan native desktop music player (Rust + iced + vasyan-core)"
+
+[dependencies]
+vasyan-core = { path = "crates/vasyan-core" }
+iced = { version = "0.13", default-features = false, features = ["wgpu", "tiny-skia", "tokio", "image", "svg"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+
+[profile.dev]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.vasyan-gpui]
+opt-level = 1
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[patch.crates-io]
+gpui = { path = "vendor/gpui" }

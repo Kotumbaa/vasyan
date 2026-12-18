@@ -44,30 +44,33 @@ liner-desktop\
 ```text
 liner-desktop-rs\
 ├── Cargo.toml                    # Cargo workspace: vasyan (iced 0.13 UI), crates/vasyan-core, crates/vasyan-gpui
-├── assets\                       # Встроенные шрифты sf_pro_*.ttf и logo.png
+├── assets\                       # Встроенные шрифты sf_pro_*.ttf (iced), geist_*.ttf и ibm_plex_sans_*.ttf (vasyan-gpui), logo.png
 ├── crates\vasyan-core\           # UI-независимое ядро (общее для iced и GPUI фронтендов)
 │   └── src\
 │       ├── lib.rs                # Экспорт модулей ядра (без зависимости от iced/wgpu/gpui)
-│       ├── api.rs                # HTTP-клиент к liner-worker (+ репорт loudnessDb, лирика)
-│       ├── innertube.rs          # Прямой YouTube Innertube (VISIONOS → ANDROID_VR → IOS), sw.js_data visitorData, 1MB probe
-│       ├── audio.rs              # 4-поточная чанковая загрузка googlevideo, потоковый декодер SymphoniaSource + WASAPI/cpal, BS.1770 loudness
-│       ├── cover.rs              # Платформо-независимая обработка обложек (160×160 скругление, 48×48 box-blur, RGB-акцент/фон)
+│       ├── api.rs                # HTTP-клиент к liner-worker (system-proxy + авто-fallback на no_proxy, репорт loudnessDb, лирика, CRUD плейлистов)
+│       ├── innertube.rs          # Прямой YouTube Innertube (TVHTML5 OAuth при входе → VISIONOS → ANDROID_VR → IOS), sw.js_data visitorData, 1MB probe
+│       ├── youtube_auth.rs       # YouTube TV OAuth 2.0 Device Code (динамический парсинг clientId/secret с youtube.com/tv, refresh в %APPDATA%\vasyan-rs\youtube_oauth.json)
+│       ├── audio\                # Модульный аудио-стек: decoder.rs (общий probe_audio_bytes + SymphoniaSource), loudness.rs (BS.1770), output.rs (WASAPI/cpal), engine.rs (AudioEngine, idle recv без 200ms поллинга), streaming.rs (4-поточный googlevideo + HLS)
+│       ├── cover.rs              # Платформо-независимая обработка обложек (320×320 CatmullRom + скругление, 48×48 box-blur, RGB-акцент/фон)
+│       ├── lan_connect.rs        # LAN Connect (UDP discovery 45788 + WebSocket 45789, совместим с Android)
 │       ├── models.rs             # Доменные модели треков/плейлистов/сессии/лирики
 │       ├── storage.rs            # Сессия/громкость/платформа (%APPDATA%\vasyan-rs) и кэш аудио (%LOCALAPPDATA%\vasyan-rs\cache)
 │       └── logger.rs             # Логирование в %APPDATA%\vasyan-rs\debug.log и секцию «Дебаг-лог» в Настройках
-├── crates\vasyan-gpui\           # Новый фронтенд на GPUI 0.2.2 поверх vasyan-core
+├── crates\vasyan-gpui\           # Фронтенд на GPUI 0.2.2 поверх vasyan-core (с патчем vendor/gpui для DX11 backdrop_blur)
 │   └── src\
-│       ├── main.rs               # Точка входа, регистрация шрифтов SF Pro, окно с прозрачным titlebar
+│       ├── main.rs               # Точка входа, регистрация шрифтов Geist + IBM Plex Sans, окно с прозрачным titlebar
 │       ├── runtime.rs            # Мост к Tokio-рантайму для async-вызовов vasyan-core
 │       ├── playback.rs           # Резолв и воспроизведение треков (кэш, YouTube, SoundCloud relay)
-│       ├── theme.rs              # Палитра «Atmospheric Monochrome Glass» и конвертация RGBA → RenderImage
+│       ├── theme.rs              # Палитра «Atmospheric Monochrome Glass», шрифты (FONT_FAMILY=Geist, FONT_META=IBM Plex Sans) и конвертация RGBA → RenderImage
 │       ├── icons.rs              # Встроенные векторные SVG-иконки (AssetSource)
 │       ├── motion.rs             # Единые motion-токены (LinerMotion), Spring1D, HoverMap (180Hz+ VSync), cubic-bezier(0.23,1,0.32,1), reduced_motion
 │       ├── win32_window.rs       # Win32 FFI: перетаскивание окна (WM_NCLBUTTONDOWN/HTCAPTION) и toggle maximize/restore (IsZoomed/SW_RESTORE)
 │       ├── smooth_scroll.rs      # Инерционный скролл колеса (VSync 180Hz+) + 1:1 тачпад + 3.5s cooldown автоскролла лирики
 │       ├── input.rs              # Лёгкий SimpleInput (кириллица, маска пароля, Ctrl+V)
-│       ├── app.rs                # VasyanApp: состояние, тикер позиции/цветов, очередь, шорткаты
-│       └── views\                # Модульные экраны (login, sidebar, home, search, library, now_playing, queue_drawer, settings, player_bar)
+│       ├── app\                  # Модульный VasyanApp: mod.rs (состояние, VSync 180Hz+, Render), auth.rs (+ async cache_stats), cover_loader.rs (лимит 1000 обложек + budget preload), navigation.rs, queue.rs, playback.rs, search.rs, detail.rs, library.rs, lan_connect.rs
+│       └── views\                # Модульные экраны и UI-примитивы (см. секцию «UI-кит vasyan-gpui»)
+├── vendor\gpui\                  # Патченный gpui 0.2.2 (`[patch.crates-io]`): `gpui::backdrop_blur(tint, radius)` с 4-проходным 1/4-res Gaussian blur в Windows DX11 (`directx_renderer.rs` + `shaders.hlsl`) и безопасным solid-tint fallback на macOS/Linux
 └── src\
     ├── main.rs                   # Состояние приложения, горячие клавиши, безрамочное окно
     ├── player.rs                 # Управление очередью, воспроизведением, перемоткой и кэшем обложек
@@ -81,7 +84,21 @@ liner-desktop-rs\
 ```
 
 ### Особенности `liner-desktop-rs`
-- **Сеть и YouTube:** `reqwest` использует `system-proxy`, `http2` и `socks` (подхватывает системный прокси Windows, например `127.0.0.1:10809` для `xray`); `innertube.rs` приоритезирует `VISIONOS`, проверяет доступность потока за 1 MB, а `audio.rs` скачивает `googlevideo.com` параллельными `&range=` чанками (при ошибке потока срабатывает fallback на SoundCloud relay).
+- **Сеть и YouTube:** `reqwest` использует `system-proxy`, `http2` и `socks` (подхватывает системный прокси Windows, например `127.0.0.1:10809` для `xray`); при входе в YouTube в Настройках (`youtube_auth.rs`, OAuth Device Code для `TVHTML5` с `google.com/device`) `innertube.rs` сначала пробует авторизованный `TVHTML5` (с 30-минутным кулдауном при ответе `The page needs to be reloaded` / `no longer supported`), затем `VISIONOS`, `ANDROID_VR` и `IOS`, проверяет доступность потока за 1 MB, а `audio/streaming.rs` скачивает `googlevideo.com` последовательными `1 MB` `&range=` чанками по одному keep-alive соединению (чтобы ротирующий/dual-stack прокси не менял выходной IP посреди трека с `403 Forbidden`). При ошибке загрузки YouTube `playback.rs` инвалидирует кэш `StreamResolver`, один раз пробует свежий резолв YouTube и только затем переключается на SoundCloud relay.
+- **Иконка и логотип:** `crates/vasyan-gpui/build.rs` через `rc.exe` вшивает мультиразмерную иконку `assets/logo.ico` (`1 ICON`) в бинарник и окно Windows, а логотип `assets/logo.png` в `step_frame_animations` плавно тонируется от серого под текущий `accent_rgb` (`theme::tint_grayscale_render_image` + `window.drop_image`).
+- **Инерция скролла:** все `SmoothScroll` (включая `detail_scroll` на страницах исполнителя и альбома) тикаются в `VasyanApp::step_frame_animations` на VSync `on_next_frame`.
 - **Аудиовывод (WASAPI) и потоковое декодирование:** `audio.rs` декодирует треки потоково по пакетам через `SymphoniaSource` (и потоково считает BS.1770 `loudnessDb` через `LoudnessAccumulator`, не держа весь несжатый PCM в RAM); поток вывода открывается через `rodio::cpal` напрямую с shared-mode буфером ~150 ms (`BufferSize::Fixed`, с fallback на `Default`) и повышением приоритета рендер-потока внутри callback (`SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL)` + MMCSS `"Pro Audio"`/`"Audio"` через `avrt.dll`), обходя баги `cpal 0.15.3`.
 - **UI, анимации и кэш:** Дизайн «Atmospheric Monochrome Glass» (база `#0D0F14`, без рамок, плавно перетекающие акцент, фон и градиенты от обложки, SF Pro, кэшированные SVG-иконки, логотип `assets/logo.png`, бесшовное безрамочное окно с прозрачным `titlebar`, парящий узкий сайдбар `176px` и правая панель очереди поверх интерфейса, выровненная 4-колоночная сетка миксов с hover Play, экран «Сейчас играет» с плавным раскрытием, переключением треков, LRC-лирикой `/v1/me/lyrics/search`, плавным переходом и автоскроллом строк, сворачиваемый поверх всех окон мини-плеер `390×156`, GPU-рендер `wgpu` с fallback на `tiny-skia`; на Windows по умолчанию выставляются `WGPU_BACKEND=gl` и `WGPU_POWER_PREF=low`, чтобы не грузить дискретную GPU и избежать ~500 МБ аллокаций Intel DX12). Все hover-, градиент-, скролл- и цветовые переходы централизованы в `UiAnimations` (`src/ui/anim.rs`, vsync `iced::window::frames()` только пока есть активные анимации), а `PlaySource` избавляет `view()` от клонирования `Vec<Track>` на каждый кадр. Поддерживается локальный кэш аудио (лимит 512 MB), очередь с перемешиванием/повтором и измерение громкости.
 - Бинарник release-сборки: `liner-desktop-rs/target/release/vasyan.exe` (для быстрых итераций по UI настроен `[profile.dev]` с `debug = "line-tables-only"` и `opt-level = 2` для зависимостей: `cargo run` собирается за ~5 сек).
+
+### UI-кит `vasyan-gpui` (`crates/vasyan-gpui/src/views/`)
+Все экраны и оверлеи строятся только из единых UI-примитивов (новые элементы оформлять через них, не дублируя стили локально):
+- **Кнопки (`button.rs`):** `GlassButton::new(id, label).icon(..).when_icon(..).variant(Glass|Selected|Primary).size(Xs|Sm|Md|Lg).full_width().frosted(..).render(app, cx, on_click)`. Ключ ховера считается из `id`.
+- **Поверхности (`surface.rs`):** `GlassSurface::liquid(radius)` (`backdrop_blur`, градиент под цвет обложки, верхний блик, рамка, тень, `.occlude(id)`, `.bottom_reflection()`), `GlassSurface::card(radius)` (hero-карточки), `GlassSurface::settings_card(radius)` (настройки, вход).
+- **Иконочные кнопки (`icon_button.rs`):** `IconButton::new(id, icon).size(..).icon_size(..).variant(Ghost|Subtle|Tinted|SolidPrimary|SolidAccent)` с опциями `.stop_propagation()`, `.indicator_dot(..)`, `.corner_dot(..)`, `.pop_anim(..)`, `.render_with_icon(...)`.
+- **Ползунки (`slider.rs`):** `GlassSlider::new(id, value, bounds_cell).dragging(..).width(..).thumb_size(..)` для `seek-bar` и `volume-bar`.
+- **Медиа-карточки (`media_card.rs`):** `MediaCard::new(id, title).subtitle(..).cover(..).cover_full_w(..).width(..).center_text().overlay(..)` для миксов, альбомов, синглов и артистов.
+- **Бейджи и статусы (`badge.rs`):** `Badge::source(label, pill)`, `Badge::verified(size)`, `StatusDot::new(active, size)`.
+- **Инфоблоки и заголовки (`feedback.rs`):** `AlertBanner::error(msg)`, `StatusMessage::loading|muted|compact(msg)`, `SectionHeader::new(title).icon(..).size(Sm|Lg|Xl).right_opt(..)`.
+- **Полоса окна (`titlebar.rs`):** `Titlebar::render(app, drag_id, window, cx)` с областью перетаскивания и системными кнопками.
+- **Строки треков, списки, обложки, меню и заголовки (`components.rs`, `context_menu.rs`, `scroll_area.rs`):** `render_track_row` (ПКМ-меню: «Играть следующим», «В очередь», «В плейлист», «Удалить из плейлиста», «К артисту/альбому»), `virtual_track_list` (`gpui::uniform_list` для «Медиатеки», плейлистов и `queue_drawer`), `CoverImage`, `BackHeader`, `smooth_scroll_container`.

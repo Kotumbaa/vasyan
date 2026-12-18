@@ -1,0 +1,4 @@
+module vasyan_ffiFFI {
+    header "vasyan_ffiFFI.h"
+    export *
+}
