@@ -1,3 +1,5 @@
+mod auth;
+
 use crate::models::{
     parse_lyrics_lines, AlbumDetails, ArtistDetails, AuthSession, DailyMixItem, DailyMixesResponse,
     LikedTracksPage, LyricLine, LyricsSearchResponse, PlaylistTrackEntry, PlaylistsResponse,
@@ -170,29 +172,6 @@ impl LinerApi {
         } else {
             &self.client
         }
-    }
-
-    pub async fn login(&self, email: String, password: String) -> Result<AuthSession, String> {
-        let url = format!("{}/v1/auth/login", self.base_url);
-        let payload = json!({ "email": email, "password": password });
-        let res = self
-            .send_resilient(|c| c.post(&url).json(&payload))
-            .await
-            .map_err(|e| format_net_err("Сетевая ошибка", &e))?;
-
-        if !res.status().is_success() {
-            let status = res.status();
-            let text = res.text().await.unwrap_or_default();
-            return Err(format!("Ошибка входа ({status}): {text}"));
-        }
-
-        let sess: AuthSession = res
-            .json()
-            .await
-            .map_err(|e| format!("Ошибка разбора ответа: {e}"))?;
-        *self.session.write().await = Some(sess.clone());
-        Self::save_session_async(Some(sess.clone())).await;
-        Ok(sess)
     }
 
     pub async fn logout(&self) {

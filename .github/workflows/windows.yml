@@ -1,0 +1,76 @@
+name: Vasyan Windows
+on:
+  push:
+    branches: [windows-registration]
+  pull_request:
+    branches: [main]
+    paths:
+      - 'vasyan-desktop/**'
+      - '.github/workflows/windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Test and build Windows x64
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: vasyan-desktop
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '2'
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: vasyan-desktop
+          persist-credentials: false
+      - name: Locate Windows SDK and Rust
+        run: |
+          $fxc = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\fxc.exe' |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$fxc) { throw 'Windows SDK shader compiler missing' }
+          "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
+          rustc --version --verbose
+          cargo --version
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            vasyan-desktop/target/release
+          key: windows-x64-v1-${{ hashFiles('vasyan-desktop/**/Cargo.toml', '.github/workflows/windows.yml') }}
+      - name: Run core tests
+        run: cargo test --release -p vasyan-core --lib
+      - name: Build GPUI
+        run: cargo build --locked --release -p vasyan-gpui
+      - name: Check executable and package
+        run: |
+          $exe = 'target/release/vasyan-gpui.exe'
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path $exe).Path)
+          $pe = [BitConverter]::ToInt32($bytes, 60)
+          if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0x8664) { throw 'Expected x64 binary' }
+          $text = [Text.Encoding]::UTF8.GetString($bytes)
+          foreach ($value in @('Регистрация', 'Создать аккаунт', '/v1/auth/register', '/v1/auth/login')) {
+            if (!$text.Contains($value)) { throw "Missing $value" }
+          }
+          $manifest = Get-Content -Raw crates/vasyan-gpui/Cargo.toml
+          $version = [regex]::Match($manifest, '(?m)^version = "([^"]+)"').Groups[1].Value
+          if (!$version) { throw 'Missing version' }
+          New-Item -ItemType Directory -Path dist
+          Copy-Item $exe dist
+          Set-Location dist
+          Compress-Archive -Path vasyan-gpui.exe -DestinationPath "Vasyan-$version-win-x64.zip"
+          Get-FileHash -Algorithm SHA256 -Path *.exe,*.zip | ForEach-Object {
+            "$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($_.Path))"
+          } | Set-Content -Encoding ascii SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vasyan-windows-x64
+          path: vasyan-desktop/dist/
+          if-no-files-found: error
+          retention-days: 14

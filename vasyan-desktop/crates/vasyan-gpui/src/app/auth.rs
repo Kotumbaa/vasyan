@@ -52,6 +52,26 @@ impl VasyanApp {
         .detach();
     }
 
+    fn reset_auth_form(&mut self, registering: bool, cx: &mut Context<Self>) {
+        self.registering = registering;
+        self.login_error = None;
+        self.email_input.update(cx, |input, cx| {
+            input.placeholder = if registering { "Почта" } else { "Почта или имя пользователя" }.into();
+            cx.notify();
+        });
+        self.password_input.update(cx, |input, cx| {
+            input.placeholder = if registering { "Пароль от 6 символов" } else { "Пароль" }.into();
+            input.set_value(String::new(), cx);
+        });
+        cx.notify();
+    }
+
+    pub fn toggle_registration(&mut self, cx: &mut Context<Self>) {
+        if !self.login_loading {
+            self.reset_auth_form(!self.registering, cx);
+        }
+    }
+
     pub fn submit_login(&mut self, cx: &mut Context<Self>) {
         let password = self.password_input.read(cx).value.clone();
         self.submit_login_with_password(password, cx);
@@ -62,8 +82,13 @@ impl VasyanApp {
             return;
         }
         let email = self.email_input.read(cx).value.trim().to_string();
+        let username = self.registering.then(|| self.username_input.read(cx).value.trim().to_owned());
         if email.is_empty() || password.is_empty() {
-            self.login_error = Some("Введите email и пароль".to_string());
+            self.login_error = Some(if self.registering {
+                "Введите почту и придумайте пароль."
+            } else {
+                "Введите почту или имя пользователя и пароль."
+            }.to_string());
             cx.notify();
             return;
         }
@@ -73,14 +98,20 @@ impl VasyanApp {
 
         let api = self.api.clone();
         cx.spawn(async move |this, cx| {
-            let res = runtime::run_tokio(async move { api.login(email, password).await }).await;
+            let res = runtime::run_tokio(async move {
+                match username {
+                    Some(name) => api.register(email, password, name).await,
+                    None => api.login(email, password).await,
+                }
+            }).await;
             let _ = this.update(cx, |app, cx| {
                 app.login_loading = false;
                 match res {
                     Ok(session) => {
-                        storage::save_session(Some(&session));
+                        app.reset_auth_form(false, cx);
+                        app.username_input.update(cx, |input, cx| input.set_value(String::new(), cx));
+                        app.email_input.update(cx, |input, cx| input.set_value(String::new(), cx));
                         app.logged_in = true;
-                        app.login_error = None;
                         app.lan.set_user_id(extract_user_id_from_session(&session));
                         app.load_initial_data(cx);
                     }

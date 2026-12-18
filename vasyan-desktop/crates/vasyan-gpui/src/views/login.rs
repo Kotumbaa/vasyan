@@ -7,6 +7,12 @@ use crate::views::titlebar::Titlebar;
 use gpui::{AnyElement, Context, Window, div, img, prelude::*, px};
 
 pub fn render(app: &VasyanApp, window: &Window, cx: &Context<VasyanApp>) -> AnyElement {
+    let submit = match (app.registering, app.login_loading) {
+        (true, true) => "Создаём аккаунт…",
+        (true, false) => "Создать аккаунт",
+        (false, true) => "Входим…",
+        (false, false) => "Войти",
+    };
     div()
         .size_full()
         .bg(theme::base_bg())
@@ -27,18 +33,18 @@ pub fn render(app: &VasyanApp, window: &Window, cx: &Context<VasyanApp>) -> AnyE
                 .justify_center()
                 .child(
                     GlassSurface::settings_card(16.0)
-                        .w_px(380.0)
+                        .w_px(400.0)
                         .tint_alpha(0.85)
                         .render(
                             app,
                             div()
-                                .p_8()
+                                .p_6()
                                 .flex()
                                 .flex_col()
                                 .items_center()
-                                .gap_5()
+                                .gap_3()
                                 .when_some(app.logo_image.clone(), |el, logo| {
-                                    el.child(img(logo).w(px(64.0)).h(px(64.0)).rounded_2xl())
+                                    el.child(img(logo).w(px(48.0)).h(px(48.0)).rounded_2xl())
                                 })
                                 .child(
                                     div()
@@ -57,7 +63,11 @@ pub fn render(app: &VasyanApp, window: &Window, cx: &Context<VasyanApp>) -> AnyE
                                             div()
                                                 .text_sm()
                                                 .text_color(theme::text_secondary())
-                                                .child("Войдите в аккаунт для прослушивания музыки"),
+                                                .child(if app.registering {
+                                                    "Регистрация в vasyan"
+                                                } else {
+                                                    "Войдите, чтобы слушать музыку"
+                                                }),
                                         ),
                                 )
                                 .child(
@@ -67,29 +77,44 @@ pub fn render(app: &VasyanApp, window: &Window, cx: &Context<VasyanApp>) -> AnyE
                                         .flex_col()
                                         .gap_3()
                                         .child(app.email_input.clone())
+                                        .when(app.registering, |el| el.child(app.username_input.clone()))
                                         .child(app.password_input.clone()),
                                 )
+                                .when(app.registering, |el| {
+                                    el.child(
+                                        div()
+                                            .w_full()
+                                            .text_xs()
+                                            .text_color(theme::text_secondary())
+                                            .child("Для имени подойдут 3–24 латинские буквы, цифры и знак _. Новый профиль публичный."),
+                                    )
+                                })
                                 .when_some(app.login_error.as_ref(), |el, err| {
                                     el.child(AlertBanner::error(err.clone()))
                                 })
                                 .child(
+                                    GlassButton::new("login-submit", submit)
+                                        .variant(ButtonVariant::Primary)
+                                        .size(ButtonSize::Lg)
+                                        .full_width()
+                                        .render(
+                                            app,
+                                            cx,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.submit_login(cx);
+                                            }),
+                                        ),
+                                )
+                                .child(
                                     GlassButton::new(
-                                        "login-submit",
-                                        if app.login_loading {
-                                            "Вход..."
-                                        } else {
-                                            "Войти"
-                                        },
+                                        "login-switch",
+                                        if app.registering { "Уже есть аккаунт? Войти" } else { "Регистрация" },
                                     )
-                                    .variant(ButtonVariant::Primary)
-                                    .size(ButtonSize::Lg)
                                     .full_width()
                                     .render(
                                         app,
                                         cx,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.submit_login(cx);
-                                        }),
+                                        cx.listener(|this, _, _, cx| this.toggle_registration(cx)),
                                     ),
                                 ),
                         ),

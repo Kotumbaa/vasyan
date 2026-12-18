@@ -101,6 +101,8 @@ pub struct VasyanApp {
     pub audio: AudioEngine,
     pub focus_handle: FocusHandle,
     pub logged_in: bool,
+    pub registering: bool,
+    pub username_input: Entity<SimpleInput>,
     pub login_loading: bool,
     pub login_error: Option<String>,
     pub email_input: Entity<SimpleInput>,
@@ -263,7 +265,8 @@ impl VasyanApp {
             .and_then(|rgba| theme::tint_grayscale_render_image(rgba, 96, 96, logo_tint_rgb));
 
         let weak_for_login = cx.entity().downgrade();
-        let email_input = cx.new(|cx| SimpleInput::new(cx, "Email", false));
+        let email_input = cx.new(|cx| SimpleInput::new(cx, "Почта или имя пользователя", false));
+        let username_input = cx.new(|cx| SimpleInput::new(cx, "Имя пользователя", false));
         let password_input = cx.new(|cx| {
             SimpleInput::new(cx, "Пароль", true).on_submit(move |pw, _, cx| {
                 let password = pw.to_string();
@@ -311,6 +314,8 @@ impl VasyanApp {
             audio,
             focus_handle,
             logged_in,
+            registering: false,
+            username_input,
             login_loading: false,
             login_error: None,
             email_input,
