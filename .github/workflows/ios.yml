@@ -1,0 +1,67 @@
+name: Vasyan iOS
+on:
+  push:
+    branches: [ios-native]
+    tags: ['ios-v*']
+  pull_request:
+    branches: [ios-native]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Test and build for iPhone
+    if: github.event.deleted != true
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: liner-ios
+          persist-credentials: false
+      - name: Run Swift tests and package unsigned arm64 IPA
+        run: bash liner-ios/ci.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vasyan-ios
+          path: liner-ios/build/unsigned/Vasyan-*-unsigned.ipa*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  release:
+    name: Publish iOS prerelease
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/ios-v') && github.repository == 'Kotumbaa/vasyan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vasyan-ios
+          path: package
+      - name: Verify tag, source and SHA-256, then publish
+        working-directory: package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^ios-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version=${GITHUB_REF_NAME#ios-v}
+          ipa="Vasyan-$version-unsigned.ipa"
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          [[ "$commit" == "$GITHUB_SHA" ]]
+          base=$(gh api "repos/$GITHUB_REPOSITORY/compare/$commit...ios-native" --jq .merge_base_commit.sha)
+          [[ "$base" == "$commit" ]] || { echo "Tag is outside ios-native"; exit 1; }
+          [[ -f "$ipa" && -f "$ipa.sha256" ]]
+          [[ "$(sha256sum "$ipa")" == "$(cat "$ipa.sha256")" ]]
+          gh release create "$GITHUB_REF_NAME" "$ipa" "$ipa.sha256" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
+            --title "Vasyan для iPhone $version" --notes "Тестовая версия для iOS 17 и новее.
+
+          Скачайте $ipa на компьютер и подпишите своим Apple Account. Установка напрямую из Safari недоступна.
+
+          [Инструкция для iPhone](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/liner-ios/README.md)"
