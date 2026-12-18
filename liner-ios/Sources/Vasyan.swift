@@ -37,6 +37,9 @@ struct AccountPage: View {
     @ViewState private var password = ""
     @ViewState private var error: String?
     @AppStorage("preview") private var preview = true
+    @AppStorage("catalog.source") private var catalog = CatalogSource.initial
+    @AppStorage("wave.mood") private var waveMood = Mood.all
+    @AppStorage("wave.avoidRecent") private var avoidRecent = true
     @AppStorage("emptyStart") private var emptyStart = false
     @ViewState private var renew = false
     @EnvironmentObject private var offline: Offline
@@ -101,6 +104,15 @@ struct AccountPage: View {
                     }
                     Toggle("Строки песни под обложкой", isOn: $preview)
                 }
+                Section("Поиск и рекомендации") {
+                    Picker("Каталог", selection: $catalog) {
+                        ForEach(CatalogSource.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    Picker("Моя волна", selection: $waveMood) {
+                        ForEach(Mood.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    Toggle("В волне пропускать последние 5 треков", isOn: $avoidRecent)
+                }
                 Section("Воспроизведение") {
                     NavigationLink { SoundPanel() } label: {
                         Label("Эквалайзер и эффекты", systemImage: "slider.vertical.3")
@@ -110,6 +122,7 @@ struct AccountPage: View {
                     Toggle("Похожие треки в конце очереди", isOn: $player.similar)
                     Toggle("Начинать с пустой очереди", isOn: $emptyStart)
                     Toggle("Готовить следующий трек", isOn: $player.prefetch)
+                    Toggle("Пропускать недоступные треки", isOn: $player.skipUnavailable)
                 }
                 Section {
                     Picker("Источник аудио", selection: $player.source) {

@@ -20,14 +20,14 @@ struct CollectionItem: Decodable, Identifiable {
         return url
     }
 }
-struct Items<T: Decodable>: Decodable {
-    let items: [T]
-    let nextCursor: String?
-}
 struct Entry: Decodable, Identifiable {
     let id: String
     let track: Track
     let addedAt: String?
+    var completed: Bool? = nil
+    var skipped: Bool? = nil
+    var completionRate: Double? = nil
+    var loopCount: Int? = nil
 }
 enum Kind: String, CaseIterable {
     case all, track, artist, album, playlist
@@ -66,6 +66,7 @@ struct Listen: Encodable {
     let completed: Bool
     let skipped: Bool
     let hasSeekBackward: Bool
+    let loopCount: Int
     let context: Context
 }
 
@@ -80,7 +81,7 @@ extension Worker {
     func catalog<T: Decodable>(_ query: String, kind: Kind, spotify: Bool) async throws -> [T] {
         let data = try await call("catalog/search", query: [
             "q": query, "type": kind.rawValue, "source": spotify ? "spotify" : "youtube"
-        ])
+        ], timeout: 10)
         return try JSONDecoder().decode(Items<T>.self, from: data).items
     }
 
@@ -98,8 +99,8 @@ extension Worker {
             .filter { seen.insert($0.id).inserted }
     }
 
-    func mixes(_ token: String) async throws -> [CollectionItem] {
-        let data = try await call("me/recommendations/daily-mixes", token: token)
+    func mixes(_ token: String, refresh: Bool = false) async throws -> [CollectionItem] {
+        let data = try await call("me/recommendations/daily-mixes", query: refresh ? ["refresh": "1"] : [:], token: token)
         return try JSONDecoder().decode(Items<CollectionItem>.self, from: data).items
     }
 
@@ -108,6 +109,10 @@ extension Worker {
         let ids = Array(excluding.suffix(150))
         let data = try await call("me/recommendations/wave", method: "POST",
             body: JSONEncoder().encode(Request(vibe: mood.rawValue, excludeIds: ids)), token: token)
+        struct Origin: Decodable { let seedLabel: String? }
+        if mood == .all, try JSONDecoder().decode(Origin.self, from: data).seedLabel == "Бесконечный поток под твоё настроение" {
+            throw ServiceError(message: "Сервис пока не подобрал музыку по твоей истории. Попробуй миксы дня или избранное.")
+        }
         var seen = Set(ids)
         return try JSONDecoder().decode(Items<Track>.self, from: data).items.filter { seen.insert($0.id).inserted }
     }
@@ -346,7 +351,7 @@ extension Worker {
             c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
             do {
                 var request = URLRequest(url: c.url!, timeoutInterval: 10)
-                request.setValue("Vasyan iOS/0.6.0", forHTTPHeaderField: "User-Agent")
+                request.setValue("Vasyan iOS/0.7.0", forHTTPHeaderField: "User-Agent")
                 let (data, response) = try await http.data(for: request)
                 struct Hit: Decodable {
                     let trackName, artistName, syncedLyrics: String?

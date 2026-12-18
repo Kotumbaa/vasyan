@@ -47,6 +47,55 @@ private enum Vault {
     @Published var problem: String?
     @Published var listVersion = 0
     @Published var historyFailed = false
+    @Published private(set) var listening: [Entry] = []
+    @Published private(set) var mixes: [CollectionItem] = []
+    @Published private(set) var discoveryIssue: String?
+    @Published private(set) var discoveryLoaded = false
+    private var discoveryRequest = UUID()
+    var taste: Taste { Taste(likes: favorites, history: listening) }
+
+    func remember(_ event: Listen) {
+        let entry = Entry(id: event.playbackSessionId, track: event.trackSnapshot, addedAt: nil,
+                          completed: event.completed, skipped: event.skipped,
+                          completionRate: event.completionRate, loopCount: event.loopCount)
+        listening = [entry] + listening.prefix(59)
+    }
+
+    func refreshDiscovery(force: Bool = false) async {
+        guard uid != nil else { return }
+        let request = UUID()
+        discoveryRequest = request
+        discoveryIssue = nil
+        do {
+            let history = try await authorized { try await api.history($0, cursor: nil) }
+            guard request == discoveryRequest else { return }
+            listening = history.items
+        } catch {
+            guard request == discoveryRequest, !Task.isCancelled else { return }
+            discoveryIssue = "Не удалось обновить историю аккаунта."
+        }
+        do {
+            let latest = try await authorized { try await api.mixes($0, refresh: force) }
+            guard request == discoveryRequest else { return }
+            mixes = latest
+        } catch {
+            guard request == discoveryRequest, !Task.isCancelled else { return }
+            discoveryIssue = "Не удалось обновить персональные миксы."
+        }
+        discoveryLoaded = true
+    }
+
+    func wave(_ mood: Mood, excluding ids: [String]) async throws -> [Track] {
+        guard !taste.familiar.isEmpty else {
+            throw ServiceError(message: discoveryIssue ?? "Для своей волны добавь любимые треки или дослушай несколько песен.")
+        }
+        let avoidRecent = UserDefaults.standard.object(forKey: "wave.avoidRecent") as? Bool ?? true
+        var seen = Set<String>()
+        let recent = avoidRecent ? listening.prefix(5).map { $0.track.id } : []
+        let excluded = Array((recent + ids).filter { seen.insert($0).inserted }.prefix(150))
+        let songs = try await authorized { try await api.batch(mood, excluding: excluded, token: $0) }
+        return taste.select(songs, mood: mood, mixes: mixes, excluding: excluded)
+    }
     private var ids = Set<String>()
     private var refresh: Task<Session, Error>?
     private(set) var epoch = UUID()
@@ -63,6 +112,11 @@ private enum Vault {
             favorites = []
             ids = []
             historyFailed = false
+            discoveryRequest = UUID()
+            listening = []
+            mixes = []
+            discoveryIssue = nil
+            discoveryLoaded = false
             synced = false
             busy = false
         }

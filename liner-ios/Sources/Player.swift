@@ -117,6 +117,10 @@ import Network
     private var currentSource = AudioSource.worker
     private var wantsPlayback = false
     private var attempt = 0
+    private var failedInRow = 0
+    @Published var skipUnavailable = UserDefaults.standard.bool(forKey: "skipUnavailable") {
+        didSet { UserDefaults.standard.set(skipUnavailable, forKey: "skipUnavailable") }
+    }
     private var reconnect = false
     private let network = NWPathMonitor()
     weak var lan: Connect?
@@ -249,6 +253,7 @@ import Network
 
     func start(_ tracks: [Track], at i: Int = 0, wave: Mood? = nil, seconds: Double = 0) {
         guard tracks.indices.contains(i) else { return }
+        failedInRow = 0
         record(false)
         stopWave()
         playlist.start(tracks, at: i)
@@ -317,7 +322,7 @@ import Network
             do {
                 let songs: [Track]
                 if let mood {
-                    songs = try await account.authorized { try await Worker.live.batch(mood, excluding: ids, token: $0) }
+                    songs = try await account.wave(mood, excluding: ids)
                 } else if let seed {
                     songs = try await Worker.live.related(seed, excluding: ids)
                 } else { songs = [] }
@@ -340,20 +345,23 @@ import Network
         else if let next = playlist.next { load(next) }
     }
 
-    private func record(_ ended: Bool) {
+    private func record(_ ended: Bool, loop: Bool = false) {
         defer { listened = 0; backward = false }
         guard let account, let song = track, !song.local, listened >= 1, owner == account.epoch,
-              account.uid != nil, UserDefaults.standard.bool(forKey: "history." + (account.uid ?? "")) else { return }
+              let uid = account.uid, ListeningPolicy.enabled(uid) else { return }
         let epoch = account.epoch
         let ratio = min(1, listened / max(1, duration))
         let event = Listen(listeningSessionId: listeningSession, trackId: song.id, trackSnapshot: song,
                            playedDurationMs: Int(listened * 1000), trackDurationMs: Int(min(864000, duration) * 1000),
                            completionRate: ratio, completed: ended && ratio >= 0.8,
-                           skipped: !ended && ratio < 0.3, hasSeekBackward: backward,
+                           skipped: !ended && ratio < 0.3, hasSeekBackward: backward, loopCount: loop ? 1 : 0,
                            context: .init(type: radio ? "radio" : mood == nil ? "ios" : "wave"))
         Task {
             guard epoch == account.epoch else { return }
-            do { try await account.authorized { try await Worker.live.record(event, token: $0) } }
+            do {
+                try await account.authorized { try await Worker.live.record(event, token: $0) }
+                account.remember(event)
+            }
             catch { if epoch == account.epoch { account.historyFailed = true } }
         }
     }
@@ -530,6 +538,7 @@ import Network
 
     private func updateRate() {
         playing = graph?.node.isPlaying ?? (player.timeControlStatus == .playing)
+        if playing { failedInRow = 0 }
         if playing, let song = track, recent.first?.id != song.id {
             recent = [song] + recent.filter { $0.id != song.id }.prefix(17)
         }
@@ -573,9 +582,11 @@ extension Player {
     private func finished() {
         guard wantsPlayback else { return }
         wantsPlayback = false
-        record(true)
-        if let end = sleepEnd, end <= Date() { sleepEnd = nil; pause(); return }
-        if playlist.repeatMode == .one { seek(0); resume(); return }
+        let sleeping = sleepEnd.map { $0 <= Date() } ?? false
+        let loop = !sleeping && playlist.repeatMode == .one
+        record(true, loop: loop)
+        if sleeping { sleepEnd = nil; pause(); return }
+        if loop { seek(0); backward = false; resume(); return }
         if hasNext { next() } else { pause(); seek(0) }
     }
 
@@ -588,6 +599,14 @@ extension Player {
             load(index, seconds: position, fallback: true)
         } else {
             let recover = wantsPlayback && track?.local == false && network.currentPath.status == .unsatisfied
+            if skipUnavailable && wantsPlayback && track?.local == false && listened < 1,
+               network.currentPath.status == .satisfied, playlist.repeatMode != .one,
+               failedInRow < 3, index + 1 < queue.count {
+                failedInRow += 1
+                note("Недоступный трек пропущен")
+                load(index + 1)
+                return
+            }
             note(recover ? "Ждём сеть" : "Ошибка аудио")
             fail(message)
             reconnect = recover

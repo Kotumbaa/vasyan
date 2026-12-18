@@ -14,7 +14,7 @@ function run_suite {
 }
 
 xcodebuild -version
-run_suite WorkerTests Sources/{Worker,LibraryAPI,PlaybackQueue}.swift
+run_suite WorkerTests Sources/{Worker,LibraryAPI,Discovery,CatalogSearch,PlaybackQueue}.swift
 run_suite AudioTests Sources/{Worker,Sound,AudioCache}.swift
 run_suite LoudnessTests -O Sources/Loudness.swift
 

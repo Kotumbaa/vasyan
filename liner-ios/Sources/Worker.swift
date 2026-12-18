@@ -46,17 +46,35 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
                     completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
 
+// Decode independent rows separately so one damaged snapshot cannot hide a page.
+struct Items<T: Decodable>: Decodable {
+    let items: [T]
+    let nextCursor: String?
+    private enum Field: CodingKey { case items, nextCursor }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Field.self)
+        nextCursor = try c.decodeIfPresent(String.self, forKey: .nextCursor)
+        var rows = try c.nestedUnkeyedContainer(forKey: .items)
+        var result: [T] = []
+        var failure: Error?
+        while !rows.isAtEnd {
+            let row = try rows.superDecoder()
+            do { result.append(try T(from: row)) }
+            catch { failure = error }
+        }
+        if result.isEmpty, let failure { throw failure }
+        items = result
+    }
+}
+
 struct Worker {
     static let host = "vasyan-worker.vasyan.workers.dev"
     static let live = Worker(http: URLSession(configuration: .ephemeral,
                                               delegate: NoRedirect(), delegateQueue: nil))
     let http: URLSession
-    private struct Tracks: Decodable { let items: [Track] }
-    private struct Page: Decodable {
-        struct Item: Decodable { let track: Track }
-        let items: [Item]
-        let nextCursor: String?
-    }
+    private struct Item: Decodable { let track: Track }
+    private typealias Tracks = Items<Track>
+    private typealias Page = Items<Item>
 
     func call(_ path: String, method: String = "GET", query: [String: String] = [:],
                       body: Data? = nil, token: String? = nil, timeout: TimeInterval = 40) async throws -> Data {
@@ -107,11 +125,6 @@ struct Worker {
     func popular() async throws -> [Track] {
         let data = try await call("explore/popular", query: ["window": "7d", "limit": "30"])
         return try JSONDecoder().decode(Page.self, from: data).items.map(\.track)
-    }
-
-    func wave(_ token: String) async throws -> [Track] {
-        let data = try await call("me/recommendations/wave", query: ["limit": "20"], token: token)
-        return try JSONDecoder().decode(Tracks.self, from: data).items
     }
 
     func liked(_ token: String) async throws -> [Track] {

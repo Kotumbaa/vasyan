@@ -155,6 +155,8 @@ struct SongRows: View {
                                     Image(systemName: "arrow.down.circle.fill")
                                 }
                                 Text(song.artist)
+                                if song.id.hasPrefix("sc:") { Text("SoundCloud").font(.caption2.bold()) }
+                                if song.id.hasPrefix("sp:") { Text("Spotify").font(.caption2.bold()) }
                             }.font(.caption).foregroundStyle(.secondary)
                         }.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)

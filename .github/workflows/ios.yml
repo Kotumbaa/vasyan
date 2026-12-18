@@ -12,7 +12,7 @@ permissions:
 jobs:
   build:
     name: Test and build for iPhone
-    if: github.event.deleted != true
+    if: github.event.deleted != true && github.ref_type != 'tag'
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -32,19 +32,14 @@ jobs:
 
   release:
     name: Publish iOS prerelease
-    needs: build
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/ios-v') && github.repository == 'Kotumbaa/vasyan'
+    if: github.event.deleted != true && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/ios-v') && github.repository == 'Kotumbaa/vasyan'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
+      actions: read
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: vasyan-ios
-          path: package
-      - name: Verify tag, source and SHA-256, then publish
-        working-directory: package
+      - name: Publish the tested artifact for this exact commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -56,6 +51,12 @@ jobs:
           [[ "$commit" == "$GITHUB_SHA" ]]
           base=$(gh api "repos/$GITHUB_REPOSITORY/compare/$commit...ios-native" --jq .merge_base_commit.sha)
           [[ "$base" == "$commit" ]] || { echo "Tag is outside ios-native"; exit 1; }
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ios.yml/runs"
+          run_id=$(gh api "$runs?event=push&branch=ios-native&status=success&head_sha=$commit" \
+            --jq '.workflow_runs | map(select(.head_repository.full_name == "Kotumbaa/vasyan" and .head_branch == "ios-native")) | first | .id // empty')
+          [[ "$run_id" =~ ^[0-9]+$ ]] || { echo "Wait for the ios-native build to pass, then rerun this job"; exit 1; }
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" -n vasyan-ios -D package
+          cd package
           [[ -f "$ipa" && -f "$ipa.sha256" ]]
           [[ "$(sha256sum "$ipa")" == "$(cat "$ipa.sha256")" ]]
           gh release create "$GITHUB_REF_NAME" "$ipa" "$ipa.sha256" \

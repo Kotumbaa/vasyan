@@ -4,7 +4,7 @@ import AVKit
 struct PrivacySettings: View {
     let uid: String
     @EnvironmentObject var account: Account
-    @AppStorage private var history: Bool
+    @ViewState private var previouslyDisabled = false
     @AppStorage private var levels: Bool
     struct Profile: Decodable {
         let isPublic, showHistory, showActivity, showLikedTracks, participateLeaderboards: Bool
@@ -15,7 +15,7 @@ struct PrivacySettings: View {
     init(uid: String) {
         self.uid = uid
         _levels = AppStorage(wrappedValue: false, "levels." + uid)
-        _history = AppStorage(wrappedValue: false, "history." + uid)
+        _previouslyDisabled = ViewState(initialValue: !ListeningPolicy.enabled(uid))
     }
     private func update(_ value: [String: Bool]? = nil) async {
         saving = true
@@ -40,17 +40,25 @@ struct PrivacySettings: View {
             Section("Видимость в Vasyan") {
                 flag("Публичный профиль", "isPublic", profile.isPublic)
                 flag("Активность", "showActivity", profile.showActivity)
-                flag("История", "showHistory", profile.showHistory)
+                flag("Показывать историю другим", "showHistory", profile.showHistory)
                 flag("Любимые треки", "showLikedTracks", profile.showLikedTracks)
                 flag("Участие в рейтингах", "participateLeaderboards", profile.participateLeaderboards)
             }
         }
         Section {
-            Toggle("Отправлять историю с iPhone", isOn: $history)
+            if previouslyDisabled {
+                Text("Ты отключил запись истории на этом iPhone. Выбор сохранён.")
+                Button("Возобновить запись для рекомендаций") {
+                    ListeningPolicy.resume(uid)
+                    previouslyDisabled = false
+                }
+            } else {
+                Label("История учитывается в рекомендациях", systemImage: "waveform")
+            }
             if account.historyFailed { Text("Часть прослушиваний не удалось отправить.") }
             if let issue { Text(issue).foregroundStyle(.orange) }
         } footer: {
-            Text("История передаёт треки, время прослушивания и пропуски в Vasyan для рекомендаций. Импорт из Файлов исключён.")
+            Text("При записи истории Vasyan получает название трека, время прослушивания, пропуски и повторы. Аудио из «Файлов» исключено. Видимость истории настраивается отдельно.")
         }.task { await update() }
         Section {
             Toggle("Отправлять замеры громкости", isOn: $levels)

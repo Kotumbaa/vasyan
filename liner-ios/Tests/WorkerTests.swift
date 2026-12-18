@@ -239,5 +239,105 @@ private final class Stub: URLProtocol {
         do { try await api.add([song, song], to: "list", token: "test"); fatalError("Partial add accepted") }
         catch is ServiceError {}
         print("PASS: queue edits, shuffle, restoration, repeat, lyrics, LAN, Spotify links, wave, playlists, history")
+
+        let suite = "vasyan-tests-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(ListeningPolicy.enabled("one", defaults: defaults))
+        defaults.set(false, forKey: "history.one")
+        precondition(!ListeningPolicy.enabled("one", defaults: defaults) && ListeningPolicy.enabled("two", defaults: defaults))
+        ListeningPolicy.resume("one", defaults: defaults)
+        precondition(ListeningPolicy.enabled("one", defaults: defaults))
+        print("PASS: default history, explicit opt-out, account isolation and resume")
+
+        let scLink = "https://soundcloud.com/arches-632262993/three-days-prod-b4nditskiy-mp3"
+        precondition(SoundCloud.path(scLink + "?si=private") == "/arches-632262993/three-days-prod-b4nditskiy-mp3")
+        for invalid in ["https://soundcloud.com.example.org/a/b", "http://soundcloud.com/a/b",
+                        "https://user@soundcloud.com/a/b", "https://soundcloud.com/a/%2F", scLink + "/private"] {
+            precondition(SoundCloud.path(invalid) == nil)
+        }
+        let scHTML = """
+        <script id="__NEXT_DATA__" type="application/json">
+        {"props":{"pageProps":{"trackUrn":"soundcloud:tracks:2133245550","initialStoreState":{"entities":{
+          "searchResultsCollections":{"sounds:q":{"data":{"collection":[{"id":"soundcloud:tracks:1"},{"id":"soundcloud:tracks:2133245550"}]}}},
+          "users":{"user":{"data":{"username":"yarche"}}},
+          "tracks":{"soundcloud:tracks:1":{"data":{"id":1,"title":"Preview","policy":"SNIP","user":"user"}},
+                    "soundcloud:tracks:2133245550":{"data":{"id":2133245550,"title":"three days","duration":109473,"user":"user","policy":"MONETIZE"}}}
+        }}}}}
+        </script>
+        """
+        Stub.reply = { req in
+            precondition(req.value(forHTTPHeaderField: "Authorization") == nil)
+            if req.url!.host == "m.soundcloud.com" {
+                precondition(!req.url!.absoluteString.contains("private"))
+                return (200, scHTML)
+            }
+            if req.url!.absoluteString.contains("spotify") { return (502, "{}") }
+            return (200, #"{"items":[{"id":"yt:1","type":"track","title":"3 Days","artists":[]}]}"#)
+        }
+        let sc = try await api.results("three days yarche", kind: .all, source: .combined)
+        let link = try await api.results(scLink + "?si=private", kind: .track, source: .combined)
+        precondition(sc.unavailable == ["Spotify"] && sc.songs.map(\.id) == ["sc:2133245550", "yt:1"])
+        precondition(link.songs.count == 1 && link.songs[0] == sc.songs[0] && link.songs[0].durationMs == 109473)
+        print("PASS: SoundCloud recording, private parameters, partial provider failure and public link")
+
+        // Two independent sessions backed by one account fixture.
+        let second = Worker(http: URLSession(configuration: config))
+        let event = Listen(listeningSessionId: "phone", trackId: song.id, trackSnapshot: song,
+                           playedDurationMs: 89000, trackDurationMs: 90000, completionRate: 0.99,
+                           completed: true, skipped: false, hasSeekBackward: true, loopCount: 1,
+                           context: .init(type: "wave"))
+        var historyBody = ""
+        Stub.reply = { req in
+            let auth = req.value(forHTTPHeaderField: "Authorization")
+            if req.url!.path.hasSuffix("/playback/events") {
+                precondition(req.httpMethod == "POST" && auth == "Bearer phone")
+                var bytes = Data()
+                if let body = req.httpBody { bytes = body }
+                else if let stream = req.httpBodyStream {
+                    stream.open()
+                    defer { stream.close() }
+                    var buffer = [UInt8](repeating: 0, count: 8192)
+                    while stream.hasBytesAvailable {
+                        let count = stream.read(&buffer, maxLength: buffer.count)
+                        if count <= 0 { break }
+                        bytes.append(contentsOf: buffer.prefix(count))
+                    }
+                }
+                var item = try! JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+                precondition(item["trackId"] as? String == song.id && item["loopCount"] as? Int == 1)
+                item["id"] = "event"
+                item["track"] = item["trackSnapshot"]
+                historyBody = String(decoding: try! JSONSerialization.data(withJSONObject: ["items": [item]]), as: UTF8.self)
+                return (204, "")
+            }
+            precondition(auth == "Bearer desktop")
+            if req.url!.path.hasSuffix("/history") { return (200, historyBody) }
+            if req.url!.path.hasSuffix("/daily-mixes") {
+                precondition(req.url!.query == "refresh=1")
+                return (200, #"{"items":[{"id":"m","title":"My mix","tracks":[{"id":"mix","title":"Mix","artists":[]}]}]}"#)
+            }
+            if req.url!.path.hasSuffix("/wave") {
+                return (200, #"{"seedLabel":"Бесконечный поток под твоё настроение","items":[]}"#)
+            }
+            return (200, "{\"items\":[null,{\"track\":{}},{\"track\":\(json)}]}")
+        }
+        try await api.record(event, token: "phone")
+        let syncedPlays = try await second.history("desktop", cursor: nil).items
+        precondition(syncedPlays.first?.track == song && syncedPlays.first?.completed == true && syncedPlays.first?.loopCount == 1)
+        let partial = try await second.liked("desktop")
+        precondition(partial == [song])
+        let daily = try await second.mixes("desktop", refresh: true)
+        let blocked = Entry(id: "skip", track: b, addedAt: nil, skipped: true)
+        let profile = Taste(likes: [a], history: [blocked] + syncedPlays)
+        let picks = profile.select([b,c,song], mood: .all, mixes: daily, excluding: [])
+        precondition(!picks.contains(b) && picks.contains(song) && picks.contains { $0.id == "mix" })
+        precondition(profile.select([a,b,c,song], mood: .discover, mixes: daily, excluding: []) == [c])
+        precondition(profile.select([a,b,c,song], mood: .calm, mixes: daily, excluding: [a.id, song.id]) == [c])
+        precondition(Taste(likes: [], history: []).select([c], mood: .all, mixes: daily, excluding: []).isEmpty)
+        do { _ = try await second.batch(.all, excluding: [], token: "desktop"); fatalError("Popular fallback") }
+        catch is ServiceError {}
+        print("PASS: two-session history fixture, repeats, skips, likes, mix refresh, empty and fallback wave")
+
     }
 }

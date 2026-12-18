@@ -20,13 +20,14 @@
 | --- | --- | --- |
 | **Windows** · 10/11 x64 (Rust + GPUI) | [0.2.0](https://github.com/Kotumbaa/vasyan/releases/tag/win-v0.2.0) | [**EXE**](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.2.0/vasyan-gpui.exe) · [ZIP](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.2.0/Vasyan-0.2.0-win-x64.zip) |
 | **Android** · 8.0+ (`arm64-v8a`, Rust core) | [0.4.0](https://github.com/Kotumbaa/vasyan/releases/tag/v0.4.0) | [**APK**](https://github.com/Kotumbaa/vasyan/releases/download/v0.4.0/app-debug.apk) |
+| **iPhone** · iOS 17+ (arm64) | [0.7.0 (8)](https://github.com/Kotumbaa/vasyan/releases/tag/ios-v0.7.0) | [**IPA без подписи**](https://github.com/Kotumbaa/vasyan/releases/download/ios-v0.7.0/Vasyan-0.7.0-unsigned.ipa) · [SHA-256](https://github.com/Kotumbaa/vasyan/releases/download/ios-v0.7.0/Vasyan-0.7.0-unsigned.ipa.sha256) |
 | **Mac с Apple Silicon** · macOS 13+ (архив) | [0.2.12 beta 1](https://github.com/Kotumbaa/vasyan/releases/tag/macos-v0.2.12-beta.1) | [**DMG**](https://github.com/Kotumbaa/vasyan/releases/download/macos-v0.2.12-beta.1/Vasyan-0.2.12-arm64.dmg) · [ZIP](https://github.com/Kotumbaa/vasyan/releases/download/macos-v0.2.12-beta.1/Vasyan-0.2.12-arm64.zip) |
 
 **На Android** открой скачанный APK на телефоне. Встроенная проверка обновлений сама уведомит о новых релизах на GitHub (также доступна в «Медиатека → Настройки»).
 
 **На Mac** открой DMG и перетащи Vasyan в «Программы». Бета подписана локально и не прошла нотаризацию Apple. [Проверки и ограничения беты](https://github.com/Kotumbaa/vasyan/releases/tag/macos-v0.2.12-beta.1).
 
-**На iPhone с iOS 17+** доступна [тестовая версия 0.6.0 с установкой через Xcode](liner-ios/README.md). В репозитории опубликованы исходники. Для установки нужен Mac и собственная подпись.
+**На iPhone** установи [тестовую версию](liner-ios/README.md) через Xcode или скачай IPA на компьютер и подпиши своим Apple Account. Установка прямо из Safari недоступна.
 
 ## Возможности
 

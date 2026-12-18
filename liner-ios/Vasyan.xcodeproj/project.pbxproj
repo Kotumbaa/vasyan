@@ -12,6 +12,8 @@
 		6586B39117A3ABA30CF162E4 /* Connect.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A9FA2E9DC2E4380B98C0FE0 /* Connect.swift */; };
 		1F5465DC50C626F9D633B9A5 /* Explore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C98DD356C1CDCA20D95FA92 /* Explore.swift */; };
 		E9A40BC9277494693440EB6F /* LibraryAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A19251CC020BFDF9EE3410A5 /* LibraryAPI.swift */; };
+		B8E71ABAF03D3BE3A859010A /* CatalogSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0EE0742DB4B8944FC4BC8F /* CatalogSearch.swift */; };
+		22B3A40283FBF16830F888C9 /* Discovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 093D6954BFF5AF0ADAE681F4 /* Discovery.swift */; };
 		97040538C7BD9EF7E612688A /* Offline.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2AB6A3F9159990FDDD46607 /* Offline.swift */; };
 		D37191E23791067FDABBF350 /* PlaybackQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD3258C2BCFE7E2E99162F58 /* PlaybackQueue.swift */; };
 		5FFB5DBA89E37C8D71DCA0AA /* Shelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD54FF93DD0174881F4FBA13 /* Shelf.swift */; };
@@ -36,6 +38,8 @@
 		0A9FA2E9DC2E4380B98C0FE0 /* Connect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Connect.swift; sourceTree = "<group>"; };
 		9C98DD356C1CDCA20D95FA92 /* Explore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Explore.swift; sourceTree = "<group>"; };
 		A19251CC020BFDF9EE3410A5 /* LibraryAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryAPI.swift; sourceTree = "<group>"; };
+		BE0EE0742DB4B8944FC4BC8F /* CatalogSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogSearch.swift; sourceTree = "<group>"; };
+		093D6954BFF5AF0ADAE681F4 /* Discovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Discovery.swift; sourceTree = "<group>"; };
 		E2AB6A3F9159990FDDD46607 /* Offline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Offline.swift; sourceTree = "<group>"; };
 		AD3258C2BCFE7E2E99162F58 /* PlaybackQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackQueue.swift; sourceTree = "<group>"; };
 		FD54FF93DD0174881F4FBA13 /* Shelf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shelf.swift; sourceTree = "<group>"; };
@@ -82,6 +86,8 @@
 				0A9FA2E9DC2E4380B98C0FE0 /* Connect.swift */,
 				9C98DD356C1CDCA20D95FA92 /* Explore.swift */,
 				A19251CC020BFDF9EE3410A5 /* LibraryAPI.swift */,
+				BE0EE0742DB4B8944FC4BC8F /* CatalogSearch.swift */,
+				093D6954BFF5AF0ADAE681F4 /* Discovery.swift */,
 				E2AB6A3F9159990FDDD46607 /* Offline.swift */,
 				AD3258C2BCFE7E2E99162F58 /* PlaybackQueue.swift */,
 				FD54FF93DD0174881F4FBA13 /* Shelf.swift */,
@@ -175,6 +181,8 @@
 				6586B39117A3ABA30CF162E4 /* Connect.swift in Sources */,
 				1F5465DC50C626F9D633B9A5 /* Explore.swift in Sources */,
 				E9A40BC9277494693440EB6F /* LibraryAPI.swift in Sources */,
+				B8E71ABAF03D3BE3A859010A /* CatalogSearch.swift in Sources */,
+				22B3A40283FBF16830F888C9 /* Discovery.swift in Sources */,
 				97040538C7BD9EF7E612688A /* Offline.swift in Sources */,
 				D37191E23791067FDABBF350 /* PlaybackQueue.swift in Sources */,
 				5FFB5DBA89E37C8D71DCA0AA /* Shelf.swift in Sources */,
@@ -201,7 +209,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -210,7 +218,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.6.0;
+				MARKETING_VERSION = 0.7.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.vasyan.ios.localplayer;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -224,7 +232,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -233,7 +241,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.6.0;
+				MARKETING_VERSION = 0.7.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.vasyan.ios.localplayer;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

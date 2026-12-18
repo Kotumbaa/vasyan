@@ -94,6 +94,10 @@ struct Library: View {
             await account.reload()
         }
         .onChange(of: phase) { if phase != .active { player.save() } }
+        .task(id: phase) {
+            guard phase == .active, account.discoveryLoaded else { return }
+            await account.refreshDiscovery()
+        }
         .alert("Vasyan", isPresented: Binding(get: { problem != nil && !expanded }, set: { shown in
             if !shown { account.problem = nil; offline.message = nil; player.waveProblem = nil }
         })) { Button("Понятно") {} } message: { Text(problem ?? "") }
@@ -170,22 +174,35 @@ struct Home: View {
     @EnvironmentObject var account: Account
     @EnvironmentObject var player: Player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ViewState private var mood = Mood.all
-    @ViewState private var mixes: [CollectionItem] = []
+    @AppStorage("wave.mood") private var mood = Mood.all
     @ViewState private var songs: [Track] = []
     @ViewState private var issue: String?
     @ViewState private var waiting = false
     @ViewState private var login = false
 
-    private func reload() async {
+    private var caption: String {
+        if account.uid == nil { return "Войди, чтобы слушать свою подборку" }
+        if !account.discoveryLoaded || account.busy { return "Загружаем твою музыку…" }
+        if account.taste.familiar.isEmpty, let issue = account.discoveryIssue { return issue }
+        return account.taste.caption
+    }
+
+    private var recent: [Track] {
+        var seen = Set<String>()
+        let history = account.listening.filter { $0.skipped != true }.map(\.track)
+        return Array(([player.playing ? player.track : nil].compactMap { $0 } + history + player.recent)
+            .filter { seen.insert($0.id).inserted }.prefix(18))
+    }
+
+    private func reload(force: Bool = false) async {
         issue = nil
         async let popular = Worker.live.popular()
         if account.uid != nil {
-            do { mixes = try await account.authorized(Worker.live.mixes) }
-            catch { if !Task.isCancelled { issue = error.localizedDescription } }
+            if force { await account.reload() }
+            await account.refreshDiscovery(force: force)
         }
         do { songs = try await popular }
-        catch { if !Task.isCancelled { issue = error.localizedDescription } }
+        catch { if !Task.isCancelled { issue = "Популярное сейчас недоступно." } }
     }
 
     private func start() {
@@ -195,7 +212,7 @@ struct Home: View {
         Task {
             defer { waiting = false }
             do {
-                let tracks = try await account.authorized { try await Worker.live.batch(mood, excluding: [], token: $0) }
+                let tracks = try await account.wave(mood, excluding: [])
                 guard !tracks.isEmpty else { account.problem = "Нет рекомендаций. Попробуй другое настроение."; return }
                 player.start(tracks, wave: mood)
             } catch { account.problem = error.localizedDescription }
@@ -207,7 +224,7 @@ struct Home: View {
             LazyVStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Моя волна").font(.system(.largeTitle, design: .rounded, weight: .bold)).tracking(-0.8)
-                    Text(account.uid == nil ? "Войди, чтобы слушать свою подборку" : "Музыка под твоё настроение")
+                    Text(caption)
                         .font(.subheadline)
                     Spacer(minLength: 36)
                     HStack {
@@ -229,7 +246,7 @@ struct Home: View {
                                 }
                             }.frame(width: 56, height: 56).background(.white, in: Circle())
                         }.accessibilityLabel(player.mood == mood && player.playing ? "Пауза" : "Запустить волну")
-                    }.disabled(waiting)
+                    }.disabled(waiting || (account.uid != nil && !account.discoveryLoaded))
                 }.padding(22).foregroundStyle(.white).tint(mint).background {
                     if player.mood == mood && player.playing && !reduceMotion {
                         TimelineView(.animation(minimumInterval: 1.0 / 20)) { context in
@@ -237,13 +254,13 @@ struct Home: View {
                         }
                     } else { WaveArt() }
                 }.clipShape(RoundedRectangle(cornerRadius: 30)).padding(.bottom, 8)
-                CoverRail(name: "Недавно играло", songs: player.recent)
-                if let issue { Text(issue).foregroundStyle(.secondary) }
-                if !mixes.isEmpty {
+                CoverRail(name: "Недавно играло", songs: recent)
+                if let warning = account.discoveryIssue { Text(warning).font(.footnote).foregroundStyle(.secondary) }
+                if !account.mixes.isEmpty && !account.taste.familiar.isEmpty {
                     Text("Миксы дня").font(.title2.bold())
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(alignment: .top, spacing: 14) {
-                            ForEach(mixes) { mix in
+                            ForEach(account.mixes) { mix in
                                 NavigationLink { SongPage(title: mix.label, songs: mix.tracks ?? []) } label: {
                                     VStack(alignment: .leading) {
                                         Poster(item: mix, size: 144)
@@ -254,6 +271,8 @@ struct Home: View {
                         }
                     }
                 }
+                CoverRail(name: "Любимые треки", songs: account.favorites)
+                if let issue { Text(issue).foregroundStyle(.secondary) }
                 NavigationLink { SongPage(title: "Популярное", songs: songs) } label: {
                     HStack(spacing: 8) {
                         Text("Популярное").font(.title2.bold())
@@ -265,7 +284,7 @@ struct Home: View {
             }.padding(18)
         }.background(canvas).navigationTitle("").navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $login) { AccountPage() }
-            .task { if songs.isEmpty { await reload() } }.refreshable { await reload() }
+            .task { if songs.isEmpty || (account.uid != nil && !account.discoveryLoaded) { await reload() } }.refreshable { await reload(force: true) }
     }
 }
 
@@ -284,7 +303,21 @@ struct Search: View {
             }
         }.buttonStyle(.plain).padding(.top, 8)
     }
-    @AppStorage("catalog.spotify") private var spotify = false
+    @AppStorage("catalog.source") private var source = CatalogSource.initial
+    @ViewState private var preview: [Track] = []
+    @ViewState private var previewQuery = ""
+    private var query: String { input.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var permalink: Bool { SoundCloud.path(query) != nil }
+    private var saved: [Track] {
+        guard !query.isEmpty, !query.contains("://") else { return [] }
+        let words = query.split(whereSeparator: { $0.isWhitespace })
+        var seen = Set<String>()
+        return (offline.items.map(\.track) + account.favorites + account.listening.map(\.track)).filter { song in
+            seen.insert(song.id).inserted && words.allSatisfy {
+                (song.title + " " + song.artist).localizedStandardContains(String($0))
+            }
+        }
+    }
     @ViewState private var songs: [Track] = []
     @ViewState private var groups: [CollectionItem] = []
     @ViewState private var status = ""
@@ -292,13 +325,13 @@ struct Search: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
-                Picker("Источник", selection: $spotify) {
-                    Text("YouTube").tag(false)
-                    Text("Spotify").tag(true)
-                }.pickerStyle(.segmented)
+                Picker("Источник", selection: $source) {
+                    ForEach(CatalogSource.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented).disabled(permalink)
+                    .onChange(of: source) { kind = source == .soundCloud ? .track : .all }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack {
-                        ForEach(Kind.allCases, id: \.self) { k in
+                        ForEach(source == .soundCloud || permalink ? [Kind.track] : Kind.allCases, id: \.self) { k in
                             Button(k.label) { kind = k }.font(.subheadline.bold()).padding(10)
                                 .foregroundStyle(kind == k ? canvas : Color.primary)
                                 .background(kind == k ? accent : Color.primary.opacity(0.08), in: Capsule())
@@ -319,18 +352,14 @@ struct Search: View {
                 } else if let id = PlaylistLink.id(input) {
                     NavigationLink("Открыть плейлист") { Detail(id: id, kind: .playlist) }
                 } else {
-                    if kind == .track || kind == .all {
-                        let saved = offline.items.map(\.track).filter {
-                            $0.title.localizedStandardContains(input) || $0.artist.localizedStandardContains(input)
-                        }
-                        if !saved.isEmpty {
-                            Text("На iPhone").font(.title3.bold())
-                            SongRows(songs: saved, limit: 5)
-                            Text(spotify ? "Spotify" : "YouTube").font(.title3.bold())
-                        }
+                    if (kind == .track || kind == .all) && !saved.isEmpty {
+                        Text("В медиатеке и истории").font(.title3.bold())
+                        SongRows(songs: saved, limit: 5)
                     }
                     if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
-                    if kind == .all {
+                    if permalink || source == .soundCloud {
+                        SongRows(songs: songs)
+                    } else if kind == .all {
                         if !songs.isEmpty {
                             sectionLink(.track)
                             SongRows(songs: songs, limit: 5)
@@ -352,29 +381,25 @@ struct Search: View {
             .searchable(text: $input, placement: .navigationBarDrawer(displayMode: .always),
                         prompt: "Песня, артист или ссылка")
             .autocorrectionDisabled().onSubmit(of: .search) { retry += 1 }
-            .task(id: "\(kind.rawValue)/\(spotify)/\(retry)/\(input)") {
+            .task(id: "\(kind.rawValue)/\(source.rawValue)/\(retry)/\(input)") {
                 songs = []; groups = []; mixed = []
                 let q = input.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !q.isEmpty, PlaylistLink.id(q) == nil else { status = ""; return }
-                guard !q.contains("://") else { status = "Нужна публичная ссылка на плейлист Spotify или YouTube."; return }
+                guard !q.contains("://") || permalink else { status = "Вставь ссылку на трек SoundCloud или плейлист Spotify или YouTube."; return }
                 status = "Ищем…"
                 do {
                     try await Task.sleep(for: .milliseconds(380))
-                    if kind == .all {
-                        let hits: [SearchHit] = try await Worker.live.catalog(q, kind: .all, spotify: spotify)
-                        try Task.checkCancellation()
-                        songs = hits.compactMap(\.song)
-                        mixed = hits.filter { $0.item != nil }
-                    } else if kind == .track {
-                        let found: [Track] = try await Worker.live.catalog(q, kind: kind, spotify: spotify)
-                        try Task.checkCancellation()
-                        songs = found
-                    } else {
-                        let found: [CollectionItem] = try await Worker.live.catalog(q, kind: kind, spotify: spotify)
-                        try Task.checkCancellation()
-                        groups = found
-                    }
-                    status = groups.isEmpty && songs.isEmpty && mixed.isEmpty ? "Ничего не найдено" : ""
+                    let category: Kind = source == .soundCloud || permalink ? .track : kind
+                    let result = try await Worker.live.results(q, kind: category, source: source)
+                    try Task.checkCancellation()
+                    let key = source.rawValue + "/" + q
+                    if category == .all { preview = result.songs; previewQuery = key }
+                    songs = category == .track && previewQuery == key
+                        ? CatalogResults.merge([result.songs, preview], query: q) : result.songs
+                    mixed = result.hits
+                    groups = mixed.compactMap(\.item)
+                    status = groups.isEmpty && songs.isEmpty && saved.isEmpty ? "Ничего не найдено" : ""
+                    if !result.unavailable.isEmpty { status = "Нет ответа от " + result.unavailable.joined(separator: ", ") }
                 } catch { if !Task.isCancelled { status = error.localizedDescription } }
             }
     }
