@@ -398,11 +398,9 @@ pub fn format_duration(ms: u64) -> String {
     format!("{min}:{sec:02}")
 }
 
-#[derive(Debug, Clone)]
-pub struct LyricLine {
-    pub time_ms: Option<u64>,
-    pub text: String,
-}
+#[path = "lyrics.rs"]
+mod lyrics;
+pub use lyrics::{LyricLine, LyricWord, parse_lyrics_lines};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -423,62 +421,6 @@ pub struct LyricsCandidate {
 #[serde(rename_all = "camelCase")]
 pub struct LyricsSearchResponse {
     pub candidate: Option<LyricsCandidate>,
-}
-
-fn parse_lrc_timestamp_ms(tag: &str) -> Option<u64> {
-    let (m_str, rest) = tag.split_once(':')?;
-    let mins: u64 = m_str.trim().parse().ok()?;
-    let (secs, frac_ms) = if let Some((s_str, f_str)) = rest.split_once('.') {
-        let s: u64 = s_str.trim().parse().ok()?;
-        let digits: String = f_str.chars().take(3).collect();
-        let ms = match digits.len() {
-            0 => 0,
-            1 => digits.parse::<u64>().ok()? * 100,
-            2 => digits.parse::<u64>().ok()? * 10,
-            _ => digits.parse::<u64>().ok()?,
-        };
-        (s, ms)
-    } else {
-        (rest.trim().parse::<u64>().ok()?, 0)
-    };
-    Some(mins * 60_000 + secs * 1_000 + frac_ms)
-}
-
-pub fn parse_lyrics_lines(format: &str, content: &str) -> Vec<LyricLine> {
-    let mut lines = Vec::new();
-    let is_lrc = format.eq_ignore_ascii_case("lrc");
-
-    for raw in content.lines() {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if is_lrc && trimmed.starts_with('[') {
-            if let Some(end_idx) = trimmed.find(']') {
-                let tag = &trimmed[1..end_idx];
-                if let Some(ms) = parse_lrc_timestamp_ms(tag) {
-                    let body = trimmed[end_idx + 1..].trim();
-                    if !body.is_empty() {
-                        lines.push(LyricLine {
-                            time_ms: Some(ms),
-                            text: body.to_string(),
-                        });
-                    }
-                    continue;
-                }
-                // Skip non-timestamp LRC metadata tags like [ti:...], [ar:...]
-                if tag.contains(':') {
-                    continue;
-                }
-            }
-        }
-        lines.push(LyricLine {
-            time_ms: None,
-            text: trimmed.to_string(),
-        });
-    }
-
-    lines
 }
 
 #[cfg(test)]

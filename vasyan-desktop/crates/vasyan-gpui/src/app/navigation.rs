@@ -94,6 +94,7 @@ impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self
         self.now_playing_open = !self.now_playing_open;
         if self.now_playing_open {
             self.load_lyrics_for_current(cx);
+            self.recenter_lyrics();
         }
         self.wake_ticker();
         cx.notify();

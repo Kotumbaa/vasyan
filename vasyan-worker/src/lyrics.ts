@@ -1,3 +1,4 @@
+import { detectTrackVariantTags } from "./recordings";
 import { fetchYouTubeTrackMeta } from "./catalog";
 import { baseHeaders, errorResponse, jsonResponse, safeDecodeURIComponent } from "./http";
 import type {
@@ -26,11 +27,19 @@ const LRCLIB_USER_AGENT = "Liner-Worker/1.0";
 const REQUEST_TIMEOUT_MS = 10_000;
 
 function normalizeText(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[()[\]\-–—_"'!?.,:;/\\|#]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  return value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+function namesMatch(a: string, b: string): boolean {
+  const x = normalizeText(a);
+  const y = normalizeText(b);
+  return !!x && !!y && (` ${x} `.includes(` ${y} `) || ` ${y} `.includes(` ${x} `));
+}
+
+function sameRecording(record: LrclibRecord, title: string, artist: string): boolean {
+  const name = record.trackName ?? "";
+  return namesMatch(name, title) && namesMatch(record.artistName ?? "", artist)
+    && detectTrackVariantTags(name) === detectTrackVariantTags(title);
 }
 
 function buildQuality(
@@ -65,8 +74,8 @@ function buildQuality(
     if (diff <= 3000) {
       match = Math.min(1, match + 0.05);
       reasons.push("duration_exact");
-    } else if (diff > 15_000) {
-      match = Math.max(0.3, match - 0.25);
+    } else if (diff > 5_000) {
+      match = Math.max(0, match - Math.min(0.8, diff / 15_000));
       reasons.push("duration_mismatch");
     }
   }
@@ -94,7 +103,11 @@ function toCandidate(
   queryArtist: string,
   queryDurationMs?: number | null,
 ): LyricsCandidate | null {
-  const synced = record.syncedLyrics?.trim();
+  if (!sameRecording(record, queryTitle, queryArtist)) return null;
+  const delta = queryDurationMs && record.duration
+    ? Math.abs(queryDurationMs - record.duration * 1000) : 0;
+  // Do not drive the playback cursor with timestamps from a different cut.
+  const synced = delta <= 8_000 ? record.syncedLyrics?.trim() : undefined;
   const plain = record.plainLyrics?.trim();
   if (!synced && !plain) return null;
 
@@ -155,14 +168,18 @@ async function lookupLrclib(
     params.set("duration", String(Math.round(durationMs / 1000)));
   }
 
+  let fallback: LyricsCandidate | null = null;
   try {
     const exact = await fetchLrclibJson<LrclibRecord>(`/get?${params.toString()}`);
-    if (exact.data) {
+    if (exact.data && sameRecording(exact.data, title, artist)) {
       if (exact.data.instrumental) {
         return { candidate: null, instrumental: true };
       }
       const candidate = toCandidate(exact.data, title, artist, durationMs);
-      if (candidate) return { candidate, instrumental: false };
+      if (candidate?.lyrics.format === "lrc" && !candidate.quality.reasons?.includes("duration_mismatch")) {
+        return { candidate, instrumental: false };
+      }
+      fallback = candidate;
     }
   } catch {
     // Fall through to search endpoint
@@ -172,31 +189,20 @@ async function lookupLrclib(
     track_name: title,
     artist_name: artist,
   });
-  const search = await fetchLrclibJson<LrclibRecord[]>(
-    `/search?${searchParams.toString()}`,
-  );
-  const records = Array.isArray(search.data) ? search.data : [];
-  if (records.length === 0) {
-    return { candidate: null, instrumental: false };
+  try {
+    const search = await fetchLrclibJson<LrclibRecord[]>(`/search?${searchParams.toString()}`);
+    const records = Array.isArray(search.data) ? search.data : [];
+    let best = fallback;
+    for (const record of records) {
+      const candidate = toCandidate(record, title, artist, durationMs);
+      if (candidate && (!best || candidate.quality.total > best.quality.total)) best = candidate;
+    }
+    const instrumental = !best && records.some(rec => rec.instrumental && sameRecording(rec, title, artist));
+    return { candidate: best, instrumental };
+  } catch (error) {
+    if (fallback) return { candidate: fallback, instrumental: false };
+    throw error;
   }
-
-  const candidates = records
-    .map((rec) => ({
-      rec,
-      candidate: toCandidate(rec, title, artist, durationMs),
-    }))
-    .filter(
-      (entry): entry is { rec: LrclibRecord; candidate: LyricsCandidate } =>
-        entry.candidate !== null,
-    )
-    .sort((a, b) => b.candidate.quality.total - a.candidate.quality.total);
-
-  if (candidates.length > 0) {
-    return { candidate: candidates[0]!.candidate, instrumental: false };
-  }
-
-  const instrumental = records.some((rec) => rec.instrumental === true);
-  return { candidate: null, instrumental };
 }
 
 async function resolveTrackMetadata(

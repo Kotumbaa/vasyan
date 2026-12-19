@@ -12,19 +12,47 @@ use gpui::{
     point, prelude::*, px,
 };
 
+fn lyric_clock(app: &VasyanApp) -> i128 {
+    vasyan_core::models::LyricLine::clock(app.position_ms, app.lyrics_offset_ms())
+}
+
 pub fn active_lyric_index(app: &VasyanApp) -> Option<usize> {
-    let pos = app.position_ms;
-    let mut active = None;
-    for (idx, line) in app.lyrics_lines.iter().enumerate() {
-        if let Some(ms) = line.time_ms {
-            if ms <= pos + 180 {
-                active = Some(idx);
-            } else {
-                break;
-            }
-        }
-    }
-    active
+    let clock = lyric_clock(app);
+    app.lyrics_lines.iter().rposition(|line| {
+        line.time_ms.is_some_and(|ms| i128::from(ms) <= clock)
+    })
+}
+
+fn offset_controls(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
+    let offset = app.lyrics_offset_ms();
+    let value = if offset == 0 { "0 мс".to_string() } else { format!("{offset:+} мс") };
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_sm()
+        .text_color(theme::text_secondary())
+        .child("Сдвиг текста")
+        .children([("lyrics-later", "−250", -250), ("lyrics-reset", value.as_str(), 0),
+                   ("lyrics-earlier", "+250", 250)].into_iter().map(|(id, label, delta)| {
+            let key = motion::hover_key(id);
+            let hover = app.hover_val(key);
+            div()
+                .id(id)
+                .cursor_pointer()
+                .rounded_xl()
+                .px_3()
+                .py_1()
+                .bg(theme::hex_alpha(0xFFFFFF, 0.06 + 0.10 * hover))
+                .on_hover(cx.listener(move |this, hovered, window, cx| {
+                    this.set_hover(key, *hovered, window, cx);
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.adjust_lyrics_offset(delta, cx);
+                }))
+                .child(label.to_owned())
+        }))
+        .into_any_element()
 }
 
 pub fn render(
@@ -52,6 +80,9 @@ pub fn render(
     let is_liked = app.liked_ids.contains(&track.id);
     let track_id = track.id.clone();
     let active_idx = active_lyric_index(app);
+    let synced = app.lyrics_lines.iter().any(|line| line.time_ms.is_some());
+    let offset = app.lyrics_offset_ms();
+    let clock = lyric_clock(app);
     let prev_active_idx = app.prev_active_lyric;
     let track_gen = app.track_anim_gen;
     let lyric_gen = app.lyric_anim_gen;
@@ -333,6 +364,7 @@ pub fn render(
                         .flex()
                         .flex_col()
                         .gap_3()
+                        .when(synced, |el| el.child(offset_controls(app, cx)))
                         .child(
                             smooth_scroll_container(
                                 "lyrics-scroll",
@@ -390,20 +422,29 @@ pub fn render(
                                 )
                                 .children(app.lyrics_lines.iter().enumerate().map(|(idx, line)| {
                                     let is_active = active_idx == Some(idx);
-                                    let is_past = active_idx.map(|a| idx < a).unwrap_or(false);
+                                    let neighbor = active_idx.is_some_and(|a| idx.abs_diff(a) == 1);
                                     let is_prev_active =
                                         !is_active && prev_active_idx == Some(idx);
-                                    let target_ms = line.time_ms;
+                                    let target_ms = line.seek_ms(offset);
                                     let lhk = motion::hover_key_indexed("lyric-line", idx);
                                     let lh = app.hover_val(lhk);
 
-                                    let color = if is_active {
+                                    let color = if is_active || !synced {
                                         theme::text_primary()
-                                    } else if is_past {
-                                        theme::text_secondary().opacity(0.45 + 0.35 * lh)
+                                    } else if neighbor || active_idx.is_none() {
+                                        theme::text_secondary().opacity(0.78 + 0.22 * lh)
                                     } else {
-                                        theme::text_secondary().opacity(0.70 + 0.28 * lh)
+                                        theme::text_secondary().opacity(0.50 + 0.40 * lh)
                                     };
+                                    let mut text = gpui::StyledText::new(line.text.clone());
+                                    if is_active {
+                                        if let Some(range) = line.active_word(clock) {
+                                            text = text.with_highlights([(range, gpui::HighlightStyle {
+                                                background_color: Some(accent.opacity(0.40)),
+                                                ..Default::default()
+                                            })]);
+                                        }
+                                    }
 
                                     let row = div()
                                         .id(SharedString::from(format!("lyric-{idx}")))
@@ -425,14 +466,15 @@ pub fn render(
                                                     this.seek_to(ms, cx);
                                                 }))
                                         })
-                                        .text_xl()
+                                        .flex_shrink_0()
+                                        .text_size(px(if is_active { 24.0 } else { 20.0 }))
                                         .font_weight(if is_active {
                                             gpui::FontWeight::BOLD
                                         } else {
                                             gpui::FontWeight::MEDIUM
                                         })
                                         .text_color(color)
-                                        .child(line.text.clone());
+                                        .child(text);
 
                                     if is_active {
                                         if reduced {

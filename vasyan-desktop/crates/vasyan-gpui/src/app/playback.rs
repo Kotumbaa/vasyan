@@ -60,6 +60,7 @@ impl VasyanApp {
         self.dragging_seek = false;
         self.duration_ms = track.duration_ms;
         self.active_stream = None;
+        self.lyrics_request_gen = self.lyrics_request_gen.wrapping_add(1);
         self.lyrics_track_id = None;
         self.lyrics_lines.clear();
         self.lyrics_loading = false;
@@ -116,10 +117,15 @@ impl VasyanApp {
                     Ok(()) => {
                         app.set_playback_state(true, false);
                         app.current_norm_gain = outcome.norm_gain;
-                        app.duration_ms = outcome.duration_ms;
+                        if outcome.duration_ms > 0 {
+                            app.duration_ms = outcome.duration_ms;
+                        }
                         app.stream_source_label = outcome.source_label;
                         app.last_startup_ms = Some(outcome.startup_ms);
                         app.active_stream = outcome.active_stream;
+                        if app.now_playing_open {
+                            app.load_lyrics_for_current(cx);
+                        }
                         if let Some((pending_epoch, target_ms)) = app.lan_pending_seek.take() {
                             if pending_epoch == outcome.epoch && target_ms > 0 {
                                 app.seek_to(target_ms, cx);
@@ -140,11 +146,58 @@ impl VasyanApp {
         .detach();
     }
 
+    pub fn lyrics_offset_ms(&self) -> i32 {
+        self.current_track().and_then(|t| self.lyrics_offsets.get(&t.id)).copied().unwrap_or(0)
+    }
+
+    pub fn recenter_lyrics(&mut self) {
+        self.lyric_anim_gen = self.lyric_anim_gen.wrapping_add(1);
+        self.last_scrolled_lyric = None;
+        self.prev_active_lyric = None;
+        self.lyrics_scroll.resume_following();
+        if self.now_playing_open
+            && crate::views::now_playing::active_lyric_index(self).is_none()
+            && self.lyrics_lines.iter().any(|line| line.time_ms.is_some())
+        {
+            self.lyrics_scroll.reset();
+        }
+    }
+
+    pub fn adjust_lyrics_offset(&mut self, delta_ms: i32, cx: &mut Context<Self>) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static REVISION: AtomicU64 = AtomicU64::new(0);
+        let Some(id) = self.current_track().map(|track| track.id.clone()) else { return };
+        let old = self.lyrics_offset_ms();
+        let new = if delta_ms == 0 { 0 } else { (old + delta_ms).clamp(-60_000, 60_000) };
+        if new == old { return; }
+        if new == 0 {
+            self.lyrics_offsets.remove(&id);
+        } else {
+            self.lyrics_offsets.insert(id, new);
+        }
+        let revision = REVISION.fetch_add(1, Ordering::Relaxed) + 1;
+        let offsets = self.lyrics_offsets.clone();
+        runtime::tokio_runtime().spawn_blocking(move || {
+            if let Err(e) = storage::save_lyrics_offsets(revision, &offsets) {
+                logger::log("lyrics", format!("Cannot save offsets: {e}"));
+            }
+        });
+        self.recenter_lyrics();
+        cx.notify();
+    }
+
     pub fn load_lyrics_for_current(&mut self, cx: &mut Context<Self>) {
-        let Some(track) = self.current_track().cloned() else {
+        let Some(mut track) = self.current_track().cloned() else {
             return;
         };
+        // The display duration may include the longer catalog estimate.
+        if let Some(duration) = self.active_stream.as_ref()
+            .map(|source| source.duration_ms()).filter(|ms| *ms > 0)
+        {
+            track.duration_ms = duration;
+        }
         if self.lyrics_track_id.as_deref() == Some(track.id.as_str())
+            && self.lyrics_duration_ms.abs_diff(track.duration_ms) <= 500
             && (!self.lyrics_lines.is_empty()
                 || self.lyrics_loading
                 || self.lyrics_error.is_some())
@@ -152,6 +205,9 @@ impl VasyanApp {
             return;
         }
         let track_id = track.id.clone();
+        self.lyrics_request_gen = self.lyrics_request_gen.wrapping_add(1);
+        let generation = self.lyrics_request_gen;
+        self.lyrics_duration_ms = track.duration_ms;
         self.lyrics_track_id = Some(track_id.clone());
         self.lyrics_lines.clear();
         self.lyrics_loading = true;
@@ -163,7 +219,8 @@ impl VasyanApp {
         cx.spawn(async move |this, cx| {
             let res = runtime::run_tokio(async move { api.search_lyrics(&track).await }).await;
             let _ = this.update(cx, |app, cx| {
-                if app.lyrics_track_id.as_deref() != Some(track_id.as_str()) {
+                if app.lyrics_request_gen != generation
+                    || app.lyrics_track_id.as_deref() != Some(track_id.as_str()) {
                     return;
                 }
                 app.lyrics_loading = false;
@@ -171,6 +228,7 @@ impl VasyanApp {
                     Ok(lines) => app.lyrics_lines = lines,
                     Err(e) => app.lyrics_error = Some(e),
                 }
+                app.recenter_lyrics();
                 app.wake_ticker();
                 cx.notify();
             });
@@ -184,6 +242,10 @@ impl VasyanApp {
         }
         if self.is_playing {
             self.audio.pause();
+            if !self.is_buffering {
+                self.position_ms = self.audio.position_ms();
+            }
+            self.recenter_lyrics();
             self.set_playback_state(false, self.is_buffering);
         } else {
             self.claim_local_slave();
@@ -198,6 +260,7 @@ impl VasyanApp {
     pub fn seek_to(&mut self, target_ms: u64, cx: &mut Context<Self>) {
         let clamped_ms = target_ms.min(self.duration_ms);
         self.position_ms = clamped_ms;
+        self.recenter_lyrics();
         if let Some(src) = self.active_stream.clone() {
             let was_playing = self.is_playing;
             let epoch = self.audio.next_epoch();

@@ -78,6 +78,10 @@ impl SmoothScroll {
             .unwrap_or(false)
     }
 
+    pub fn resume_following(&mut self) {
+        self.last_user_scroll = None;
+    }
+
     pub fn scroll_to_center_item(&mut self, ix: usize, reduced_motion: bool) {
         let viewport = self.handle.bounds();
         let viewport_h = f32::from(viewport.size.height);
@@ -89,6 +93,7 @@ impl SmoothScroll {
         };
 
         let cur_offset_y = f32::from(self.handle.offset().y);
+        // GPUI stores unscrolled child bounds. Applying offset again causes drift.
         let item_center_in_content = f32::from(item_bounds.center().y - viewport.top());
         let desired_center = viewport_h * 0.40;
 

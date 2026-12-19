@@ -186,6 +186,9 @@ pub struct VasyanApp {
     pub stream_source_label: String,
     pub loudness_map: HashMap<String, f32>,
 
+    pub lyrics_offsets: HashMap<String, i32>,
+    pub lyrics_request_gen: u64,
+    pub lyrics_duration_ms: u64,
     pub lyrics_track_id: Option<String>,
     pub lyrics_lines: Vec<LyricLine>,
     pub lyrics_loading: bool,
@@ -413,6 +416,9 @@ impl VasyanApp {
             yt_oauth_device: None,
             yt_oauth_error: None,
             yt_oauth_gen: 0,
+            lyrics_offsets: storage::load_lyrics_offsets(),
+            lyrics_request_gen: 0,
+            lyrics_duration_ms: 0,
             lyrics_track_id: None,
             lyrics_lines: Vec::new(),
             lyrics_loading: false,
@@ -660,8 +666,12 @@ impl VasyanApp {
         let wake = self.ticker_wake.clone();
         cx.spawn(async move |this, cx| {
             loop {
-                let Ok(playing) =
-                    this.read_with(cx, |app, _| app.is_playing && !app.is_buffering)
+                let Ok((playing, timed_words)) = this.read_with(cx, |app, _| {
+                    let timed_words = app.now_playing_open && !app.mini_player_mode
+                        && app.last_scrolled_lyric.and_then(|i| app.lyrics_lines.get(i))
+                            .is_some_and(|line| !line.words.is_empty());
+                    (app.is_playing && !app.is_buffering, timed_words)
+                })
                 else {
                     break;
                 };
@@ -670,7 +680,7 @@ impl VasyanApp {
                     let notify = wake.clone();
                     runtime::run_tokio(async move {
                         tokio::select! {
-                            _ = tokio::time::sleep(Duration::from_millis(120)) => {}
+                            _ = tokio::time::sleep(Duration::from_millis(if timed_words { 40 } else { 120 })) => {}
                             _ = notify.notified() => {}
                         }
                     })
@@ -691,23 +701,6 @@ impl VasyanApp {
                         if pos != app.position_ms {
                             app.position_ms = pos;
                             changed = true;
-                        }
-                        if app.now_playing_open {
-                            if let Some(ix) = now_playing::active_lyric_index(app) {
-                                if app.last_scrolled_lyric != Some(ix) {
-                                    app.prev_active_lyric = app.last_scrolled_lyric;
-                                    app.last_scrolled_lyric = Some(ix);
-                                    app.lyric_anim_gen = app.lyric_anim_gen.wrapping_add(1);
-                                    if !app
-                                        .lyrics_scroll
-                                        .user_scrolled_recently(Duration::from_millis(3500))
-                                    {
-                                        app.lyrics_scroll
-                                            .scroll_to_center_item(ix, app.reduced_motion);
-                                    }
-                                    changed = true;
-                                }
-                            }
                         }
                         if app.audio.take_finished() {
                             app.on_track_finished(cx);
@@ -906,6 +899,36 @@ impl Render for VasyanApp {
                 .child(drag_capture_layer)
                 .child(mini_player::render(self, cx))
                 .into_any_element();
+        }
+
+        // A paused seek, offset edit or late lyrics response also needs a fresh layout.
+        if self.now_playing_open && !self.lyrics_lines.is_empty() {
+            let active = now_playing::active_lyric_index(self);
+            if active != self.last_scrolled_lyric
+                && !self.lyrics_scroll.user_scrolled_recently(Duration::from_millis(3500))
+            {
+                self.prev_active_lyric = self.last_scrolled_lyric;
+                self.last_scrolled_lyric = active;
+                self.lyric_anim_gen = self.lyric_anim_gen.wrapping_add(1);
+                let generation = self.lyric_anim_gen;
+                let entity = cx.entity().downgrade();
+                // Wait for the new font size and wrapped line heights to be laid out.
+                window.on_next_frame(move |_, cx| {
+                    let _ = entity.update(cx, |app, cx| {
+                        if !app.now_playing_open || app.lyric_anim_gen != generation
+                            || app.lyrics_scroll.user_scrolled_recently(Duration::from_millis(3500))
+                        {
+                            return;
+                        }
+                        if let Some(ix) = active {
+                            app.lyrics_scroll.scroll_to_center_item(ix, app.reduced_motion);
+                        } else {
+                            app.lyrics_scroll.reset();
+                        }
+                        cx.notify();
+                    });
+                });
+            }
         }
 
         let blurred_bg = self.current_blurred_cover();

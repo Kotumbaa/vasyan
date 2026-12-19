@@ -313,3 +313,29 @@ pub fn save_loudness_map(map: &HashMap<String, f32>) {
         let _ = fs::write(path, json);
     }
 }
+
+pub fn load_lyrics_offsets() -> HashMap<String, i32> {
+    let path = app_data_dir().join("lyrics_offsets.json");
+    let mut offsets: HashMap<String, i32> = fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    offsets.retain(|_, ms| *ms != 0 && (-60_000..=60_000).contains(ms));
+    offsets
+}
+
+/// Run on the blocking pool. Serialize writes and reject out-of-order snapshots.
+pub fn save_lyrics_offsets(revision: u64, offsets: &HashMap<String, i32>) -> std::io::Result<()> {
+    static LAST_WRITE: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+    let mut latest = LAST_WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    if revision <= *latest {
+        return Ok(());
+    }
+    let dir = app_data_dir();
+    fs::create_dir_all(&dir)?;
+    let tmp = dir.join("lyrics_offsets.json.tmp");
+    fs::write(&tmp, serde_json::to_vec(offsets)?)?;
+    fs::rename(tmp, dir.join("lyrics_offsets.json"))?;
+    *latest = revision;
+    Ok(())
+}
