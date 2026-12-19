@@ -1,3 +1,4 @@
+import { dedupeResults, rankMergedResults } from "./recordings";
 import { errorResponse, jsonResponse, safeDecodeURIComponent } from "./http";
 import {
   getSpotifyAlbum,
@@ -692,163 +693,6 @@ async function searchRaw(
   return mapSearchResponse(body);
 }
 
-const VARIANT_MARKERS = [
-  "slowed",
-  "reverb",
-  "nightcore",
-  "sped up",
-  "speed up",
-  "speedup",
-  "remix",
-  "cover",
-  "karaoke",
-  "instrumental",
-  "live",
-  "acoustic",
-  "8d",
-  "mashup",
-  "bootleg",
-  "pitched",
-  "edit",
-  "flip",
-];
-
-function normalizeSearchText(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function matchesVariantMarker(text: string, marker: string): boolean {
-  const paddedText = ` ${normalizeSearchText(text)} `;
-  const paddedMarker = ` ${normalizeSearchText(marker)} `;
-  return paddedMarker.length > 2 && paddedText.includes(paddedMarker);
-}
-
-function detectTrackVariantTags(title: string, artists: string): string {
-  const combined = normalizeSearchText(`${title} ${artists}`);
-  const padded = ` ${combined} `;
-  const matched: string[] = [];
-  for (const marker of VARIANT_MARKERS) {
-    if (padded.includes(` ${marker} `)) {
-      matched.push(marker);
-    }
-  }
-  return matched.sort().join("|");
-}
-
-function trackDedupeKey(item: Extract<SearchResult, { type: "track" }>): string {
-  const normTitle = normalizeSearchText(item.title);
-  const normArtist = normalizeSearchText(item.artists.map((a) => a.name).join(" "));
-  const variants = detectTrackVariantTags(item.title, normArtist);
-  return `${normTitle}||${normArtist}||${variants}`;
-}
-
-function dedupeResults(items: SearchResult[]): SearchResult[] {
-  const seenIds = new Set<string>();
-  const seenTracks = new Map<string, number[]>();
-  const out: SearchResult[] = [];
-  for (const item of items) {
-    const idKey = `${item.type}:${item.id}`;
-    if (seenIds.has(idKey)) continue;
-
-    if (item.type === "track") {
-      const tKey = trackDedupeKey(item);
-      const durations = seenTracks.get(tKey);
-      const dur = item.durationMs || 0;
-      if (durations) {
-        // Keep distinct versions when duration differs by > 12 seconds (e.g. old vs new version).
-        const isDup =
-          dur === 0 ||
-          durations.some((existing) => existing === 0 || Math.abs(existing - dur) <= 12_000);
-        if (isDup) {
-          continue;
-        }
-        durations.push(dur);
-      } else {
-        seenTracks.set(tKey, [dur]);
-      }
-    }
-
-    seenIds.add(idKey);
-    out.push(item);
-  }
-  return out;
-}
-
-function tokenizeQuery(text: string): string[] {
-  return normalizeSearchText(text)
-    .split(" ")
-    .filter((t) => t.length >= 2 || /^\d+$/.test(t));
-}
-
-function scoreSearchItem(item: SearchResult, query: string): number {
-  const normQ = normalizeSearchText(query);
-  const qTokens = tokenizeQuery(query);
-  if (item.type !== "track") {
-    const label = normalizeSearchText(item.type === "artist" ? item.name : item.title);
-    let score = 0;
-    if (label === normQ) score += 60;
-    else if (label.includes(normQ)) score += 30;
-    return score;
-  }
-
-  const title = item.title;
-  const artists = item.artists.map((a) => a.name).join(" ");
-  const normTitle = normalizeSearchText(title);
-  const normArtists = normalizeSearchText(artists);
-  const combined = `${normTitle} ${normArtists}`;
-  const lowerQ = query.toLowerCase();
-  let score = 0;
-
-  // Prefer matches containing all query tokens (artist + title).
-  if (qTokens.length > 0) {
-    let matched = 0;
-    for (const token of qTokens) {
-      if (combined.includes(token)) {
-        matched++;
-      }
-    }
-    score += Math.round((matched / qTokens.length) * 60);
-    if (matched === qTokens.length) score += 20;
-    if (matched === 0) score -= 30;
-  }
-
-  if (normTitle === normQ) score += 30;
-  else if (normTitle && normQ.includes(normTitle)) score += 12;
-
-  if (normArtists && normQ.includes(normArtists)) score += 18;
-
-  // Penalize unwanted variants (cover/remix/slowed/live/etc.) unless asked for as standalone words.
-  for (const marker of VARIANT_MARKERS) {
-    const inTrack = matchesVariantMarker(combined, marker);
-    const inQuery = matchesVariantMarker(lowerQ, marker);
-    if (inTrack && !inQuery) {
-      score -= 45;
-    }
-  }
-
-  // Slight preference for native YouTube Music/Spotify catalog entries on exact ties.
-  if (item.id.startsWith("sc:")) score -= 2;
-  return score;
-}
-
-function rankMergedResults(items: SearchResult[], query: string): SearchResult[] {
-  const nonTracks: SearchResult[] = [];
-  const tracks: { item: SearchResult; score: number; idx: number }[] = [];
-  items.forEach((item, idx) => {
-    if (item.type === "track") {
-      tracks.push({ item, score: scoreSearchItem(item, query), idx });
-    } else {
-      nonTracks.push(item);
-    }
-  });
-  tracks.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx));
-  return [...nonTracks, ...tracks.map((t) => t.item)];
-}
-
 function extractYouTubeVideoId(rawUrl: string): string | null {
   try {
     const normalized = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
@@ -861,7 +705,7 @@ function extractYouTubeVideoId(rawUrl: string): string | null {
     if (host === "youtube.com") {
       const v = u.searchParams.get("v") ?? "";
       if (/^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
-      const m = u.pathname.match(/^\/(?:shorts|embed|live)\/([a-zA-Z0-9_-]{11})/);
+      const m = u.pathname.match(/^\/(?:shorts|embed|live)\/([a-zA-Z0-9_-]{11})(?:\/|$)/);
       if (m?.[1]) return m[1];
     }
   } catch {
@@ -889,7 +733,7 @@ function isSpotifyUrl(rawUrl: string): boolean {
   try {
     const normalized = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
     const host = new URL(normalized).hostname.toLowerCase();
-    return host === "open.spotify.com";
+    return host === "open.spotify.com" || host === "spotify.link";
   } catch {
     return false;
   }
@@ -945,7 +789,7 @@ async function resolveDirectSearchUrl(
 
   if (isSpotifyUrl(rawQuery)) {
     try {
-      const imported = await importSpotifyEntity(rawQuery);
+      const imported = await importSpotifyEntity(/^https?:\/\//i.test(rawQuery) ? rawQuery : `https://${rawQuery}`);
       if (imported.tracks.length === 0) {
         return errorResponse(
           404,
@@ -956,7 +800,7 @@ async function resolveDirectSearchUrl(
       }
       const items: SearchResult[] = imported.tracks.slice(0, 20).map((t, idx) => ({
         type: "track",
-        id: `sp:import:${idx}:${normalizeSearchText(`${t.artist} ${t.title}`).slice(0, 32)}`,
+        id: t.spotifyId ? `sp:${t.spotifyId}` : `sp:import:${imported.entityId}:${idx}`,
         title: t.title,
         artists: [{ id: "unknown", name: t.artist }],
         album: null,
@@ -1114,9 +958,10 @@ async function handleCatalogSearch(reqCtx: RequestContext): Promise<Response> {
   const source = (reqCtx.url.searchParams.get("source")?.trim() ?? "").toLowerCase();
 
   // Direct URL support (SoundCloud, YouTube, Spotify) — returns exact item or explicit error without substitution.
-  if (!source) {
-    const directRes = await resolveDirectSearchUrl(reqCtx, query);
-    if (directRes) return directRes;
+  const directRes = await resolveDirectSearchUrl(reqCtx, query);
+  if (directRes) return directRes;
+  if (/^(?:https?:\/\/)?(?:(?:www|music|m)\.)?(?:youtube\.com|youtu\.be)\//i.test(query)) {
+    return errorResponse(404, "В ссылке нет корректного ID трека YouTube.", reqCtx.requestId, "TRACK_UNAVAILABLE");
   }
 
   if (source === "soundcloud") {

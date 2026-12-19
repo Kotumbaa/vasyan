@@ -1,6 +1,7 @@
 type JsonRecord = Record<string, unknown>;
 
 export interface ImportedSpotifyTrack {
+  spotifyId?: string;
   title: string;
   artist: string;
   durationMs: number;
@@ -288,6 +289,7 @@ async function fetchPlaylistViaPathfinder(
         .filter(Boolean);
       const dur = recordAt(data, "trackDuration")?.totalMilliseconds;
       tracks.push({
+        spotifyId: spotifyTrackId(data),
         title,
         artist: artists.join(", "),
         durationMs: typeof dur === "number" ? dur : 0,
@@ -300,6 +302,14 @@ async function fetchPlaylistViaPathfinder(
   }
 
   return tracks;
+}
+
+function spotifyTrackId(item: JsonRecord | null | undefined): string | undefined {
+  for (const value of [item?.uri, item?.id]) {
+    const id = typeof value === "string" && /^(?:spotify:track:)?([a-zA-Z0-9]{22})$/.exec(value);
+    if (id) return id[1];
+  }
+  return undefined;
 }
 
 async function fetchViaEmbed(
@@ -336,8 +346,15 @@ async function fetchViaEmbed(
     (typeof entityRec.name === "string" && entityRec.name.trim()) ||
     "Spotify Import";
 
+  if (entityType === "track") {
+    const actualId = spotifyTrackId(entityRec);
+    if ((actualId && actualId !== entityId) || title === "Spotify Import") {
+      throw new Error("Spotify track unavailable.");
+    }
+  }
+
   const tracks: ImportedSpotifyTrack[] = [];
-  for (const rawItem of asArray(entityRec.trackList)) {
+  for (const rawItem of entityType === "track" ? [] : asArray(entityRec.trackList)) {
     const item = asRecord(rawItem);
     const tTitle = typeof item?.title === "string" ? item.title.trim() : "";
     if (!tTitle) continue;
@@ -346,7 +363,7 @@ async function fetchViaEmbed(
         ? item.subtitle.replace(/\u00A0/g, " ").trim()
         : "";
     const durationMs = typeof item?.duration === "number" ? item.duration : 0;
-    tracks.push({ title: tTitle, artist: tArtist, durationMs });
+    tracks.push({ spotifyId: spotifyTrackId(item), title: tTitle, artist: tArtist, durationMs });
   }
 
   if (tracks.length === 0 && entityType === "track" && title) {
@@ -355,7 +372,7 @@ async function fetchViaEmbed(
         ? entityRec.subtitle.replace(/\u00A0/g, " ").trim()
         : "";
     const durationMs = typeof entityRec.duration === "number" ? entityRec.duration : 0;
-    tracks.push({ title, artist: tArtist, durationMs });
+    tracks.push({ spotifyId: entityId, title, artist: tArtist, durationMs });
   }
 
   return { title, tracks };
@@ -363,7 +380,7 @@ async function fetchViaEmbed(
 
 export async function importSpotifyEntity(
   rawUrl: string,
-): Promise<ImportedSpotifyResult> {
+): Promise<ImportedSpotifyResult & { entityId: string }> {
   let targetUrl = rawUrl.trim();
   let parsedUrl: URL;
   try {
@@ -409,12 +426,13 @@ export async function importSpotifyEntity(
     ]);
     if (pathfinderTracks.length > embedResult.tracks.length) {
       return {
+        entityId,
         title: embedResult.title || "Spotify Playlist",
         tracks: pathfinderTracks,
       };
     }
-    return embedResult;
+    return { ...embedResult, entityId };
   }
 
-  return fetchViaEmbed(entityType, entityId);
+  return { ...await fetchViaEmbed(entityType, entityId), entityId };
 }

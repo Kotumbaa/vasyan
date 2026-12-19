@@ -47,3 +47,7 @@ liner-worker\
 - Выделены в собственный sub-router `handleRecommendationsRequest` (подключён в `index.ts`).
 - **Daily Mixes:** Workers AI (`@cf/baai/bge-small-en-v1.5` + k-means + `@cf/meta/llama-3.1-8b-instruct-fast`) + Last.fm теги и похожие треки + YouTube Music Radio; реранжирование кластеров, эмбеддинги и генерация названий выполняются параллельно через `Promise.all`.
 - **Моя волна (`POST/GET /v1/me/recommendations/wave`):** принимает `{ vibe?: "all" | "favorite" | "discover" | "energy" | "calm", excludeIds?: string[], limit?: number }` и использует гибрид **UCT/UCB1 + Thompson Sampling (Beta)** поверх `liked_tracks` (`LIMIT 200`) и `playback_history` (`LIMIT 200` — `completion_rate`, `completed`, `skipped`, `loop_count`): для каждого артиста считаются $(\alpha_a, \beta_a, n_a)$, коэффициент exploration $c$ зависит от вайба (`favorite = 0.25`, `all = 0.85`, `energy/calm = 1.15`, `discover = 2.0`), выбираются сиды (с резолвом `sp:`/`sc:` при нехватке YouTube-сидов) и ранжируются кандидаты перед разнесением по артистам (`spreadByArtist`).
+
+### Поиск записей (#9)
+
+Прямая ссылка имеет приоритет над фильтром источника. Для Spotify используем тот же `sp:<id>`, что и в каталоге. При отсутствии ID внутри сборника запасной ключ включает ID сборника и индекс. В `src/recordings.ts` запись без длительности уступает место первой измеренной версии. Другие версии с разницей более 12 секунд сохраняются. Локальные проверки с подменой ответов провайдеров — `node --test test/*.test.mjs` из `vasyan-worker` (Node 24).
