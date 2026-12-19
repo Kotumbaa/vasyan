@@ -6,7 +6,7 @@ import {
   readJsonObject,
   readOptionalString,
 } from "./http";
-import type { RequestContext, SubRouterHandler } from "./types";
+import type { Cover, RequestContext, SearchResult, SubRouterHandler } from "./types";
 
 interface CachedStream {
   url: string;
@@ -144,13 +144,204 @@ function tokenizeNormalized(text: string): string[] {
 }
 
 interface ScSearchTrack {
+  id?: number;
+  kind?: string;
   title?: string;
   duration?: number;
   full_duration?: number;
+  artwork_url?: string | null;
   policy?: string;
   streamable?: boolean;
-  user?: { username?: string };
+  user?: {
+    id?: number;
+    username?: string;
+    avatar_url?: string | null;
+  };
   media?: { transcodings?: ScTranscoding[] };
+}
+
+function upgradeSoundCloudArtwork(url: string | null | undefined): Cover | null {
+  if (!url || typeof url !== "string") return null;
+  const highRes = url.replace(/-large(\.[a-z0-9]+)(\?.*)?$/i, "-t500x500$1$2");
+  return {
+    url: highRes,
+    fallbackUrl: url,
+    width: 500,
+    height: 500,
+  };
+}
+
+function isSoundCloudTrackPlayable(item: ScSearchTrack): boolean {
+  if (item.policy === "BLOCK" || item.policy === "SNIP") return false;
+  if (item.streamable === false) return false;
+  if (
+    item.duration &&
+    item.full_duration &&
+    item.duration < item.full_duration - 5_000
+  ) {
+    return false;
+  }
+  const transcodings = item.media?.transcodings ?? [];
+  return transcodings.some(isPlayableTranscoding);
+}
+
+function mapSoundCloudTrackToSearchResult(item: ScSearchTrack): SearchResult | null {
+  if (typeof item.id !== "number" || !Number.isFinite(item.id)) return null;
+  const title = (item.title ?? "").trim();
+  if (!title) return null;
+  const artistName = (item.user?.username ?? "").trim() || "Unknown Artist";
+  const artistId =
+    typeof item.user?.id === "number" && Number.isFinite(item.user.id)
+      ? `sc:user:${item.user.id}`
+      : "unknown";
+  const durationMs = Math.max(0, Math.round(item.full_duration ?? item.duration ?? 0));
+  const cover =
+    upgradeSoundCloudArtwork(item.artwork_url) ??
+    upgradeSoundCloudArtwork(item.user?.avatar_url);
+
+  return {
+    type: "track",
+    id: `sc:${item.id}`,
+    title,
+    artists: [{ id: artistId, name: artistName }],
+    album: null,
+    durationMs,
+    cover,
+    explicit: null,
+    audioVariant: "soundcloud",
+  };
+}
+
+export async function searchSoundCloudCatalog(
+  query: string,
+  limit = 12,
+): Promise<SearchResult[]> {
+  const cleanQuery = query.trim();
+  if (!cleanQuery) return [];
+  const clientId = await getSoundCloudClientId();
+  if (!clientId) return [];
+
+  try {
+    const clampedLimit = Math.max(1, Math.min(limit, 25));
+    const searchUrl =
+      `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(cleanQuery)}` +
+      `&client_id=${encodeURIComponent(clientId)}&limit=${clampedLimit}`;
+    const res = await fetch(searchUrl, {
+      headers: { "User-Agent": BROWSER_UA, Accept: "application/json" },
+      signal: AbortSignal.timeout(SC_API_TIMEOUT_MS),
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { collection?: ScSearchTrack[] };
+    const results: SearchResult[] = [];
+    for (const item of data.collection ?? []) {
+      if (!isSoundCloudTrackPlayable(item)) continue;
+      const mapped = mapSoundCloudTrackToSearchResult(item);
+      if (mapped) results.push(mapped);
+    }
+    return results;
+  } catch {
+    return [];
+  }
+}
+
+export interface DirectUrlResolveResult {
+  items: SearchResult[];
+  unavailableReason?: string;
+}
+
+export async function resolveSoundCloudDirectUrl(
+  rawUrl: string,
+): Promise<DirectUrlResolveResult> {
+  let targetUrl = rawUrl.trim();
+  if (!/^https?:\/\//i.test(targetUrl)) {
+    targetUrl = `https://${targetUrl}`;
+  }
+
+  // Expand on.soundcloud.com short links before calling /resolve.
+  try {
+    const parsed = new URL(targetUrl);
+    if (parsed.hostname.toLowerCase() === "on.soundcloud.com") {
+      const redirectRes = await fetch(targetUrl, {
+        method: "GET",
+        redirect: "follow",
+        headers: { "User-Agent": BROWSER_UA },
+        signal: AbortSignal.timeout(SC_API_TIMEOUT_MS),
+      });
+      if (redirectRes.url && redirectRes.url.includes("soundcloud.com")) {
+        targetUrl = redirectRes.url.split("?")[0] ?? redirectRes.url;
+      }
+    }
+  } catch {
+    // Continue with original URL
+  }
+
+  const clientId = await getSoundCloudClientId();
+  if (!clientId) {
+    return {
+      items: [],
+      unavailableReason: "SoundCloud временно недоступен (не удалось получить client_id).",
+    };
+  }
+
+  try {
+    const resolveUrl =
+      `https://api-v2.soundcloud.com/resolve?url=${encodeURIComponent(targetUrl)}` +
+      `&client_id=${encodeURIComponent(clientId)}`;
+    const res = await fetch(resolveUrl, {
+      headers: { "User-Agent": BROWSER_UA, Accept: "application/json" },
+      signal: AbortSignal.timeout(SC_API_TIMEOUT_MS),
+    });
+    if (res.status === 404) {
+      return {
+        items: [],
+        unavailableReason: "Запись по этой ссылке на SoundCloud не найдена или скрыта автором.",
+      };
+    }
+    if (!res.ok) {
+      return {
+        items: [],
+        unavailableReason: `SoundCloud вернул ошибку HTTP ${res.status}.`,
+      };
+    }
+    const entity = (await res.json()) as ScSearchTrack & { tracks?: ScSearchTrack[] };
+    if (entity.kind === "track") {
+      if (!isSoundCloudTrackPlayable(entity)) {
+        return {
+          items: [],
+          unavailableReason:
+            "Эта запись на SoundCloud недоступна для воспроизведения (ограничена автором, регионом или подпиской Go+).",
+        };
+      }
+      const mapped = mapSoundCloudTrackToSearchResult(entity);
+      return mapped
+        ? { items: [mapped] }
+        : { items: [], unavailableReason: "Не удалось прочитать метаданные записи SoundCloud." };
+    }
+    if (entity.kind === "playlist" && Array.isArray(entity.tracks)) {
+      const items: SearchResult[] = [];
+      for (const t of entity.tracks) {
+        if (!isSoundCloudTrackPlayable(t)) continue;
+        const mapped = mapSoundCloudTrackToSearchResult(t);
+        if (mapped) items.push(mapped);
+      }
+      if (items.length === 0) {
+        return {
+          items: [],
+          unavailableReason: "В этом плейлисте SoundCloud нет доступных для воспроизведения треков.",
+        };
+      }
+      return { items };
+    }
+    return {
+      items: [],
+      unavailableReason: "Ссылка SoundCloud не указывает на трек или плейлист.",
+    };
+  } catch {
+    return {
+      items: [],
+      unavailableReason: "Не удалось открыть ссылку SoundCloud (таймаут или ошибка сети).",
+    };
+  }
 }
 
 function scoreSoundCloudCandidate(
@@ -391,8 +582,8 @@ async function resolveStreamForRelay(
   let resolved: CachedStream | null = null;
   if (scTrackId) {
     resolved = await resolveSoundCloudTrackById(scTrackId, diag);
-  }
-  if (!resolved) {
+    // For explicit SoundCloud track IDs (`sc:<id>`), never silently substitute a different upload.
+  } else {
     const query = [artist, title].filter(Boolean).join(" ").trim();
     if (query) {
       resolved = await resolveSoundCloudOnEdge(query, diag, title, artist, durationMs);

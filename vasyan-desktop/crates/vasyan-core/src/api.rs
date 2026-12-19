@@ -13,10 +13,117 @@ use serde_json::json;
 use std::error::Error as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, RwLock};
 
 pub const DEFAULT_API_BASE_URL: &str = "https://vasyan-worker.vasyan.workers.dev";
+const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetErrorKind {
+    Dns,
+    Tls,
+    Timeout,
+    Proxy,
+    Offline,
+}
+
+#[derive(Debug, Clone)]
+pub struct NetworkCheckResult {
+    pub name: String,
+    pub ok: bool,
+    pub latency_ms: u64,
+    pub detail: String,
+}
+
+fn collect_err_chain(err: &reqwest::Error) -> String {
+    let mut parts = vec![err.to_string()];
+    let mut src = err.source();
+    while let Some(s) = src {
+        parts.push(s.to_string());
+        src = s.source();
+    }
+    parts.join(" -> ")
+}
+
+pub fn classify_error_text(is_timeout: bool, text: &str) -> NetErrorKind {
+    let lower = text.to_ascii_lowercase();
+    if is_timeout || lower.contains("timed out") || lower.contains("timeout") {
+        return NetErrorKind::Timeout;
+    }
+    if lower.contains("dns")
+        || lower.contains("os error 11001")
+        || lower.contains("failed to lookup")
+        || lower.contains("unknown host")
+        || lower.contains("no such host")
+        || lower.contains("name or service not known")
+        || lower.contains("неизвестен")
+    {
+        return NetErrorKind::Dns;
+    }
+    if lower.contains("tunnel")
+        || lower.contains("proxy")
+        || lower.contains("os error 10061")
+        || lower.contains("connection refused")
+        || lower.contains("отверг запрос на подключение")
+    {
+        return NetErrorKind::Proxy;
+    }
+    if lower.contains("tls")
+        || lower.contains("ssl")
+        || lower.contains("handshake")
+        || lower.contains("certificate")
+        || lower.contains("schannel")
+        || lower.contains("os error 10054")
+        || lower.contains("connection reset")
+        || lower.contains("принудительно разорвал")
+    {
+        return NetErrorKind::Tls;
+    }
+    NetErrorKind::Offline
+}
+
+pub fn classify_reqwest_error(err: &reqwest::Error) -> NetErrorKind {
+    classify_error_text(err.is_timeout(), &collect_err_chain(err))
+}
+
+pub fn friendly_network_error(err: &reqwest::Error) -> String {
+    match classify_reqwest_error(err) {
+        NetErrorKind::Dns => {
+            "Ошибка DNS: не удалось найти сервер Vasyan. Проверьте интернет или включите безопасный DNS."
+                .into()
+        }
+        NetErrorKind::Tls => {
+            "Сбой защищённого соединения (TLS/DPI). Проверьте системное время, VPN или обход блокировок."
+                .into()
+        }
+        NetErrorKind::Timeout => {
+            "Превышено время ожидания ответа от Vasyan. Проверьте соединение и попробуйте ещё раз."
+                .into()
+        }
+        NetErrorKind::Proxy => {
+            "Локальный прокси/VPN недоступен или отклонил подключение. Проверьте VPN или отключите прокси."
+                .into()
+        }
+        NetErrorKind::Offline => {
+            "Нет подключения к серверу Vasyan. Проверьте интернет и повторите попытку.".into()
+        }
+    }
+}
+
+pub fn friendly_register_network_error(err: &reqwest::Error) -> String {
+    let cause = match classify_reqwest_error(err) {
+        NetErrorKind::Dns => "Ошибка DNS при обращении к серверу.",
+        NetErrorKind::Tls => "Сбой защищённого соединения (TLS/DPI).",
+        NetErrorKind::Timeout => "Сервер не ответил вовремя после отправки регистрации.",
+        NetErrorKind::Proxy => "Системный прокси/VPN оборвал соединение.",
+        NetErrorKind::Offline => "Связь с сервером прервалась.",
+    };
+    format!(
+        "{cause} Если аккаунт уже успел создаться, нажмите «Попробовать войти» — повторно регистрироваться не нужно."
+    )
+}
 
 fn format_net_err(prefix: &str, err: &reqwest::Error) -> String {
     let mut details = Vec::new();
@@ -55,10 +162,12 @@ impl LinerApi {
     }
 
     pub fn with_base_url(base_url: String, initial_session: Option<AuthSession>) -> Self {
+        #[allow(unused_mut)]
         let mut client_builder = Client::builder()
             .user_agent("vasyan-core/0.1.0")
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(15));
+            .connect_timeout(HTTP_CONNECT_TIMEOUT)
+            .timeout(HTTP_REQUEST_TIMEOUT)
+            .tcp_keepalive(Duration::from_secs(30));
         #[cfg(target_os = "windows")]
         {
             client_builder = client_builder.use_native_tls();
@@ -67,12 +176,14 @@ impl LinerApi {
             .build()
             .expect("Failed to build HTTP client");
 
+        #[allow(unused_mut)]
         let mut direct_builder = Client::builder()
             .user_agent("vasyan-core/0.1.0")
             .no_proxy()
             .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(15));
+            .connect_timeout(HTTP_CONNECT_TIMEOUT)
+            .timeout(HTTP_REQUEST_TIMEOUT)
+            .tcp_keepalive(Duration::from_secs(30));
         #[cfg(target_os = "windows")]
         {
             direct_builder = direct_builder.use_native_tls();
@@ -141,21 +252,68 @@ impl LinerApi {
     where
         F: Fn(&Client) -> reqwest::RequestBuilder,
     {
+        for attempt in 0..2 {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(350)).await;
+            }
+            let use_direct = self.prefer_direct.load(Ordering::Relaxed);
+            let (primary, fallback) = if use_direct {
+                (&self.direct_client, &self.client)
+            } else {
+                (&self.client, &self.direct_client)
+            };
+            match build(primary).send().await {
+                Ok(res) => return Ok(res),
+                Err(primary_err) => match build(fallback).send().await {
+                    Ok(res) => {
+                        self.prefer_direct.store(!use_direct, Ordering::Relaxed);
+                        return Ok(res);
+                    }
+                    Err(_) => {
+                        if attempt == 1 {
+                            return Err(primary_err);
+                        }
+                    }
+                },
+            }
+        }
+        unreachable!()
+    }
+
+    /// Sends a non-idempotent request (like registration) at most once over the network.
+    /// Falls back to `direct_client` ONLY when the local proxy refused connection before
+    /// any bytes left the device; never retries on timeout/TLS/read errors to avoid duplicates.
+    pub(crate) async fn send_once_safe_proxy<F>(
+        &self,
+        build: F,
+    ) -> Result<reqwest::Response, reqwest::Error>
+    where
+        F: Fn(&Client) -> reqwest::RequestBuilder,
+    {
         let use_direct = self.prefer_direct.load(Ordering::Relaxed);
-        let (primary, fallback) = if use_direct {
-            (&self.direct_client, &self.client)
+        let primary = if use_direct {
+            &self.direct_client
         } else {
-            (&self.client, &self.direct_client)
+            &self.client
         };
         match build(primary).send().await {
             Ok(res) => Ok(res),
-            Err(primary_err) => match build(fallback).send().await {
-                Ok(res) => {
-                    self.prefer_direct.store(!use_direct, Ordering::Relaxed);
-                    Ok(res)
+            Err(err) => {
+                if !use_direct
+                    && err.is_connect()
+                    && classify_reqwest_error(&err) == NetErrorKind::Proxy
+                {
+                    match build(&self.direct_client).send().await {
+                        Ok(res) => {
+                            self.prefer_direct.store(true, Ordering::Relaxed);
+                            Ok(res)
+                        }
+                        Err(direct_err) => Err(direct_err),
+                    }
+                } else {
+                    Err(err)
                 }
-                Err(_) => Err(primary_err),
-            },
+            }
         }
     }
 
@@ -319,7 +477,22 @@ impl LinerApi {
                 "/v1/catalog/search?q={}&type=all",
                 url_encode(query)
             ))
-            .await?;
+            .await
+            .map_err(|err| {
+                if let Some((_, json_part)) = err.split_once(": ") {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_part) {
+                        if let Some(msg) = val
+                            .get("error")
+                            .and_then(|e| e.get("message"))
+                            .or_else(|| val.get("message"))
+                            .and_then(|m| m.as_str())
+                        {
+                            return msg.to_string();
+                        }
+                    }
+                }
+                err
+            })?;
         let mut bundle = SearchBundle::default();
         for item in resp.items {
             match item.item_type.as_str() {
@@ -607,6 +780,214 @@ impl LinerApi {
             }
             None => Err("Текст песни не найден".to_string()),
         }
+    }
+
+    /// Runs privacy-safe connectivity diagnostics (zero passwords, tokens, or personal data).
+    pub async fn run_network_diagnostics(&self) -> Vec<NetworkCheckResult> {
+        let host = self
+            .base_url
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .split('/')
+            .next()
+            .unwrap_or("vasyan-worker.vasyan.workers.dev")
+            .split(':')
+            .next()
+            .unwrap_or("vasyan-worker.vasyan.workers.dev")
+            .to_string();
+
+        let dns_fut = {
+            let host = host.clone();
+            async move {
+                let t0 = Instant::now();
+                let res = tokio::time::timeout(
+                    Duration::from_secs(6),
+                    tokio::net::lookup_host((host.as_str(), 443)),
+                )
+                .await;
+                let ms = t0.elapsed().as_millis() as u64;
+                match res {
+                    Ok(Ok(addrs)) => {
+                        let count = addrs.count();
+                        if count > 0 {
+                            NetworkCheckResult {
+                                name: "DNS сервера Vasyan".into(),
+                                ok: true,
+                                latency_ms: ms,
+                                detail: format!("Доступен ({count} IP)"),
+                            }
+                        } else {
+                            NetworkCheckResult {
+                                name: "DNS сервера Vasyan".into(),
+                                ok: false,
+                                latency_ms: ms,
+                                detail: "Не вернулись IP-адреса".into(),
+                            }
+                        }
+                    }
+                    Ok(Err(_)) => NetworkCheckResult {
+                        name: "DNS сервера Vasyan".into(),
+                        ok: false,
+                        latency_ms: ms,
+                        detail: "Ошибка DNS (хост не найден)".into(),
+                    },
+                    Err(_) => NetworkCheckResult {
+                        name: "DNS сервера Vasyan".into(),
+                        ok: false,
+                        latency_ms: ms,
+                        detail: "Таймаут DNS".into(),
+                    },
+                }
+            }
+        };
+
+        let api_fut = {
+            let api = self.clone();
+            async move {
+                let t0 = Instant::now();
+                let url = format!("{}/v1/explore/popular?window=7d&limit=1", api.base_url);
+                let res = api.send_resilient(|c| c.get(&url)).await;
+                let ms = t0.elapsed().as_millis() as u64;
+                match res {
+                    Ok(r) if r.status().is_success() => NetworkCheckResult {
+                        name: "Сервер Vasyan (API)".into(),
+                        ok: true,
+                        latency_ms: ms,
+                        detail: format!("HTTP {}", r.status().as_u16()),
+                    },
+                    Ok(r) => NetworkCheckResult {
+                        name: "Сервер Vasyan (API)".into(),
+                        ok: false,
+                        latency_ms: ms,
+                        detail: format!("Сервис вернул HTTP {}", r.status().as_u16()),
+                    },
+                    Err(e) => NetworkCheckResult {
+                        name: "Сервер Vasyan (API)".into(),
+                        ok: false,
+                        latency_ms: ms,
+                        detail: match classify_reqwest_error(&e) {
+                            NetErrorKind::Dns => "Ошибка DNS".into(),
+                            NetErrorKind::Tls => "Сбой TLS / DPI".into(),
+                            NetErrorKind::Timeout => "Таймаут подключения".into(),
+                            NetErrorKind::Proxy => "Прокси/VPN недоступен".into(),
+                            NetErrorKind::Offline => "Нет связи".into(),
+                        },
+                    },
+                }
+            }
+        };
+
+        let yt_fut = {
+            let client = self.http().clone();
+            async move {
+                let t0 = Instant::now();
+                let res = client
+                    .get("https://www.youtube.com/generate_204")
+                    .timeout(Duration::from_secs(8))
+                    .send()
+                    .await;
+                let ms = t0.elapsed().as_millis() as u64;
+                match res {
+                    Ok(r) if r.status().is_success() || r.status().as_u16() == 204 => {
+                        NetworkCheckResult {
+                            name: "YouTube (прямой аудиопоток)".into(),
+                            ok: true,
+                            latency_ms: ms,
+                            detail: format!("Доступен (HTTP {})", r.status().as_u16()),
+                        }
+                    }
+                    Ok(r) => NetworkCheckResult {
+                        name: "YouTube (прямой аудиопоток)".into(),
+                        ok: false,
+                        latency_ms: ms,
+                        detail: format!("HTTP {}", r.status().as_u16()),
+                    },
+                    Err(e) => NetworkCheckResult {
+                        name: "YouTube (прямой аудиопоток)".into(),
+                        ok: false,
+                        latency_ms: ms,
+                        detail: match classify_reqwest_error(&e) {
+                            NetErrorKind::Dns => "Ошибка DNS".into(),
+                            NetErrorKind::Tls => "Блокировка TLS / DPI".into(),
+                            NetErrorKind::Timeout => "Таймаут (требуется VPN или zapret)".into(),
+                            NetErrorKind::Proxy => "Прокси/VPN недоступен".into(),
+                            NetErrorKind::Offline => "Нет связи".into(),
+                        },
+                    },
+                }
+            }
+        };
+
+        let sc_fut = {
+            let api = self.clone();
+            async move {
+                let t0 = Instant::now();
+                let url = format!(
+                    "{}/v1/stream/resolve?videoId=dQw4w9WgXcQ&title=Never+Gonna+Give+You+Up&artist=Rick+Astley",
+                    api.base_url
+                );
+                let res = api.send_resilient(|c| c.get(&url)).await;
+                let ms = t0.elapsed().as_millis() as u64;
+                match res {
+                    Ok(r) if r.status().is_success() => NetworkCheckResult {
+                        name: "SoundCloud (релей-поток)".into(),
+                        ok: true,
+                        latency_ms: ms,
+                        detail: "Поток доступен".into(),
+                    },
+                    Ok(r) => NetworkCheckResult {
+                        name: "SoundCloud (релей-поток)".into(),
+                        ok: false,
+                        latency_ms: ms,
+                        detail: format!("Релей вернул HTTP {}", r.status().as_u16()),
+                    },
+                    Err(e) => NetworkCheckResult {
+                        name: "SoundCloud (релей-поток)".into(),
+                        ok: false,
+                        latency_ms: ms,
+                        detail: match classify_reqwest_error(&e) {
+                            NetErrorKind::Dns => "Ошибка DNS".into(),
+                            NetErrorKind::Tls => "Сбой TLS / DPI".into(),
+                            NetErrorKind::Timeout => "Таймаут ответа".into(),
+                            NetErrorKind::Proxy => "Прокси/VPN недоступен".into(),
+                            NetErrorKind::Offline => "Нет связи".into(),
+                        },
+                    },
+                }
+            }
+        };
+
+        let (dns, api_r, yt, sc) = tokio::join!(dns_fut, api_fut, yt_fut, sc_fut);
+        vec![dns, api_r, yt, sc]
+    }
+}
+
+#[cfg(test)]
+mod net_tests {
+    use super::*;
+
+    #[test]
+    fn classifies_dns_tls_timeout_proxy_and_offline() {
+        assert_eq!(
+            classify_error_text(true, "operation timed out"),
+            NetErrorKind::Timeout
+        );
+        assert_eq!(
+            classify_error_text(false, "dns error: Этот хост неизвестен. (os error 11001)"),
+            NetErrorKind::Dns
+        );
+        assert_eq!(
+            classify_error_text(false, "tunnel error: tcp connect error (os error 10061)"),
+            NetErrorKind::Proxy
+        );
+        assert_eq!(
+            classify_error_text(false, "schannel: TLS handshake failed (os error 10054)"),
+            NetErrorKind::Tls
+        );
+        assert_eq!(
+            classify_error_text(false, "network unreachable"),
+            NetErrorKind::Offline
+        );
     }
 }
 

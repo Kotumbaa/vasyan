@@ -1,4 +1,4 @@
-use super::{AuthSession, LinerApi};
+use super::{friendly_network_error, friendly_register_network_error, AuthSession, LinerApi};
 use serde_json::{json, Value};
 
 fn registration(email: &str, password: &str, username: &str) -> Result<Value, String> {
@@ -43,7 +43,8 @@ fn auth_error(status: u16, body: &[u8]) -> String {
         (409, _) => "Почта или имя уже заняты. Проверьте данные.",
         (429, _) => "Слишком много попыток. Попробуйте позже.",
         (400, _) => "Проверьте введённые данные.",
-        _ => "Сервис Vasyan временно недоступен. Попробуйте позже.",
+        (500..=599, _) => "Сервис Vasyan временно недоступен. Попробуйте повторить через несколько секунд.",
+        _ => "Не удалось завершить запрос. Попробуйте ещё раз.",
     }.into()
 }
 
@@ -64,7 +65,7 @@ impl LinerApi {
         let response = self
             .send_resilient(|c| c.post(&url).json(&payload))
             .await
-            .map_err(|_| "Нет связи с Vasyan. Проверьте подключение к интернету.")?;
+            .map_err(|e| friendly_network_error(&e))?;
         self.accept_session(response).await
     }
 
@@ -76,16 +77,12 @@ impl LinerApi {
     ) -> Result<AuthSession, String> {
         let payload = registration(&email, &password, &username)?;
         let url = format!("{}/v1/auth/register", self.base_url);
-        // A timeout may happen after the account was created. Never resubmit automatically.
+        // A timeout may happen after the account was created. Never resubmit automatically
+        // (only fall back from a dead local proxy before any bytes leave the device).
         let response = self
-            .http()
-            .post(url)
-            .json(&payload)
-            .send()
+            .send_once_safe_proxy(|c| c.post(&url).json(&payload))
             .await
-            .map_err(|_| {
-                "Не удалось подтвердить регистрацию. Проверьте сеть и попробуйте войти."
-            })?;
+            .map_err(|e| friendly_register_network_error(&e))?;
         self.accept_session(response).await
     }
 
@@ -94,7 +91,9 @@ impl LinerApi {
         let body = response
             .bytes()
             .await
-            .map_err(|_| "Ответ прервался. Попробуйте войти ещё раз.")?;
+            .map_err(|_| {
+                "Ответ от сервера прервался. Если аккаунт уже создан, попробуйте войти."
+            })?;
         let session = parse_session(status, &body)?;
         *self.session.write().await = Some(session.clone());
         Self::save_session_async(Some(session.clone())).await;

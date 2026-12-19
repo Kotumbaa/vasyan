@@ -332,6 +332,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                     accent,
                                     cx,
                                     cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                                        if this.current_track().is_none() || this.duration_ms == 0 {
+                                            return;
+                                        }
                                         this.dragging_seek = true;
                                         this.update_seek_preview_from_x(ev.position.x, cx);
                                     }),
@@ -392,41 +395,68 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             }),
                         ),
                 )
-                .child(icons::icon(
-                    if app.volume <= 0.001 {
-                        icons::VOLUME_MUTE
-                    } else {
-                        icons::VOLUME
-                    },
-                    16.0,
-                    theme::text_secondary(),
-                ))
-                .child(
-                    GlassSlider::new("volume-bar", app.volume, vol_bounds_cell)
-                        .dragging(app.dragging_vol)
-                        .width(86.0)
-                        .thumb_size(11.0)
-                        .render(
-                            app,
-                            accent,
-                            cx,
-                            cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
-                                this.dragging_vol = true;
-                                this.update_vol_from_x(ev.position.x, cx);
-                            }),
-                        ),
-                )
                 .child(
                     div()
-                        .w(px(32.0))
-                        .text_right()
-                        .text_xs()
-                        .text_color(if app.dragging_vol {
-                            theme::text_primary()
-                        } else {
-                            theme::text_muted()
-                        })
-                        .child(format!("{volume_pct}%")),
+                        .id("volume-cluster")
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.adjust_volume_wheel(ev, cx);
+                        }))
+                        .child(
+                            IconButton::new(
+                                "btn-mute",
+                                if app.volume <= 0.001 {
+                                    icons::VOLUME_MUTE
+                                } else {
+                                    icons::VOLUME
+                                },
+                            )
+                            .size(28.0)
+                            .icon_size(16.0)
+                            .variant(IconButtonVariant::Ghost)
+                            .render(
+                                app,
+                                cx,
+                                cx.listener(|this, _, _, cx| {
+                                    this.toggle_mute(cx);
+                                }),
+                            ),
+                        )
+                        .child(
+                            GlassSlider::new("volume-bar", app.volume, vol_bounds_cell)
+                                .dragging(app.dragging_vol)
+                                .width(86.0)
+                                .thumb_size(11.0)
+                                .on_scroll_wheel(cx.listener(
+                                    |this, ev: &gpui::ScrollWheelEvent, _, cx| {
+                                        this.adjust_volume_wheel(ev, cx);
+                                    },
+                                ))
+                                .render(
+                                    app,
+                                    accent,
+                                    cx,
+                                    cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                                        this.dragging_vol = true;
+                                        this.update_vol_from_x(ev.position.x, cx);
+                                    }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w(px(32.0))
+                                .text_right()
+                                .text_xs()
+                                .text_color(if app.dragging_vol {
+                                    theme::text_primary()
+                                } else {
+                                    theme::text_muted()
+                                })
+                                .child(format!("{volume_pct}%")),
+                        ),
                 ),
         ),
         )

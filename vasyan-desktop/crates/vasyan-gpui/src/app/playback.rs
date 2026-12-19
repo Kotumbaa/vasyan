@@ -2,7 +2,7 @@ use super::VasyanApp;
 use crate::playback;
 use crate::runtime;
 use gpui::Context;
-use vasyan_core::audio::{effective_audio_volume, play_from_source};
+use vasyan_core::audio::{effective_audio_volume, play_from_source_with_autoplay};
 use vasyan_core::logger;
 use vasyan_core::storage;
 
@@ -157,29 +157,32 @@ impl VasyanApp {    pub fn set_preferred_platform(&mut self, platform: String, c
 
 
     pub fn seek_to(&mut self, target_ms: u64, cx: &mut Context<Self>) {
-        self.position_ms = target_ms;
+        let clamped_ms = target_ms.min(self.duration_ms);
+        self.position_ms = clamped_ms;
         if let Some(src) = self.active_stream.clone() {
+            let was_playing = self.is_playing;
             let epoch = self.audio.next_epoch();
-            self.set_playback_state(self.is_playing, true);
+            self.set_playback_state(was_playing, true);
             let api = self.api.clone();
             let engine = self.audio.clone();
             let effective_vol = effective_audio_volume(self.volume, self.current_norm_gain);
             cx.spawn(async move |this, cx| {
                 let res = runtime::run_tokio(async move {
-                    play_from_source(
+                    play_from_source_with_autoplay(
                         api.http().clone(),
                         engine,
                         &src,
                         epoch,
-                        target_ms,
+                        clamped_ms,
                         effective_vol,
+                        was_playing,
                     )
                     .await
                 })
                 .await;
                 let _ = this.update(cx, |app, cx| {
                     if app.audio.current_epoch() == epoch {
-                        app.set_playback_state(res.is_ok(), false);
+                        app.set_playback_state(was_playing && res.is_ok(), false);
                         cx.notify();
                     }
                 });
@@ -192,6 +195,9 @@ impl VasyanApp {    pub fn set_preferred_platform(&mut self, platform: String, c
 
     pub fn set_volume_live(&mut self, vol: f32, cx: &mut Context<Self>) {
         self.volume = vol.clamp(0.0, 1.0);
+        if self.volume > 0.001 {
+            self.last_nonzero_volume = self.volume;
+        }
         let eff = effective_audio_volume(self.volume, self.current_norm_gain);
         self.audio.set_volume(eff);
         self.push_lan_state(false);

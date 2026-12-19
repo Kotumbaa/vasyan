@@ -4,11 +4,13 @@ use crate::app::VasyanApp;
 use crate::motion;
 use crate::theme;
 use gpui::{
-    AnyElement, Bounds, Context, Hsla, MouseButton, MouseDownEvent, Pixels, SharedString, Window,
-    canvas, div, prelude::*, px,
+    AnyElement, Bounds, Context, Hsla, MouseButton, MouseDownEvent, Pixels, ScrollWheelEvent,
+    SharedString, Window, canvas, div, prelude::*, px,
 };
 use std::cell::Cell;
 use std::rc::Rc;
+
+const HIT_HEIGHT_PX: f32 = 26.0;
 
 pub struct GlassSlider {
     id: SharedString,
@@ -17,6 +19,7 @@ pub struct GlassSlider {
     width_px: Option<f32>,
     thumb_size: f32,
     bounds_cell: Rc<Cell<Option<Bounds<Pixels>>>>,
+    on_wheel: Option<Box<dyn Fn(&ScrollWheelEvent, &mut Window, &mut gpui::App)>>,
 }
 
 impl GlassSlider {
@@ -32,6 +35,7 @@ impl GlassSlider {
             width_px: None,
             thumb_size: 12.0,
             bounds_cell,
+            on_wheel: None,
         }
     }
 
@@ -47,6 +51,14 @@ impl GlassSlider {
 
     pub fn thumb_size(mut self, thumb_size: f32) -> Self {
         self.thumb_size = thumb_size;
+        self
+    }
+
+    pub fn on_scroll_wheel(
+        mut self,
+        handler: impl Fn(&ScrollWheelEvent, &mut Window, &mut gpui::App) + 'static,
+    ) -> Self {
+        self.on_wheel = Some(Box::new(handler));
         self
     }
 
@@ -68,14 +80,15 @@ impl GlassSlider {
             (f32::from(b.size.width) * self.value - thumb_size * 0.5)
                 .clamp(0.0, (f32::from(b.size.width) - thumb_size).max(0.0))
         });
-        let thumb_top = (18.0 - thumb_size) * 0.5;
+        let thumb_top = (HIT_HEIGHT_PX - thumb_size) * 0.5;
         let bounds_cell = self.bounds_cell;
+        let on_wheel = self.on_wheel;
 
         div()
             .id(self.id)
             .when_some(self.width_px, |el, w| el.w(px(w)))
             .when(self.width_px.is_none(), |el| el.flex_1())
-            .h(px(18.0))
+            .h(px(HIT_HEIGHT_PX))
             .flex()
             .items_center()
             .cursor_pointer()
@@ -86,6 +99,12 @@ impl GlassSlider {
             .on_mouse_down(MouseButton::Left, move |ev, window, app_cx| {
                 app_cx.stop_propagation();
                 on_mouse_down(ev, window, app_cx);
+            })
+            .when_some(on_wheel, |el, handler| {
+                el.on_scroll_wheel(move |ev, window, app_cx| {
+                    app_cx.stop_propagation();
+                    handler(ev, window, app_cx);
+                })
             })
             .child(
                 div()

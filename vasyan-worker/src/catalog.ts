@@ -6,6 +6,10 @@ import {
   searchSpotifyCatalog,
 } from "./spotifyCatalog";
 import { importSpotifyEntity } from "./spotifyImport";
+import {
+  resolveSoundCloudDirectUrl,
+  searchSoundCloudCatalog,
+} from "./streamProxy";
 import { parseTrackSnapshot } from "./utils/track";
 import type {
   AlbumDetails,
@@ -688,16 +692,286 @@ async function searchRaw(
   return mapSearchResponse(body);
 }
 
+const VARIANT_MARKERS = [
+  "slowed",
+  "reverb",
+  "nightcore",
+  "sped up",
+  "speed up",
+  "speedup",
+  "remix",
+  "cover",
+  "karaoke",
+  "instrumental",
+  "live",
+  "acoustic",
+  "8d",
+  "mashup",
+  "bootleg",
+  "pitched",
+  "edit",
+  "flip",
+];
+
+function normalizeSearchText(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function detectTrackVariantTags(title: string, artists: string): string {
+  const combined = `${title} ${artists}`.toLowerCase();
+  const matched: string[] = [];
+  for (const marker of VARIANT_MARKERS) {
+    if (combined.includes(marker)) {
+      matched.push(marker);
+    }
+  }
+  return matched.sort().join("|");
+}
+
+function trackDedupeKey(item: Extract<SearchResult, { type: "track" }>): string {
+  const normTitle = normalizeSearchText(item.title);
+  const normArtist = normalizeSearchText(item.artists.map((a) => a.name).join(" "));
+  const variants = detectTrackVariantTags(item.title, normArtist);
+  return `${normTitle}||${normArtist}||${variants}`;
+}
+
 function dedupeResults(items: SearchResult[]): SearchResult[] {
-  const seen = new Set<string>();
+  const seenIds = new Set<string>();
+  const seenTracks = new Map<string, number[]>();
   const out: SearchResult[] = [];
   for (const item of items) {
-    const key = `${item.type}:${item.id}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const idKey = `${item.type}:${item.id}`;
+    if (seenIds.has(idKey)) continue;
+
+    if (item.type === "track") {
+      const tKey = trackDedupeKey(item);
+      const durations = seenTracks.get(tKey);
+      const dur = item.durationMs || 0;
+      if (durations) {
+        // Keep distinct versions when duration differs by > 12 seconds (e.g. old vs new version).
+        const isDup =
+          dur === 0 ||
+          durations.some((existing) => existing === 0 || Math.abs(existing - dur) <= 12_000);
+        if (isDup) {
+          continue;
+        }
+        durations.push(dur);
+      } else {
+        seenTracks.set(tKey, [dur]);
+      }
+    }
+
+    seenIds.add(idKey);
     out.push(item);
   }
   return out;
+}
+
+function tokenizeQuery(text: string): string[] {
+  return normalizeSearchText(text)
+    .split(" ")
+    .filter((t) => t.length >= 2 || /^\d+$/.test(t));
+}
+
+function scoreSearchItem(item: SearchResult, query: string): number {
+  const normQ = normalizeSearchText(query);
+  const qTokens = tokenizeQuery(query);
+  if (item.type !== "track") {
+    const label = normalizeSearchText(item.type === "artist" ? item.name : item.title);
+    let score = 0;
+    if (label === normQ) score += 60;
+    else if (label.includes(normQ)) score += 30;
+    return score;
+  }
+
+  const title = item.title;
+  const artists = item.artists.map((a) => a.name).join(" ");
+  const normTitle = normalizeSearchText(title);
+  const normArtists = normalizeSearchText(artists);
+  const combined = `${normTitle} ${normArtists}`;
+  const lowerQ = query.toLowerCase();
+  let score = 0;
+
+  // Prefer matches containing all query tokens (artist + title).
+  if (qTokens.length > 0) {
+    let matched = 0;
+    for (const token of qTokens) {
+      if (combined.includes(token)) {
+        matched++;
+      }
+    }
+    score += Math.round((matched / qTokens.length) * 60);
+    if (matched === qTokens.length) score += 20;
+    if (matched === 0) score -= 30;
+  }
+
+  if (normTitle === normQ) score += 30;
+  else if (normTitle && normQ.includes(normTitle)) score += 12;
+
+  if (normArtists && normQ.includes(normArtists)) score += 18;
+
+  // Penalize unwanted variants (cover/remix/slowed/live/etc.) unless asked for.
+  for (const marker of VARIANT_MARKERS) {
+    const inTrack = combined.includes(marker);
+    const inQuery = lowerQ.includes(marker);
+    if (inTrack && !inQuery) {
+      score -= 45;
+    }
+  }
+
+  // Slight preference for native YouTube Music/Spotify catalog entries on exact ties.
+  if (item.id.startsWith("sc:")) score -= 2;
+  return score;
+}
+
+function rankMergedResults(items: SearchResult[], query: string): SearchResult[] {
+  const nonTracks: SearchResult[] = [];
+  const tracks: { item: SearchResult; score: number; idx: number }[] = [];
+  items.forEach((item, idx) => {
+    if (item.type === "track") {
+      tracks.push({ item, score: scoreSearchItem(item, query), idx });
+    } else {
+      nonTracks.push(item);
+    }
+  });
+  tracks.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx));
+  return [...nonTracks, ...tracks.map((t) => t.item)];
+}
+
+function extractYouTubeVideoId(rawUrl: string): string | null {
+  try {
+    const normalized = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+    const u = new URL(normalized);
+    const host = u.hostname.toLowerCase().replace(/^www\./, "").replace(/^music\./, "").replace(/^m\./, "");
+    if (host === "youtu.be") {
+      const id = u.pathname.replace(/^\//, "").split("/")[0] ?? "";
+      return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
+    }
+    if (host === "youtube.com") {
+      const v = u.searchParams.get("v") ?? "";
+      if (/^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
+      const m = u.pathname.match(/^\/(?:shorts|embed|live)\/([a-zA-Z0-9_-]{11})/);
+      if (m?.[1]) return m[1];
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function isSoundCloudUrl(rawUrl: string): boolean {
+  try {
+    const normalized = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+    const host = new URL(normalized).hostname.toLowerCase();
+    return (
+      host === "soundcloud.com" ||
+      host === "www.soundcloud.com" ||
+      host === "m.soundcloud.com" ||
+      host === "on.soundcloud.com"
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isSpotifyUrl(rawUrl: string): boolean {
+  try {
+    const normalized = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+    const host = new URL(normalized).hostname.toLowerCase();
+    return host === "open.spotify.com";
+  } catch {
+    return false;
+  }
+}
+
+async function resolveDirectSearchUrl(
+  reqCtx: RequestContext,
+  rawQuery: string,
+): Promise<Response | null> {
+  if (isSoundCloudUrl(rawQuery)) {
+    const resolved = await resolveSoundCloudDirectUrl(rawQuery);
+    if (resolved.items.length === 0) {
+      return errorResponse(
+        404,
+        resolved.unavailableReason ?? "Запись на SoundCloud недоступна.",
+        reqCtx.requestId,
+        "TRACK_UNAVAILABLE",
+      );
+    }
+    return jsonResponse<SearchResponse>({ items: resolved.items }, reqCtx.requestId);
+  }
+
+  const ytId = extractYouTubeVideoId(rawQuery);
+  if (ytId) {
+    try {
+      const nextBody = await postInnertube("next", { videoId: ytId });
+      const queueItems = getQueueItems(nextBody);
+      const primaryRaw =
+        queueItems.find(
+          (item) => asRecord(asRecord(item)?.playlistPanelVideoRenderer)?.selected === true,
+        ) ??
+        queueItems.find(
+          (item) => asRecord(asRecord(item)?.playlistPanelVideoRenderer)?.videoId === ytId,
+        );
+      const details = mapPanelTrack(primaryRaw);
+      if (details) {
+        return jsonResponse<SearchResponse>(
+          { items: [{ ...details, type: "track" }] },
+          reqCtx.requestId,
+        );
+      }
+      return errorResponse(
+        404,
+        "Видео или трек по этой ссылке YouTube не найден или недоступен.",
+        reqCtx.requestId,
+        "TRACK_UNAVAILABLE",
+      );
+    } catch {
+      return errorResponse(
+        502,
+        "Не удалось загрузить информацию по ссылке YouTube.",
+        reqCtx.requestId,
+        "UPSTREAM_ERROR",
+      );
+    }
+  }
+
+  if (isSpotifyUrl(rawQuery)) {
+    try {
+      const imported = await importSpotifyEntity(rawQuery);
+      if (imported.tracks.length === 0) {
+        return errorResponse(
+          404,
+          "По этой ссылке Spotify не найдено доступных треков.",
+          reqCtx.requestId,
+          "TRACK_UNAVAILABLE",
+        );
+      }
+      const items: SearchResult[] = imported.tracks.slice(0, 20).map((t, idx) => ({
+        type: "track",
+        id: `sp:import:${idx}:${normalizeSearchText(`${t.artist} ${t.title}`).slice(0, 32)}`,
+        title: t.title,
+        artists: [{ id: "unknown", name: t.artist }],
+        album: null,
+        durationMs: t.durationMs || 0,
+        cover: null,
+      }));
+      return jsonResponse<SearchResponse>({ items }, reqCtx.requestId);
+    } catch {
+      return errorResponse(
+        404,
+        "Не удалось открыть ссылку Spotify (запись может быть недоступна в регионе).",
+        reqCtx.requestId,
+        "TRACK_UNAVAILABLE",
+      );
+    }
+  }
+
+  return null;
 }
 
 function getQueueItems(response: unknown): unknown[] {
@@ -835,6 +1109,18 @@ async function handleCatalogSearch(reqCtx: RequestContext): Promise<Response> {
       : "all";
 
   const source = (reqCtx.url.searchParams.get("source")?.trim() ?? "").toLowerCase();
+
+  // Direct URL support (SoundCloud, YouTube, Spotify) — returns exact item or explicit error without substitution.
+  if (!source) {
+    const directRes = await resolveDirectSearchUrl(reqCtx, query);
+    if (directRes) return directRes;
+  }
+
+  if (source === "soundcloud") {
+    const items = dedupeResults(await searchSoundCloudCatalog(query, 20));
+    return jsonResponse<SearchResponse>({ items }, reqCtx.requestId);
+  }
+
   if (source === "spotify") {
     try {
       const items = await searchSpotifyCatalog(query, type);
@@ -850,31 +1136,61 @@ async function handleCatalogSearch(reqCtx: RequestContext): Promise<Response> {
   }
 
   if (type === "all") {
-    const [mixedRes, tracksRes, spMapRes] = await Promise.allSettled([
+    const [mixedRes, tracksRes, scRes, spAllRes, spMapRes] = await Promise.allSettled([
       searchRaw(query),
       searchRaw(query, "track"),
+      searchSoundCloudCatalog(query, 10),
+      searchSpotifyCatalog(query, "track", 8),
       fetchSpotifyArtistCoverMap(query, 6),
     ]);
-    if (mixedRes.status === "rejected" && tracksRes.status === "rejected") {
+    if (
+      mixedRes.status === "rejected" &&
+      tracksRes.status === "rejected" &&
+      scRes.status === "rejected" &&
+      spAllRes.status === "rejected"
+    ) {
       return errorResponse(502, "Catalog search upstream failed.", reqCtx.requestId, "UPSTREAM_ERROR");
     }
     const mixed = mixedRes.status === "fulfilled" ? mixedRes.value : [];
     const tracks = tracksRes.status === "fulfilled" ? tracksRes.value : [];
+    const scTracks = scRes.status === "fulfilled" ? scRes.value : [];
+    const spTracks = spAllRes.status === "fulfilled" ? spAllRes.value : [];
     const spMap = spMapRes.status === "fulfilled" ? spMapRes.value : new Map<string, Cover>();
-    const items = applySpotifyArtistCovers(dedupeResults([...mixed, ...tracks]), spMap);
+    const items = rankMergedResults(
+      applySpotifyArtistCovers(
+        dedupeResults([...mixed, ...tracks, ...scTracks, ...spTracks]),
+        spMap,
+      ),
+      query,
+    );
     const payload: SearchResponse = { items };
     return jsonResponse(payload, reqCtx.requestId);
   }
 
   if (type === "track") {
-    try {
-      const items = dedupeResults(
-        (await searchRaw(query, "track")).filter((item) => item.type === "track"),
-      );
-      return jsonResponse<SearchResponse>({ items }, reqCtx.requestId);
-    } catch {
+    const [ytRes, scRes, spRes] = await Promise.allSettled([
+      searchRaw(query, "track"),
+      searchSoundCloudCatalog(query, 10),
+      searchSpotifyCatalog(query, "track", 8),
+    ]);
+    if (
+      ytRes.status === "rejected" &&
+      scRes.status === "rejected" &&
+      spRes.status === "rejected"
+    ) {
       return errorResponse(502, "Catalog search upstream failed.", reqCtx.requestId, "UPSTREAM_ERROR");
     }
+    const ytTracks =
+      ytRes.status === "fulfilled"
+        ? ytRes.value.filter((item) => item.type === "track")
+        : [];
+    const scTracks = scRes.status === "fulfilled" ? scRes.value : [];
+    const spTracks = spRes.status === "fulfilled" ? spRes.value : [];
+    const items = rankMergedResults(
+      dedupeResults([...ytTracks, ...scTracks, ...spTracks]),
+      query,
+    );
+    return jsonResponse<SearchResponse>({ items }, reqCtx.requestId);
   }
 
   const [mixedRes, typedRes, spMapRes] = await Promise.allSettled([

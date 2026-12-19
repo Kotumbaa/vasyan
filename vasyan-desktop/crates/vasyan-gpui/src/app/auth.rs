@@ -54,6 +54,7 @@ impl VasyanApp {
 
     fn reset_auth_form(&mut self, registering: bool, cx: &mut Context<Self>) {
         self.registering = registering;
+        self.register_ambiguous = false;
         self.login_error = None;
         self.email_input.update(cx, |input, cx| {
             input.placeholder = if registering { "Почта" } else { "Почта или имя пользователя" }.into();
@@ -70,6 +71,44 @@ impl VasyanApp {
         if !self.login_loading {
             self.reset_auth_form(!self.registering, cx);
         }
+    }
+
+    /// Switches from registration to login while preserving typed email and password,
+    /// then attempts sign-in without re-submitting `POST /v1/auth/register`.
+    pub fn try_login_after_register_error(&mut self, cx: &mut Context<Self>) {
+        if self.login_loading {
+            return;
+        }
+        self.registering = false;
+        self.register_ambiguous = false;
+        self.login_error = None;
+        self.email_input.update(cx, |input, cx| {
+            input.placeholder = "Почта или имя пользователя".into();
+            cx.notify();
+        });
+        self.password_input.update(cx, |input, cx| {
+            input.placeholder = "Пароль".into();
+            cx.notify();
+        });
+        self.submit_login(cx);
+    }
+
+    pub fn run_network_diagnostics(&mut self, cx: &mut Context<Self>) {
+        if self.diag_running {
+            return;
+        }
+        self.diag_running = true;
+        cx.notify();
+        let api = self.api.clone();
+        cx.spawn(async move |this, cx| {
+            let results = runtime::run_tokio(async move { api.run_network_diagnostics().await }).await;
+            let _ = this.update(cx, |app, cx| {
+                app.diag_running = false;
+                app.diag_results = results;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn submit_login(&mut self, cx: &mut Context<Self>) {
@@ -94,6 +133,8 @@ impl VasyanApp {
         }
         self.login_loading = true;
         self.login_error = None;
+        self.register_ambiguous = false;
+        let was_registering = username.is_some();
         cx.notify();
 
         let api = self.api.clone();
@@ -116,6 +157,9 @@ impl VasyanApp {
                         app.load_initial_data(cx);
                     }
                     Err(e) => {
+                        app.register_ambiguous = was_registering
+                            && (e.contains("Попробовать войти")
+                                || e.contains("Ответ от сервера прервался"));
                         app.login_error = Some(e);
                     }
                 }

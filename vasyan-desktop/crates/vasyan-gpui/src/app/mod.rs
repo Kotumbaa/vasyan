@@ -19,8 +19,9 @@ use crate::views::{
     player_bar, queue_drawer, search as search_view, settings, sidebar,
 };
 use gpui::{
-    AnyElement, Bounds, Context, Entity, FocusHandle, Focusable, MouseButton, ObjectFit, Pixels,
-    RenderImage, Window, div, img, linear_color_stop, linear_gradient, prelude::*, px,
+    AnyElement, Bounds, Context, DispatchPhase, Entity, FocusHandle, Focusable, MouseButton,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, RenderImage, Subscription, Window, canvas,
+    div, img, linear_color_stop, linear_gradient, prelude::*, px,
 };
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -102,9 +103,12 @@ pub struct VasyanApp {
     pub focus_handle: FocusHandle,
     pub logged_in: bool,
     pub registering: bool,
+    pub register_ambiguous: bool,
     pub username_input: Entity<SimpleInput>,
     pub login_loading: bool,
     pub login_error: Option<String>,
+    pub diag_running: bool,
+    pub diag_results: Vec<vasyan_core::api::NetworkCheckResult>,
     pub email_input: Entity<SimpleInput>,
     pub password_input: Entity<SimpleInput>,
     pub search_input: Entity<SimpleInput>,
@@ -164,6 +168,7 @@ pub struct VasyanApp {
     pub position_ms: u64,
     pub duration_ms: u64,
     pub volume: f32,
+    pub last_nonzero_volume: f32,
     pub current_norm_gain: f32,
     pub preferred_platform: String,
     pub cache_max_mb: u64,
@@ -243,6 +248,7 @@ pub struct VasyanApp {
     lan_last_sent_sig: Option<(Option<String>, bool, bool, u64, u32)>,
     lan_last_sent_pos_ms: u64,
     lan_last_sent_at: Instant,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl VasyanApp {
@@ -277,7 +283,7 @@ impl VasyanApp {
 
         let weak_for_search = cx.entity().downgrade();
         let search_input = cx.new(|cx| {
-            SimpleInput::new(cx, "Поиск треков, альбомов и артистов...", false)
+            SimpleInput::new(cx, "Поиск треков, артистов или ссылка (SC / YT / Spotify)...", false)
                 .with_transparent_bg()
                 .on_submit(move |q, _, cx| {
                     let query = q.to_string();
@@ -309,15 +315,26 @@ impl VasyanApp {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle);
 
+        let window_active_sub = cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.finish_active_drags(cx);
+            }
+        });
+        let initial_vol = settings.volume.clamp(0.0, 1.0);
+        let initial_nonzero_vol = if initial_vol > 0.02 { initial_vol } else { 0.5 };
+
         let mut app = Self {
             api,
             audio,
             focus_handle,
             logged_in,
             registering: false,
+            register_ambiguous: false,
             username_input,
             login_loading: false,
             login_error: None,
+            diag_running: false,
+            diag_results: Vec::new(),
             email_input,
             password_input,
             search_input,
@@ -369,7 +386,8 @@ impl VasyanApp {
             repeat_mode: RepeatMode::Off,
             position_ms: 0,
             duration_ms: 0,
-            volume: settings.volume.clamp(0.0, 1.0),
+            volume: initial_vol,
+            last_nonzero_volume: initial_nonzero_vol,
             current_norm_gain: 0.90,
             preferred_platform: settings.preferred_platform,
             cache_max_mb: settings.cache_max_mb,
@@ -442,6 +460,7 @@ impl VasyanApp {
             lan_last_sent_sig: None,
             lan_last_sent_pos_ms: 0,
             lan_last_sent_at: Instant::now(),
+            _subscriptions: vec![window_active_sub],
         };
 
         app.start_ticker(cx);
@@ -859,14 +878,37 @@ impl Render for VasyanApp {
         };
 
         let active_remote_for_render = self.active_lan_remote();
+        let weak_for_drag = cx.entity().downgrade();
+        let drag_capture_layer = canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let weak_move = weak_for_drag.clone();
+                window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, app_cx| {
+                    if phase == DispatchPhase::Capture {
+                        let _ = weak_move.update(app_cx, |this, cx| {
+                            this.handle_mouse_move(ev, window, cx);
+                        });
+                    }
+                });
+                let weak_up = weak_for_drag.clone();
+                window.on_mouse_event(move |ev: &MouseUpEvent, phase, window, app_cx| {
+                    if phase == DispatchPhase::Capture && ev.button == MouseButton::Left {
+                        let _ = weak_up.update(app_cx, |this, cx| {
+                            this.handle_mouse_up(ev, window, cx);
+                        });
+                    }
+                });
+            },
+        )
+        .absolute()
+        .w(px(0.0))
+        .h(px(0.0));
 
         div()
             .id("vasyan-root")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_key_down))
-            .on_mouse_move(cx.listener(Self::handle_mouse_move))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_mouse_up))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::handle_mouse_up))
+            .child(drag_capture_layer)
             .size_full()
             .relative()
             .bg(linear_gradient(

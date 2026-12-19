@@ -232,6 +232,7 @@ pub async fn prepare_and_play(
             0,
             effective_volume,
             need_loudness,
+            true,
         )
         .await?;
         let dur = if decoded_dur > 0 {
@@ -332,6 +333,7 @@ pub async fn prepare_and_play(
         0,
         effective_volume,
         need_loudness,
+        true,
     )
     .await?;
     let dur = source.duration_ms();
@@ -346,6 +348,19 @@ pub async fn play_from_source(
     target_ms: u64,
     effective_volume: f32,
 ) -> Result<(), String> {
+    play_from_source_with_autoplay(client, engine, source, epoch, target_ms, effective_volume, true)
+        .await
+}
+
+pub async fn play_from_source_with_autoplay(
+    client: Client,
+    engine: AudioEngine,
+    source: &ActiveStreamSource,
+    epoch: u64,
+    target_ms: u64,
+    effective_volume: f32,
+    auto_play: bool,
+) -> Result<(), String> {
     let _ = play_from_source_inner(
         client,
         engine,
@@ -354,6 +369,7 @@ pub async fn play_from_source(
         target_ms,
         effective_volume,
         false,
+        auto_play,
     )
     .await?;
     Ok(())
@@ -367,6 +383,7 @@ async fn play_from_source_inner(
     target_ms: u64,
     effective_volume: f32,
     need_loudness: bool,
+    auto_play: bool,
 ) -> Result<(Option<f32>, u64), String> {
     match source {
         ActiveStreamSource::Progressive { bytes, .. } => {
@@ -395,7 +412,14 @@ async fn play_from_source_inner(
                 return Ok((None, 0));
             }
             engine
-                .start_with_decoded(epoch, source_stream, effective_volume, target_ms, true)
+                .start_with_decoded_mode(
+                    epoch,
+                    source_stream,
+                    effective_volume,
+                    target_ms,
+                    true,
+                    auto_play,
+                )
                 .await?;
             Ok((measured, dur))
         }
@@ -467,12 +491,13 @@ async fn play_from_source_inner(
             }
             let all_loaded = start_idx + 1 >= segments.len();
             engine
-                .start_with_decoded(
+                .start_with_decoded_mode(
                     epoch,
                     source_stream,
                     effective_volume,
                     target_ms,
                     all_loaded,
+                    auto_play,
                 )
                 .await?;
 

@@ -14,7 +14,8 @@ pub use engine::AudioEngine;
 pub use loudness::{effective_audio_volume, measure_bytes_loudness_db, normalization_gain};
 #[cfg(feature = "desktop-audio")]
 pub use streaming::{
-    play_cached_bytes, play_from_source, prepare_and_play, ActiveStreamSource, HlsSegment,
+    play_cached_bytes, play_from_source, play_from_source_with_autoplay, prepare_and_play,
+    ActiveStreamSource, HlsSegment,
 };
 #[cfg(all(test, feature = "desktop-audio"))]
 pub(crate) use streaming::download_progressive_bytes;

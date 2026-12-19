@@ -13,6 +13,7 @@ enum AudioCmd {
         volume: f32,
         base_pos_ms: u64,
         all_loaded: bool,
+        auto_play: bool,
         reply: tokio::sync::oneshot::Sender<Result<(), String>>,
     },
     AppendChunk {
@@ -88,6 +89,7 @@ impl AudioEngine {
                             volume,
                             base_pos_ms: start_base_ms,
                             all_loaded: start_all_loaded,
+                            auto_play,
                             reply,
                         } => {
                             if let Some(old) = sink.take() {
@@ -107,7 +109,11 @@ impl AudioEngine {
                             let counting =
                                 CountingSource::new(decoded, Arc::clone(&played_samples));
                             new_sink.append(counting);
-                            new_sink.play();
+                            if auto_play {
+                                new_sink.play();
+                            } else {
+                                new_sink.pause();
+                            }
                             queued_len_thread.store(new_sink.len(), Ordering::Relaxed);
                             logger::log(
                                 "audio",
@@ -251,6 +257,19 @@ impl AudioEngine {
         base_pos_ms: u64,
         all_loaded: bool,
     ) -> Result<(), String> {
+        self.start_with_decoded_mode(epoch, decoded, volume, base_pos_ms, all_loaded, true)
+            .await
+    }
+
+    pub async fn start_with_decoded_mode(
+        &self,
+        epoch: u64,
+        decoded: SymphoniaSource,
+        volume: f32,
+        base_pos_ms: u64,
+        all_loaded: bool,
+        auto_play: bool,
+    ) -> Result<(), String> {
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
         self.tx
             .send(AudioCmd::StartTrack {
@@ -259,6 +278,7 @@ impl AudioEngine {
                 volume,
                 base_pos_ms,
                 all_loaded,
+                auto_play,
                 reply: reply_tx,
             })
             .map_err(|_| "Аудиопоток остановлен".to_string())?;

@@ -79,7 +79,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         && app.search_error.is_none(),
                     |el| {
                         el.child(StatusMessage::muted(
-                            "Введите название трека, альбома или артиста и нажмите Enter",
+                            "Введите название трека, артиста или вставьте прямую ссылку SoundCloud / YouTube / Spotify",
                         ))
                     },
                 )

@@ -86,6 +86,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                     ),
                 )
                 .child(render_youtube_oauth_card(app, cx))
+                .child(render_network_diagnostics_card(app, cx))
                 .child(
                     GlassSurface::settings_card(16.0).w_full().render(
                         app,
@@ -245,6 +246,106 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 ),
         )
         .into_any_element()
+}
+
+fn render_network_diagnostics_card(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
+    GlassSurface::settings_card(16.0).w_full().render(
+        app,
+        div()
+            .p_5()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(theme::text_primary())
+                                    .child("Диагностика подключения"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme::text_secondary())
+                                    .child("Проверка DNS, сервера Vasyan, YouTube и SoundCloud без передачи паролей и токенов"),
+                            ),
+                    )
+                    .child(
+                        GlassButton::new(
+                            "settings-run-diag",
+                            if app.diag_running {
+                                "Проверка…"
+                            } else {
+                                "Проверить"
+                            },
+                        )
+                        .render(
+                            app,
+                            cx,
+                            cx.listener(|this, _, _, cx| {
+                                this.run_network_diagnostics(cx);
+                            }),
+                        ),
+                    ),
+            )
+            .when(!app.diag_results.is_empty(), |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .children(app.diag_results.iter().map(|item| {
+                            div()
+                                .px_3()
+                                .py_2()
+                                .rounded_xl()
+                                .bg(theme::hex_alpha(0xFFFFFF, 0.05))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(StatusDot::new(item.ok, 7.0))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(theme::text_primary())
+                                                .child(item.name.clone()),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(if item.ok {
+                                            theme::text_secondary()
+                                        } else {
+                                            theme::text_muted()
+                                        })
+                                        .child(format!(
+                                            "{} · {} мс",
+                                            item.detail, item.latency_ms
+                                        )),
+                                )
+                        })),
+                )
+            }),
+    )
 }
 
 fn render_youtube_oauth_card(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {

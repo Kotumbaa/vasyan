@@ -91,11 +91,21 @@ liner-desktop-rs\
 - **UI, анимации и кэш:** Дизайн «Atmospheric Monochrome Glass» (база `#0D0F14`, без рамок, плавно перетекающие акцент, фон и градиенты от обложки, SF Pro, кэшированные SVG-иконки, логотип `assets/logo.png`, бесшовное безрамочное окно с прозрачным `titlebar`, парящий узкий сайдбар `176px` и правая панель очереди поверх интерфейса, выровненная 4-колоночная сетка миксов с hover Play, экран «Сейчас играет» с плавным раскрытием, переключением треков, LRC-лирикой `/v1/me/lyrics/search`, плавным переходом и автоскроллом строк, сворачиваемый поверх всех окон мини-плеер `390×156`, GPU-рендер `wgpu` с fallback на `tiny-skia`; на Windows по умолчанию выставляются `WGPU_BACKEND=gl` и `WGPU_POWER_PREF=low`, чтобы не грузить дискретную GPU и избежать ~500 МБ аллокаций Intel DX12). Все hover-, градиент-, скролл- и цветовые переходы централизованы в `UiAnimations` (`src/ui/anim.rs`, vsync `iced::window::frames()` только пока есть активные анимации), а `PlaySource` избавляет `view()` от клонирования `Vec<Track>` на каждый кадр. Поддерживается локальный кэш аудио (лимит 512 MB), очередь с перемешиванием/повтором и измерение громкости.
 - Бинарник release-сборки: `liner-desktop-rs/target/release/vasyan.exe` (для быстрых итераций по UI настроен `[profile.dev]` с `debug = "line-tables-only"` и `opt-level = 2` для зависимостей: `cargo run` собирается за ~5 сек).
 
-### Вход и регистрация в Windows 0.2.1
+### Вход, регистрация и стабильность подключения (#3)
 
 В GPUI кнопка «Регистрация» открывает форму создания аккаунта. Для имени подходят 3–24 латинские буквы, цифры и знак подчёркивания. Минимальная длина пароля — 6 символов. По умолчанию профиль публичный.
 
-В `vasyan-desktop/crates/vasyan-core/src/api/auth.rs` запросы к `/v1/auth/register` и `/v1/auth/login` используют общий обработчик сессии. Регистрация выполняется один раз. Если ответ потерялся, сначала попробуйте войти. Текст ошибки выбирается по коду ответа без вывода JSON. Вход принимает почту или имя пользователя.
+В `vasyan-desktop/crates/vasyan-core/src/api/auth.rs` и `api.rs`:
+- Таймауты увеличены (`connect_timeout = 10s`, `timeout = 20s`, `tcp_keepalive = 30s`).
+- `send_resilient` делает авто-повтор и переключение `system-proxy ↔ direct_client` для безопасных запросов (`login`, `GET`).
+- `register` использует `send_once_safe_proxy`: фолбэк на прямой клиент только если локальный прокси отклонил TCP-подключение до отправки тела, без автоповтора при таймауте/TLS (чтобы не создавать дубликаты аккаунта).
+- Ошибки классифицируются на `DNS`, `TLS/DPI`, `Timeout`, `Proxy`, `Offline` с понятными русскими сообщениями. При неоднозначной ошибке регистрации появляется кнопка **«Попробовать войти»** (переключает в режим входа с сохранением введённых полей).
+- В `login.rs` и `settings.rs` добавлена кнопка **«Проверить связь» / «Диагностика подключения»** (`api.run_network_diagnostics()`): проверяет DNS, API сервера, YouTube и SoundCloud relay без передачи паролей, токенов и личных данных.
+
+### Ползунки (#2) и поиск (#9)
+
+- **`GlassSlider` (`views/slider.rs`, `views/player_bar.rs`, `app/navigation.rs`, `app/mod.rs`):** capture-фаза `window.on_mouse_event` для `MouseMoveEvent`/`MouseUpEvent` гарантирует перетаскивание за пределами полоски; расширенная hit-область (`26px`), сброс drag при потере фокуса окна (`observe_window_activation`), отпускание ЛКМ вне окна, регулировка громкости колёсиком мыши и клик mute/unmute. Перемотка показывает превью и выполняет один `seek_to` при отпускании с сохранением паузы (`play_from_source_with_autoplay`).
+- **Поиск и прямые ссылки (`vasyan-worker/src/catalog.ts`, `streamProxy.ts`):** `/v1/catalog/search` объединяет выдачу YouTube Music, SoundCloud и Spotify, ранжирует по исполнителю/названию/варианту записи (штрафуя нежелательные `cover`/`remix`/`slowed`/`live`), дедуплицирует с учётом длительности (`±12 s`) и поддерживает прямые ссылки SoundCloud (`soundcloud.com`, `on.soundcloud.com`), YouTube (`youtube.com`, `youtu.be`) и Spotify (`open.spotify.com`). Недоступные записи возвращают явную ошибку `TRACK_UNAVAILABLE` без автоматической подмены; для `sc:<id>` релей больше не подменяет трек другим аплоадом.
 
 [Windows CI](../.github/workflows/windows.yml) на ветке `windows-registration` проверяет ядро и собирает `vasyan-gpui.exe` для Windows x64. Артефакт содержит EXE, ZIP и SHA-256. Перед выпуском проверьте создание профиля, повторный вход, ошибки занятого имени и неверного пароля.
 
@@ -104,7 +114,7 @@ liner-desktop-rs\
 - **Кнопки (`button.rs`):** `GlassButton::new(id, label).icon(..).when_icon(..).variant(Glass|Selected|Primary).size(Xs|Sm|Md|Lg).full_width().frosted(..).render(app, cx, on_click)`. Ключ ховера считается из `id`.
 - **Поверхности (`surface.rs`):** `GlassSurface::liquid(radius)` (`backdrop_blur`, градиент под цвет обложки, верхний блик, рамка, тень, `.occlude(id)`, `.bottom_reflection()`), `GlassSurface::card(radius)` (hero-карточки), `GlassSurface::settings_card(radius)` (настройки, вход).
 - **Иконочные кнопки (`icon_button.rs`):** `IconButton::new(id, icon).size(..).icon_size(..).variant(Ghost|Subtle|Tinted|SolidPrimary|SolidAccent)` с опциями `.stop_propagation()`, `.indicator_dot(..)`, `.corner_dot(..)`, `.pop_anim(..)`, `.render_with_icon(...)`.
-- **Ползунки (`slider.rs`):** `GlassSlider::new(id, value, bounds_cell).dragging(..).width(..).thumb_size(..)` для `seek-bar` и `volume-bar`.
+- **Ползунки (`slider.rs`):** `GlassSlider::new(id, value, bounds_cell).dragging(..).width(..).thumb_size(..).on_scroll_wheel(..)` для `seek-bar` и `volume-bar` (capture-фаза перетаскивания в `app/mod.rs`).
 - **Медиа-карточки (`media_card.rs`):** `MediaCard::new(id, title).subtitle(..).cover(..).cover_full_w(..).width(..).center_text().overlay(..)` для миксов, альбомов, синглов и артистов.
 - **Бейджи и статусы (`badge.rs`):** `Badge::source(label, pill)`, `Badge::verified(size)`, `StatusDot::new(active, size)`.
 - **Инфоблоки и заголовки (`feedback.rs`):** `AlertBanner::error(msg)`, `StatusMessage::loading|muted|compact(msg)`, `SectionHeader::new(title).icon(..).size(Sm|Lg|Xl).right_opt(..)`.
