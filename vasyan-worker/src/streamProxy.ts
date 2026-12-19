@@ -135,6 +135,20 @@ const UNWANTED_VARIANT_TOKENS = [
   "pitched",
 ];
 
+function matchesVariantToken(text: string, token: string): boolean {
+  const norm = text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const normToken = token
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return normToken.length > 0 && ` ${norm} `.includes(` ${normToken} `);
+}
+
 function tokenizeNormalized(text: string): string[] {
   return text
     .toLowerCase()
@@ -356,7 +370,7 @@ function scoreSoundCloudCandidate(
   let score = 0;
 
   for (const variant of UNWANTED_VARIANT_TOKENS) {
-    if (scTitle.includes(variant) && !expectedCombined.includes(variant)) {
+    if (matchesVariantToken(scTitle, variant) && !matchesVariantToken(expectedCombined, variant)) {
       score -= 100;
     }
   }

@@ -1,11 +1,12 @@
 use std::collections::HashSet;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 use tokio::task::AbortHandle;
 use vasyan_core::api::LinerApi;
 use vasyan_core::audio::{
-    effective_audio_volume, normalization_gain, play_cached_bytes_fade,
+    effective_audio_volume, measure_bytes_loudness_db, normalization_gain, play_cached_bytes_fade,
     prefetch_progressive_bytes, prepare_and_play_fade, ActiveStreamSource, AudioEngine,
 };
 use vasyan_core::logger;
@@ -27,6 +28,46 @@ pub struct PlayTrackOutcome {
 static PREFETCH_GEN: AtomicU64 = AtomicU64::new(0);
 static PREFETCH_HANDLES: OnceLock<Mutex<Vec<AbortHandle>>> = OnceLock::new();
 static PREFETCH_INFLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+/// Ensures `track_id` is always removed from `PREFETCH_INFLIGHT`, even when the task is aborted.
+struct InflightGuard<'a> {
+    lock: &'a Mutex<HashSet<String>>,
+    track_id: String,
+}
+
+impl Drop for InflightGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut set) = self.lock.lock() {
+            set.remove(&self.track_id);
+        }
+    }
+}
+
+fn spawn_background_loudness_report(
+    api: LinerApi,
+    track_id: String,
+    source: &ActiveStreamSource,
+) {
+    let ActiveStreamSource::Progressive { bytes, .. } = source else {
+        return;
+    };
+    let loud_bytes = Arc::clone(bytes);
+    tokio::spawn(async move {
+        let measured = tokio::task::spawn_blocking(move || measure_bytes_loudness_db(loud_bytes))
+            .await
+            .ok()
+            .flatten();
+        if let Some(db) = measured {
+            let mut map = storage::load_loudness_map();
+            map.insert(track_id.clone(), db);
+            let _ = tokio::task::spawn_blocking(move || {
+                storage::save_loudness_map(&map);
+            })
+            .await;
+            api.report_track_loudness(&track_id, db).await;
+        }
+    });
+}
 
 pub fn cancel_prefetches() {
     PREFETCH_GEN.fetch_add(1, Ordering::SeqCst);
@@ -82,13 +123,14 @@ pub fn schedule_prefetch_upcoming(
             if !acquired {
                 continue;
             }
+            let _guard = InflightGuard {
+                lock: inflight_lock,
+                track_id: track_id.clone(),
+            };
 
             let t0 = Instant::now();
             let res = resolve_with_priority(&api, &track, &preferred_platform).await;
             if PREFETCH_GEN.load(Ordering::SeqCst) != prefetch_gen {
-                if let Ok(mut s) = inflight_lock.lock() {
-                    s.remove(&track_id);
-                }
                 return;
             }
             if let Ok(stream) = res {
@@ -121,9 +163,7 @@ pub fn schedule_prefetch_upcoming(
                     );
                 }
             }
-            if let Ok(mut s) = inflight_lock.lock() {
-                s.remove(&track_id);
-            }
+            drop(_guard);
         }
     });
 
@@ -168,12 +208,12 @@ pub async fn resolve_and_play_track(
             epoch,
             effective_vol,
             track_dur,
-            known_loudness.is_none(),
+            false,
             fade_in_ms,
         )
         .await
         {
-            Ok((src, resolved_dur, measured)) => {
+            Ok((src, resolved_dur, _)) => {
                 let play_ms = t_play.elapsed().as_millis() as u64;
                 let total_ms = t_total.elapsed().as_millis() as u64;
                 logger::log(
@@ -182,26 +222,17 @@ pub async fn resolve_and_play_track(
                         "Play {track_id} via CACHE: cache={cache_ms}ms play={play_ms}ms total={total_ms}ms"
                     ),
                 );
-                let final_measured = if known_loudness.is_none() {
-                    if let Some(db) = measured {
-                        let rep_api = api.clone();
-                        let rep_id = track_id.clone();
-                        tokio::spawn(async move {
-                            rep_api.report_track_loudness(&rep_id, db).await;
-                        });
-                    }
-                    measured
-                } else {
-                    None
-                };
+                if known_loudness.is_none() {
+                    spawn_background_loudness_report(api.clone(), track_id.clone(), &src);
+                }
                 return PlayTrackOutcome {
                     epoch,
                     track_id,
                     source_label: "CACHE".to_string(),
-                    norm_gain: normalization_gain(known_loudness.or(measured)),
+                    norm_gain,
                     duration_ms: resolved_dur.max(track_dur),
                     active_stream: Some(src),
-                    measured_loudness: final_measured,
+                    measured_loudness: None,
                     startup_ms: total_ms,
                     result: Ok(()),
                 };
@@ -256,12 +287,12 @@ pub async fn resolve_and_play_track(
             epoch,
             effective_vol,
             track_dur,
-            initial_loudness.is_none(),
+            false,
             fade_in_ms,
         )
         .await
         {
-            Ok((src, resolved_dur, measured, prog_bytes)) => {
+            Ok((src, resolved_dur, _, prog_bytes)) => {
                 let play_ms = t_play.elapsed().as_millis() as u64;
                 let total_ms = t_total.elapsed().as_millis() as u64;
                 logger::log(
@@ -279,20 +310,14 @@ pub async fn resolve_and_play_track(
                 let store_db = if initial_loudness.is_some() {
                     resolved_loudness
                 } else {
-                    if let Some(db) = measured {
-                        let rep_api = api.clone();
-                        let rep_id = track_id.clone();
-                        tokio::spawn(async move {
-                            rep_api.report_track_loudness(&rep_id, db).await;
-                        });
-                    }
-                    measured
+                    spawn_background_loudness_report(api.clone(), track_id.clone(), &src);
+                    None
                 };
                 return PlayTrackOutcome {
                     epoch,
                     track_id,
                     source_label,
-                    norm_gain: normalization_gain(initial_loudness.or(measured)),
+                    norm_gain,
                     duration_ms: resolved_dur.max(track_dur),
                     active_stream: Some(src),
                     measured_loudness: store_db,

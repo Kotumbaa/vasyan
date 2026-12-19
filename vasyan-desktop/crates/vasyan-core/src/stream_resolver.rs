@@ -321,10 +321,34 @@ impl StreamResolver {
     }
 }
 
+fn normalize_for_variant_match(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push(' ');
+    let mut prev_space = true;
+    for ch in text.chars().flat_map(|c| c.to_lowercase()) {
+        if ch.is_alphanumeric() {
+            out.push(ch);
+            prev_space = false;
+        } else if !prev_space {
+            out.push(' ');
+            prev_space = true;
+        }
+    }
+    if !prev_space {
+        out.push(' ');
+    }
+    out
+}
+
+fn contains_variant_tag(padded_normalized: &str, tag: &str) -> bool {
+    let needle = format!(" {tag} ");
+    padded_normalized.contains(&needle)
+}
+
 /// Picks the best YouTube Music candidate for an `sp:*` / `sc:*` track by penalizing
-/// unwanted remix/cover/slowed/live variants and preferring closest duration.
+/// unwanted remix/cover/slowed/live variants (matched on word boundaries) and preferring closest duration.
 pub fn pick_best_youtube_match(track: &Track, candidates: Vec<Track>) -> Option<Track> {
-    let orig_lower = track.title.to_lowercase();
+    let orig_norm = normalize_for_variant_match(&track.title);
     let unwanted = [
         "remix",
         "cover",
@@ -341,10 +365,12 @@ pub fn pick_best_youtube_match(track: &Track, candidates: Vec<Track>) -> Option<
         .into_iter()
         .filter(|c| c.id.len() == 11 && !c.id.starts_with("sp:") && !c.id.starts_with("sc:"))
         .min_by_key(|c| {
-            let tl = c.title.to_lowercase();
+            let cand_norm = normalize_for_variant_match(&c.title);
             let penalty: u64 = unwanted
                 .iter()
-                .filter(|&&tag| tl.contains(tag) && !orig_lower.contains(tag))
+                .filter(|&&tag| {
+                    contains_variant_tag(&cand_norm, tag) && !contains_variant_tag(&orig_norm, tag)
+                })
                 .count() as u64
                 * 120_000;
             let diff = if track.duration_ms > 0 && c.duration_ms > 0 {
@@ -429,5 +455,32 @@ mod tests {
         );
         resolver.invalidate("vid12345678");
         assert!(resolver.get_cached("vid12345678").is_none());
+    }
+
+    #[test]
+    fn variant_matching_respects_word_boundaries() {
+        for title in ["Alive", "Oliver", "Discover", "Delivery", "Recovery"] {
+            let norm = normalize_for_variant_match(title);
+            assert!(
+                !contains_variant_tag(&norm, "live"),
+                "{title} must not match 'live'"
+            );
+            assert!(
+                !contains_variant_tag(&norm, "cover"),
+                "{title} must not match 'cover'"
+            );
+        }
+        assert!(contains_variant_tag(
+            &normalize_for_variant_match("Song (Live at Wembley)"),
+            "live"
+        ));
+        assert!(contains_variant_tag(
+            &normalize_for_variant_match("Song - Acoustic Cover"),
+            "cover"
+        ));
+        assert!(contains_variant_tag(
+            &normalize_for_variant_match("Song [Sped Up]"),
+            "sped up"
+        ));
     }
 }

@@ -721,11 +721,18 @@ function normalizeSearchText(text: string): string {
     .trim();
 }
 
+function matchesVariantMarker(text: string, marker: string): boolean {
+  const paddedText = ` ${normalizeSearchText(text)} `;
+  const paddedMarker = ` ${normalizeSearchText(marker)} `;
+  return paddedMarker.length > 2 && paddedText.includes(paddedMarker);
+}
+
 function detectTrackVariantTags(title: string, artists: string): string {
-  const combined = `${title} ${artists}`.toLowerCase();
+  const combined = normalizeSearchText(`${title} ${artists}`);
+  const padded = ` ${combined} `;
   const matched: string[] = [];
   for (const marker of VARIANT_MARKERS) {
-    if (combined.includes(marker)) {
+    if (padded.includes(` ${marker} `)) {
       matched.push(marker);
     }
   }
@@ -814,10 +821,10 @@ function scoreSearchItem(item: SearchResult, query: string): number {
 
   if (normArtists && normQ.includes(normArtists)) score += 18;
 
-  // Penalize unwanted variants (cover/remix/slowed/live/etc.) unless asked for.
+  // Penalize unwanted variants (cover/remix/slowed/live/etc.) unless asked for as standalone words.
   for (const marker of VARIANT_MARKERS) {
-    const inTrack = combined.includes(marker);
-    const inQuery = lowerQ.includes(marker);
+    const inTrack = matchesVariantMarker(combined, marker);
+    const inQuery = matchesVariantMarker(lowerQ, marker);
     if (inTrack && !inQuery) {
       score -= 45;
     }
@@ -910,13 +917,9 @@ async function resolveDirectSearchUrl(
     try {
       const nextBody = await postInnertube("next", { videoId: ytId });
       const queueItems = getQueueItems(nextBody);
-      const primaryRaw =
-        queueItems.find(
-          (item) => asRecord(asRecord(item)?.playlistPanelVideoRenderer)?.selected === true,
-        ) ??
-        queueItems.find(
-          (item) => asRecord(asRecord(item)?.playlistPanelVideoRenderer)?.videoId === ytId,
-        );
+      const primaryRaw = queueItems.find(
+        (item) => asRecord(asRecord(item)?.playlistPanelVideoRenderer)?.videoId === ytId,
+      );
       const details = mapPanelTrack(primaryRaw);
       if (details) {
         return jsonResponse<SearchResponse>(
