@@ -3,7 +3,7 @@ mod cover_loader;
 mod detail;
 mod lan_connect;
 mod library;
-mod navigation;
+pub mod navigation;
 mod playback;
 mod queue;
 mod search;
@@ -15,13 +15,13 @@ use crate::smooth_scroll::SmoothScroll;
 use crate::theme::{self, DEFAULT_ACCENT, DEFAULT_BACKDROP, FONT_FAMILY};
 use crate::views::titlebar::Titlebar;
 use crate::views::{
-    album, artist, context_menu, home, lan_banner, library as library_view, login, now_playing,
-    player_bar, queue_drawer, search as search_view, settings, sidebar,
+    album, artist, context_menu, home, lan_banner, library as library_view, login, mini_player,
+    now_playing, player_bar, queue_drawer, search as search_view, settings, sidebar,
 };
 use gpui::{
     AnyElement, Bounds, Context, DispatchPhase, Entity, FocusHandle, Focusable, MouseButton,
-    MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, RenderImage, Subscription, Window, canvas,
-    div, img, linear_color_stop, linear_gradient, prelude::*, px,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, RenderImage, Size, Subscription, Window,
+    canvas, div, img, linear_color_stop, linear_gradient, prelude::*, px,
 };
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -117,6 +117,8 @@ pub struct VasyanApp {
     pub library_tab: LibraryTab,
     pub now_playing_open: bool,
     pub queue_open: bool,
+    pub mini_player_mode: bool,
+    pub saved_window_size: Option<Size<Pixels>>,
 
     pub wave_vibe: String,
     pub wave_loading: bool,
@@ -222,7 +224,11 @@ pub struct VasyanApp {
 
     pub dragging_seek: bool,
     pub seek_preview_ms: Option<u64>,
+    pub seek_hover_ratio: Option<f32>,
     pub dragging_vol: bool,
+    pub marquee_elapsed: f32,
+    pub marquee_active: Rc<Cell<bool>>,
+    marquee_last_track_gen: u64,
 
     pub logo_base_rgba: Option<Vec<u8>>,
     pub logo_tint_rgb: [f32; 3],
@@ -344,6 +350,8 @@ impl VasyanApp {
             library_tab: LibraryTab::Liked,
             now_playing_open: false,
             queue_open: false,
+            mini_player_mode: false,
+            saved_window_size: None,
             wave_vibe: settings.wave_vibe,
             wave_loading: false,
             is_wave_active: false,
@@ -439,7 +447,11 @@ impl VasyanApp {
             last_liked_track_id: None,
             dragging_seek: false,
             seek_preview_ms: None,
+            seek_hover_ratio: None,
             dragging_vol: false,
+            marquee_elapsed: 0.0,
+            marquee_active: Rc::new(Cell::new(false)),
+            marquee_last_track_gen: 0,
             logo_base_rgba,
             logo_tint_rgb,
             logo_image,
@@ -508,11 +520,19 @@ impl VasyanApp {
         self.press.get(key)
     }
 
+    pub fn set_pressed(&mut self, key: u64, cx: &mut Context<Self>) {
+        self.pressed_key = Some(key);
+        self.press.set(key, true, self.reduced_motion);
+        self.wake_ticker();
+        cx.notify();
+    }
+
     fn has_active_animations(&self) -> bool {
         let d_acc = (self.accent_rgb[0] - self.target_accent_rgb[0]).abs()
             + (self.accent_rgb[1] - self.target_accent_rgb[1]).abs()
             + (self.accent_rgb[2] - self.target_accent_rgb[2]).abs();
         d_acc > 0.002
+            || self.marquee_active.get()
             || self.queue_spring.is_active()
             || self.context_menu_spring.is_active()
             || self.view_fade_spring.is_active()
@@ -531,7 +551,12 @@ impl VasyanApp {
     /// Runs strictly at the monitor's native VSync refresh rate (60Hz / 144Hz / 180Hz / 240Hz)
     /// via `window.on_next_frame()`, consuming 0 frames when idle.
     fn step_frame_animations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.has_active_animations() {
+        if self.marquee_last_track_gen != self.track_anim_gen {
+            self.marquee_last_track_gen = self.track_anim_gen;
+            self.marquee_elapsed = 0.0;
+        }
+        let marquee_was_active = self.marquee_active.replace(false);
+        if !marquee_was_active && !self.has_active_animations() {
             self.was_animating = false;
             return;
         }
@@ -545,6 +570,9 @@ impl VasyanApp {
             1.0 / 180.0
         };
         self.last_frame_at = now;
+        if marquee_was_active && !self.reduced_motion {
+            self.marquee_elapsed += dt;
+        }
 
         // Ambient accent & backdrop interpolation
         let d_acc = (self.accent_rgb[0] - self.target_accent_rgb[0]).abs()
@@ -614,7 +642,7 @@ impl VasyanApp {
         self.settings_scroll.tick(dt);
         self.detail_scroll.tick(dt);
 
-        if self.has_active_animations() {
+        if marquee_was_active || self.has_active_animations() {
             self.was_animating = true;
             let entity = cx.entity().downgrade();
             window.on_next_frame(move |_, cx| {
@@ -755,6 +783,7 @@ impl VasyanApp {
         key: &ViewKey,
         viewport_w: f32,
         is_prev: bool,
+        window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
         match key {
@@ -762,7 +791,7 @@ impl VasyanApp {
             ViewKey::Search => search_view::render(self, cx),
             ViewKey::Library => library_view::render(self, cx),
             ViewKey::Settings => settings::render(self, cx),
-            ViewKey::NowPlaying => now_playing::render(self, viewport_w, cx),
+            ViewKey::NowPlaying => now_playing::render(self, viewport_w, window, cx),
             ViewKey::Detail(kind, _) => {
                 let entry_opt = if is_prev {
                     self.prev_detail_entry.as_ref()
@@ -834,54 +863,10 @@ impl Render for VasyanApp {
             return login::render(self, window, cx);
         }
 
-        let viewport_w = f32::from(window.viewport_size().width);
-        let blurred_bg = self.current_blurred_cover();
-        let ambient_p = self.play_ambient_spring.value.clamp(0.0, 1.0);
-        let backdrop = theme::rgb_f32(
-            theme::blend_rgb(theme::BASE_BG_RGB, self.backdrop_rgb, 0.50 * ambient_p),
-            1.0,
-        );
-        let grad_stop = 0.36 + 0.36 * ambient_p;
-        let blur_bg_opacity = 0.06 + 0.12 * ambient_p;
+        let viewport_size = window.viewport_size();
+        let viewport_w = f32::from(viewport_size.width);
+        let viewport_h = f32::from(viewport_size.height);
 
-        let fade_p = if self.reduced_motion {
-            1.0
-        } else {
-            self.view_fade_spring.value.clamp(0.0, 1.0)
-        };
-        let prev_el = if fade_p < 0.995 {
-            self.prev_view_key.as_ref().map(|prev_key| {
-                div()
-                    .absolute()
-                    .inset_0()
-                    .pl(px(84.0))
-                    .pr_5()
-                    .py_3()
-                    .opacity(1.0 - fade_p)
-                    .child(self.render_view_for_key(prev_key, viewport_w, true, cx))
-                    .into_any_element()
-            })
-        } else {
-            None
-        };
-        let incoming_el = div()
-            .absolute()
-            .inset_0()
-            .pl(px(84.0))
-            .pr_5()
-            .py_3()
-            .opacity(fade_p)
-            .child(self.render_view_for_key(&self.current_view_key, viewport_w, false, cx));
-
-        let q = self.queue_spring.value.clamp(0.0, 1.0);
-        let show_queue = q > 0.005;
-        let q_right = if self.reduced_motion {
-            8.0
-        } else {
-            8.0 - 340.0 * (1.0 - q)
-        };
-
-        let active_remote_for_render = self.active_lan_remote();
         let weak_for_drag = cx.entity().downgrade();
         let drag_capture_layer = canvas(
             |_, _, _| {},
@@ -908,6 +893,66 @@ impl Render for VasyanApp {
         .w(px(0.0))
         .h(px(0.0));
 
+        if self.mini_player_mode || viewport_w < 620.0 || viewport_h < 300.0 {
+            return div()
+                .id("vasyan-mini-shell")
+                .track_focus(&self.focus_handle)
+                .on_key_down(cx.listener(Self::handle_key_down))
+                .size_full()
+                .relative()
+                .child(drag_capture_layer)
+                .child(mini_player::render(self, cx))
+                .into_any_element();
+        }
+
+        let blurred_bg = self.current_blurred_cover();
+        let ambient_p = self.play_ambient_spring.value.clamp(0.0, 1.0);
+        let backdrop = theme::rgb_f32(
+            theme::blend_rgb(theme::BASE_BG_RGB, self.backdrop_rgb, 0.55 * ambient_p),
+            1.0,
+        );
+        let grad_stop = 0.38 + 0.34 * ambient_p;
+        let blur_bg_opacity = 0.06 + 0.12 * ambient_p;
+
+        let fade_p = if self.reduced_motion {
+            1.0
+        } else {
+            self.view_fade_spring.value.clamp(0.0, 1.0)
+        };
+        let prev_el = if fade_p < 0.995 {
+            self.prev_view_key.as_ref().map(|prev_key| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .pl(px(84.0))
+                    .pr_5()
+                    .py_3()
+                    .opacity(1.0 - fade_p)
+                    .child(self.render_view_for_key(prev_key, viewport_w, true, window, cx))
+                    .into_any_element()
+            })
+        } else {
+            None
+        };
+        let incoming_el = div()
+            .absolute()
+            .inset_0()
+            .pl(px(84.0))
+            .pr_5()
+            .py_3()
+            .opacity(fade_p)
+            .child(self.render_view_for_key(&self.current_view_key, viewport_w, false, window, cx));
+
+        let q = self.queue_spring.value.clamp(0.0, 1.0);
+        let show_queue = q > 0.005;
+        let q_right = if self.reduced_motion {
+            8.0
+        } else {
+            8.0 - 340.0 * (1.0 - q)
+        };
+
+        let active_remote_for_render = self.active_lan_remote();
+
         div()
             .id("vasyan-root")
             .track_focus(&self.focus_handle)
@@ -932,6 +977,13 @@ impl Render for VasyanApp {
                         .opacity(blur_bg_opacity),
                 )
             })
+            // Subtle contrast scrim so typography and icons stay crisp on bright/light covers
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(theme::hex_alpha(theme::BASE_BG_HEX, 0.28)),
+            )
             // Foreground app chrome
             .child(
                 div()

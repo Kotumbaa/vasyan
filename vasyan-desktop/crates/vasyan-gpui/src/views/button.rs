@@ -257,10 +257,7 @@ impl GlassButton {
                 this.set_hover(hk, *hovered, window, cx);
             }))
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                this.pressed_key = Some(hk);
-                this.press.set(hk, true, this.reduced_motion);
-                this.wake_ticker();
-                cx.notify();
+                this.set_pressed(hk, cx);
             }))
             .on_click(on_click)
             .child(visual_pill)

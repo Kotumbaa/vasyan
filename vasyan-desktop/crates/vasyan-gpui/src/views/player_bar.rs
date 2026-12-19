@@ -5,6 +5,7 @@ use crate::theme::{self, FONT_FAMILY};
 use crate::views::badge::Badge;
 use crate::views::components;
 use crate::views::icon_button::{IconButton, IconButtonVariant};
+use crate::views::marquee::MarqueeText;
 use crate::views::slider::GlassSlider;
 use crate::views::surface::GlassSurface;
 use gpui::{
@@ -107,27 +108,31 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                             .flex_col()
                                             .gap(px(2.0))
                                             .child(
-                                                div()
-                                                    .text_size(px(theme::TEXT_BODY))
-                                                    .line_height(gpui::relative(theme::LEADING_TIGHT))
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .text_color(theme::text_primary())
-                                                    .line_clamp(1)
-                                                    .child(track.title.clone()),
+                                                MarqueeText::new(
+                                                    track.title.clone(),
+                                                    theme::TEXT_BODY,
+                                                    theme::text_primary(),
+                                                )
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .render(app, cx),
                                             )
                                             .child(
                                                 div()
+                                                    .w_full()
+                                                    .min_w_0()
                                                     .flex()
                                                     .items_center()
                                                     .gap_1p5()
-                                                    .font_family(theme::FONT_META)
                                                     .child(
-                                                        div()
-                                                            .text_size(px(theme::TEXT_CAPTION))
-                                                            .line_height(gpui::relative(theme::LEADING_TIGHT))
-                                                            .text_color(theme::text_secondary())
-                                                            .line_clamp(1)
-                                                            .child(track.artist_names()),
+                                                        div().flex_1().min_w_0().child(
+                                                            MarqueeText::new(
+                                                                track.artist_names(),
+                                                                theme::TEXT_CAPTION,
+                                                                theme::text_secondary(),
+                                                            )
+                                                            .font_family(theme::FONT_META)
+                                                            .render(app, cx),
+                                                        ),
                                                     )
                                                     .when(!app.stream_source_label.is_empty(), |el| {
                                                         el.child(Badge::source(
@@ -147,8 +152,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                         icons::HEART_LINE
                                     },
                                 )
-                                .size(32.0)
-                                .icon_size(16.0)
+                                .size(34.0)
+                                .icon_size(17.0)
                                 .icon_color(if is_liked {
                                     accent
                                 } else if like_h > 0.3 {
@@ -191,7 +196,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .child(
                             IconButton::new("btn-shuffle", icons::SHUFFLE)
                                 .size(34.0)
-                                .icon_size(16.0)
+                                .icon_size(17.0)
                                 .variant(if app.is_shuffled {
                                     IconButtonVariant::Tinted
                                 } else {
@@ -238,9 +243,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                     .into_any_element()
                                 }
                             } else if app.is_playing {
-                                icons::icon(icons::PAUSE, 16.0, theme::base_bg()).into_any_element()
+                                icons::icon(icons::PAUSE, 18.0, theme::base_bg()).into_any_element()
                             } else {
-                                icons::icon(icons::PLAY, 16.0, theme::base_bg()).into_any_element()
+                                icons::icon(icons::PLAY, 18.0, theme::base_bg()).into_any_element()
                             };
                             let wrapped: AnyElement = if reduced {
                                 icon_el
@@ -259,7 +264,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                     .into_any_element()
                             };
                             IconButton::new("btn-play-pause", icons::PLAY)
-                                .size(38.0)
+                                .size(40.0)
                                 .variant(IconButtonVariant::SolidPrimary)
                                 .render_with_icon(
                                     app,
@@ -291,7 +296,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 },
                             )
                             .size(34.0)
-                            .icon_size(16.0)
+                            .icon_size(17.0)
                             .variant(if app.repeat_mode != RepeatMode::Off {
                                 IconButtonVariant::Tinted
                             } else {
@@ -330,6 +335,14 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             GlassSlider::new("seek-bar", progress, seek_bounds_cell)
                                 .dragging(app.dragging_seek)
                                 .thumb_size(12.0)
+                                .time_tooltip(
+                                    app.duration_ms,
+                                    if app.dragging_seek {
+                                        Some(progress)
+                                    } else {
+                                        app.seek_hover_ratio
+                                    },
+                                )
                                 .render(
                                     app,
                                     accent,
@@ -353,19 +366,19 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         ),
                 ),
         )
-        // Right: lyrics, queue, volume
+        // Right: lyrics, queue, mini-player, volume
         .child(
             div()
-                .w(px(236.0))
+                .w(px(276.0))
                 .flex_none()
                 .flex()
                 .items_center()
                 .justify_end()
-                .gap_2p5()
+                .gap_2()
                 .child(
                     IconButton::new("btn-lyrics", icons::LYRICS)
                         .size(34.0)
-                        .icon_size(16.0)
+                        .icon_size(17.0)
                         .variant(if app.now_playing_open {
                             IconButtonVariant::Tinted
                         } else {
@@ -383,7 +396,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .child(
                     IconButton::new("btn-queue-bar", icons::QUEUE)
                         .size(34.0)
-                        .icon_size(16.0)
+                        .icon_size(17.0)
                         .variant(if app.queue_open {
                             IconButtonVariant::Tinted
                         } else {
@@ -395,6 +408,23 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             cx,
                             cx.listener(|this, _, _, cx| {
                                 this.toggle_queue(cx);
+                            }),
+                        ),
+                )
+                .child(
+                    IconButton::new("btn-mini-player", icons::MINI_PLAYER)
+                        .size(34.0)
+                        .icon_size(17.0)
+                        .variant(if app.mini_player_mode {
+                            IconButtonVariant::Tinted
+                        } else {
+                            IconButtonVariant::Ghost
+                        })
+                        .render(
+                            app,
+                            cx,
+                            cx.listener(|this, _, window, cx| {
+                                this.toggle_mini_player(window, cx);
                             }),
                         ),
                 )
@@ -417,8 +447,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                     icons::VOLUME
                                 },
                             )
-                            .size(28.0)
-                            .icon_size(16.0)
+                            .size(30.0)
+                            .icon_size(17.0)
                             .variant(IconButtonVariant::Ghost)
                             .render(
                                 app,

@@ -148,16 +148,24 @@ impl IconButton {
     ) -> AnyElement {
         let hk = motion::hover_key(&self.id);
         let h = app.hover_val(hk);
+        let p = if app.reduced_motion {
+            0.0
+        } else {
+            app.press_val(hk)
+        };
         let accent = theme::rgb_f32(app.accent_rgb, 1.0);
 
         let bg = match self.variant {
-            IconButtonVariant::Ghost => theme::hex_alpha(0xFFFFFF, 0.11 * h),
-            IconButtonVariant::Subtle => theme::hex_alpha(0xFFFFFF, 0.08 + 0.10 * h),
-            IconButtonVariant::Tinted => accent.opacity(0.22 + 0.08 * h),
-            IconButtonVariant::SolidPrimary => theme::text_primary().opacity(1.0 - 0.10 * h),
-            IconButtonVariant::SolidAccent => accent.opacity(0.88 + 0.12 * h),
+            IconButtonVariant::Ghost => theme::hex_alpha(0xFFFFFF, 0.11 * h + 0.08 * p),
+            IconButtonVariant::Subtle => theme::hex_alpha(0xFFFFFF, 0.08 + 0.10 * h + 0.07 * p),
+            IconButtonVariant::Tinted => accent.opacity(0.22 + 0.08 * h + 0.08 * p),
+            IconButtonVariant::SolidPrimary => {
+                theme::text_primary().opacity(1.0 - 0.10 * h - 0.12 * p)
+            }
+            IconButtonVariant::SolidAccent => accent.opacity(0.88 + 0.12 * h - 0.12 * p),
         };
 
+        let inset = px(2.0 * p);
         let stop = self.stop_propagation;
         div()
             .id(self.id)
@@ -165,11 +173,6 @@ impl IconButton {
             .h(px(self.size))
             .rounded_full()
             .relative()
-            .bg(bg)
-            .when(self.active_border, |el| {
-                el.border_1().border_color(theme::hex_alpha(0xFFFFFF, 0.18))
-            })
-            .active(|s| s.opacity(0.75))
             .cursor_pointer()
             .flex()
             .items_center()
@@ -177,16 +180,35 @@ impl IconButton {
             .on_hover(cx.listener(move |this, hovered, window, cx| {
                 this.set_hover(hk, *hovered, window, cx);
             }))
-            .when(stop, |el| {
-                el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    if stop {
+                        cx.stop_propagation();
+                    }
+                    this.set_pressed(hk, cx);
+                }),
+            )
             .on_click(move |ev, window, app_cx| {
                 if stop {
                     app_cx.stop_propagation();
                 }
                 on_click(ev, window, app_cx);
             })
-            .child(icon_el)
+            .child(
+                div()
+                    .absolute()
+                    .top(inset)
+                    .bottom(inset)
+                    .left(inset)
+                    .right(inset)
+                    .rounded_full()
+                    .bg(bg)
+                    .when(self.active_border, |el| {
+                        el.border_1().border_color(accent.opacity(0.45 + 0.20 * h))
+                    }),
+            )
+            .child(div().relative().opacity(1.0 - 0.18 * p).child(icon_el))
             .when_some(self.indicator_dot, |el, visible| {
                 el.when(visible, |el| {
                     el.child(

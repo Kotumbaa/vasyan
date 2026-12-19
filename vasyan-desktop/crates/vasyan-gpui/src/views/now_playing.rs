@@ -5,10 +5,11 @@ use crate::theme::{self, FONT_FAMILY};
 use crate::views::badge::Badge;
 use crate::views::components;
 use crate::views::icon_button::{IconButton, IconButtonVariant};
+use crate::views::marquee::MarqueeText;
 use crate::views::scroll_area::smooth_scroll_container;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, BoxShadow, Context, SharedString, div, point,
-    prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, BoxShadow, Context, SharedString, Window, div,
+    point, prelude::*, px,
 };
 
 pub fn active_lyric_index(app: &VasyanApp) -> Option<usize> {
@@ -26,8 +27,14 @@ pub fn active_lyric_index(app: &VasyanApp) -> Option<usize> {
     active
 }
 
-pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyElement {
+pub fn render(
+    app: &VasyanApp,
+    viewport_w: f32,
+    window: &Window,
+    cx: &Context<VasyanApp>,
+) -> AnyElement {
     let accent = theme::rgb_f32(app.accent_rgb, 1.0);
+    let is_fs = window.is_fullscreen();
     let Some(track) = app.current_track().cloned() else {
         return div()
             .size_full()
@@ -51,9 +58,21 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
     let reduced = app.reduced_motion;
 
     // Responsive cover & column sizing for 1080p vs 2K/4K fullscreen
-    let is_wide = viewport_w >= 1500.0;
-    let cover_size = if is_wide { 360.0 } else { 270.0 };
-    let left_col_w = if is_wide { 390.0 } else { 290.0 };
+    let is_wide = viewport_w >= 1500.0 || is_fs;
+    let cover_size = if is_fs {
+        380.0
+    } else if is_wide {
+        360.0
+    } else {
+        270.0
+    };
+    let left_col_w = if is_fs {
+        400.0
+    } else if is_wide {
+        390.0
+    } else {
+        290.0
+    };
 
     let title_hk = motion::hover_key("np-title-btn");
     let title_h = app.hover_val(title_hk);
@@ -78,14 +97,66 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
         .gap_5()
         .font_family(FONT_FAMILY)
         .child(
-            components::BackHeader::new("np-back-btn", "Сейчас играет")
-                .prominent(true)
-                .render(
-                    app,
-                    cx,
-                    cx.listener(|this, _, _, cx| {
-                        this.close_now_playing(cx);
-                    }),
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    components::BackHeader::new("np-back-btn", "Сейчас играет")
+                        .prominent(true)
+                        .render(
+                            app,
+                            cx,
+                            cx.listener(|this, _, _, cx| {
+                                this.close_now_playing(cx);
+                            }),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            IconButton::new("np-mini-btn", icons::MINI_PLAYER)
+                                .size(34.0)
+                                .icon_size(17.0)
+                                .variant(IconButtonVariant::Subtle)
+                                .render(
+                                    app,
+                                    cx,
+                                    cx.listener(|this, _, window, cx| {
+                                        this.toggle_mini_player(window, cx);
+                                    }),
+                                ),
+                        )
+                        .child(
+                            IconButton::new(
+                                "np-fullscreen-btn",
+                                if is_fs {
+                                    icons::FULLSCREEN_EXIT
+                                } else {
+                                    icons::FULLSCREEN
+                                },
+                            )
+                            .size(34.0)
+                            .icon_size(17.0)
+                            .variant(if is_fs {
+                                IconButtonVariant::Tinted
+                            } else {
+                                IconButtonVariant::Subtle
+                            })
+                            .active_border(is_fs)
+                            .render(
+                                app,
+                                cx,
+                                cx.listener(|this, _, window, cx| {
+                                    this.toggle_fullscreen(window, cx);
+                                }),
+                            ),
+                        ),
                 ),
         )
         .child(
@@ -137,15 +208,9 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                                 .child(
                                     div()
                                         .id("np-track-title")
+                                        .w_full()
+                                        .min_w_0()
                                         .cursor_pointer()
-                                        .text_size(px(theme::TEXT_HERO))
-                                        .line_height(gpui::relative(theme::LEADING_TIGHT))
-                                        .font_weight(gpui::FontWeight::BOLD)
-                                        .text_color(if title_h > 0.3 {
-                                            accent
-                                        } else {
-                                            theme::text_primary()
-                                        })
                                         .on_hover(cx.listener(
                                             move |this, hovered, window, cx| {
                                                 this.set_hover(title_hk, *hovered, window, cx);
@@ -157,20 +222,26 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                                                 cx,
                                             );
                                         }))
-                                        .child(track.title.clone()),
+                                        .child(
+                                            MarqueeText::new(
+                                                track.title.clone(),
+                                                theme::TEXT_HERO,
+                                                if title_h > 0.3 {
+                                                    accent
+                                                } else {
+                                                    theme::text_primary()
+                                                },
+                                            )
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .render(app, cx),
+                                        ),
                                 )
                                 .child(
                                     div()
                                         .id("np-track-artist")
+                                        .w_full()
+                                        .min_w_0()
                                         .cursor_pointer()
-                                        .font_family(theme::FONT_META)
-                                        .text_size(px(theme::TEXT_SUBTITLE))
-                                        .line_height(gpui::relative(theme::LEADING_NORMAL))
-                                        .text_color(if artist_h > 0.3 {
-                                            theme::text_primary()
-                                        } else {
-                                            theme::text_secondary()
-                                        })
                                         .on_hover(cx.listener(
                                             move |this, hovered, window, cx| {
                                                 this.set_hover(artist_hk, *hovered, window, cx);
@@ -182,7 +253,20 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                                                 cx,
                                             );
                                         }))
-                                        .child(track.artist_names()),
+                                        .child(
+                                            MarqueeText::new(
+                                                track.artist_names(),
+                                                theme::TEXT_SUBTITLE,
+                                                if artist_h > 0.3 {
+                                                    theme::text_primary()
+                                                } else {
+                                                    theme::text_secondary()
+                                                },
+                                            )
+                                            .font_family(theme::FONT_META)
+                                            .line_height(theme::LEADING_NORMAL)
+                                            .render(app, cx),
+                                        ),
                                 )
                                 .when_some(album_label, |col, alb| {
                                     let tr = track.clone();

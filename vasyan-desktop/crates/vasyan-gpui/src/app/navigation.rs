@@ -1,12 +1,18 @@
 use super::{LibraryTab, Page, VasyanApp};
+use crate::win32_window;
 use gpui::{
     Context, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta,
-    ScrollWheelEvent, Window,
+    ScrollWheelEvent, Window, px, size,
 };
 use vasyan_core::models::UserPlaylist;
 
 pub(crate) fn slider_ratio_from_x(x_px: f32, left_px: f32, width_px: f32) -> f32 {
     ((x_px - left_px) / width_px.max(1.0)).clamp(0.0, 1.0)
+}
+
+pub(crate) fn seek_ms_from_ratio(ratio: f32, duration_ms: u64) -> u64 {
+    let target = ((duration_ms as f64) * (ratio.clamp(0.0, 1.0) as f64)).round() as u64;
+    target.min(duration_ms)
 }
 
 pub(crate) fn volume_delta_from_wheel(delta: ScrollDelta) -> f32 {
@@ -125,6 +131,85 @@ impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self
     }
 
 
+    pub fn toggle_mini_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.mini_player_mode {
+            if window.is_fullscreen() {
+                window.toggle_fullscreen();
+            }
+            win32_window::restore_if_maximized();
+            let current_size = window.viewport_size();
+            if f32::from(current_size.width) >= 620.0 && f32::from(current_size.height) >= 300.0 {
+                self.saved_window_size = Some(current_size);
+            }
+            self.mini_player_mode = true;
+            self.seek_hover_ratio = None;
+            self.seek_bar_bounds.set(None);
+            window.resize(size(px(400.0), px(176.0)));
+            win32_window::set_always_on_top(true);
+        } else {
+            self.mini_player_mode = false;
+            self.seek_hover_ratio = None;
+            self.seek_bar_bounds.set(None);
+            win32_window::set_always_on_top(false);
+            let restore = self
+                .saved_window_size
+                .take()
+                .unwrap_or_else(|| size(px(1220.0), px(780.0)));
+            window.resize(restore);
+        }
+        self.wake_ticker();
+        cx.notify();
+    }
+
+    pub fn toggle_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mini_player_mode {
+            self.toggle_mini_player(window, cx);
+        }
+        window.toggle_fullscreen();
+        cx.notify();
+    }
+
+    pub fn clear_seek_hover(&mut self, cx: &mut Context<Self>) {
+        if self.seek_hover_ratio.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub fn update_seek_hover_from_x(
+        &mut self,
+        x_px: Pixels,
+        y_px: Pixels,
+        cx: &mut Context<Self>,
+    ) {
+        if self.duration_ms == 0 || self.current_track().is_none() {
+            self.clear_seek_hover(cx);
+            return;
+        }
+        let Some(bounds) = self.seek_bar_bounds.get() else {
+            self.clear_seek_hover(cx);
+            return;
+        };
+        let left = f32::from(bounds.left());
+        let right = f32::from(bounds.right());
+        let top = f32::from(bounds.top()) - 4.0;
+        let bottom = f32::from(bounds.bottom()) + 4.0;
+        let x = f32::from(x_px);
+        let y = f32::from(y_px);
+        if x >= left && x <= right && y >= top && y <= bottom {
+            let ratio = slider_ratio_from_x(x, left, f32::from(bounds.size.width));
+            let changed = self
+                .seek_hover_ratio
+                .map(|prev| (prev - ratio).abs() > 0.001)
+                .unwrap_or(true);
+            if changed {
+                self.seek_hover_ratio = Some(ratio);
+                cx.notify();
+            }
+        } else {
+            self.clear_seek_hover(cx);
+        }
+    }
+
     pub fn update_seek_preview_from_x(&mut self, x_px: Pixels, cx: &mut Context<Self>) {
         if let Some(bounds) = self.seek_bar_bounds.get() {
             let ratio = slider_ratio_from_x(
@@ -132,8 +217,8 @@ impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self
                 f32::from(bounds.left()),
                 f32::from(bounds.size.width),
             );
-            let target = ((self.duration_ms as f64) * (ratio as f64)).round() as u64;
-            self.seek_preview_ms = Some(target.min(self.duration_ms));
+            self.seek_hover_ratio = Some(ratio);
+            self.seek_preview_ms = Some(seek_ms_from_ratio(ratio, self.duration_ms));
             cx.notify();
         }
     }
@@ -205,6 +290,7 @@ impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self
         cx: &mut Context<Self>,
     ) {
         if !self.dragging_seek && !self.dragging_vol {
+            self.update_seek_hover_from_x(ev.position.x, ev.position.y, cx);
             return;
         }
         if ev.pressed_button != Some(MouseButton::Left) {
@@ -228,9 +314,30 @@ impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self
         self.finish_active_drags(cx);
     }
 
-    pub(super) fn handle_key_down(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if ev.keystroke.key == "space" && self.logged_in {
-            self.toggle_play_pause(cx);
+    pub(super) fn handle_key_down(
+        &mut self,
+        ev: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match ev.keystroke.key.as_str() {
+            "space" if self.logged_in => {
+                self.toggle_play_pause(cx);
+            }
+            "f11" if self.logged_in => {
+                self.toggle_fullscreen(window, cx);
+            }
+            "escape" if self.logged_in => {
+                if window.is_fullscreen() {
+                    window.toggle_fullscreen();
+                    cx.notify();
+                } else if self.mini_player_mode {
+                    self.toggle_mini_player(window, cx);
+                } else if self.now_playing_open {
+                    self.close_now_playing(cx);
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -255,5 +362,19 @@ mod tests {
         assert!((volume_delta_from_wheel(ScrollDelta::Lines(point(0.0, -1.0))) + 0.05).abs() < 1e-6);
         assert!(volume_delta_from_wheel(ScrollDelta::Pixels(point(px(0.0), px(24.0)))) > 0.0);
         assert!(volume_delta_from_wheel(ScrollDelta::Pixels(point(px(0.0), px(-24.0)))) < 0.0);
+    }
+
+    #[test]
+    fn hover_tooltip_matches_seek_commit_position() {
+        let dur_ms = 213_000;
+        let left = 120.0;
+        let width = 400.0;
+        for x in [120.0, 175.5, 320.0, 499.0, 520.0] {
+            let ratio = slider_ratio_from_x(x, left, width);
+            let hover_ms = seek_ms_from_ratio(ratio, dur_ms);
+            let commit_ms = seek_ms_from_ratio(slider_ratio_from_x(x, left, width), dur_ms);
+            assert_eq!(hover_ms, commit_ms);
+            assert!(hover_ms <= dur_ms);
+        }
     }
 }

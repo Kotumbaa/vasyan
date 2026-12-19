@@ -65,7 +65,7 @@ fn main() {
         let bounds = Bounds::centered(None, size(px(1220.0), px(780.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(900.0), px(600.0))),
+            window_min_size: Some(size(px(360.0), px(168.0))),
             window_background: WindowBackgroundAppearance::Opaque,
             titlebar: Some(TitlebarOptions {
                 title: Some("vasyan".into()),

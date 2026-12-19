@@ -44,11 +44,38 @@ impl Titlebar {
 
 fn window_controls(app: &VasyanApp, window: &Window, cx: &Context<VasyanApp>) -> AnyElement {
     let is_max = window.is_maximized();
+    let is_fs = window.is_fullscreen();
     div()
         .flex()
         .items_center()
         .gap_1()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .when(app.logged_in, |el| {
+            el.child(window_btn(
+                app,
+                "win-mini-player",
+                icons::MINI_PLAYER,
+                false,
+                cx,
+                cx.listener(|this, _, window, cx| {
+                    this.toggle_mini_player(window, cx);
+                }),
+            ))
+            .child(window_btn(
+                app,
+                "win-fullscreen",
+                if is_fs {
+                    icons::FULLSCREEN_EXIT
+                } else {
+                    icons::FULLSCREEN
+                },
+                false,
+                cx,
+                cx.listener(|this, _, window, cx| {
+                    this.toggle_fullscreen(window, cx);
+                }),
+            ))
+        })
         .child(window_btn(
             app,
             "win-min",

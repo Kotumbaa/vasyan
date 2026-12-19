@@ -75,6 +75,44 @@ pub fn apply_rounded_corners(img: &mut RgbaImage, radius: f32) {
     }
 }
 
+/// Relative luminance (WCAG 2.1) for linear-ish sRGB `[0.0..=1.0]` channels.
+pub fn relative_luminance(rgb: [f32; 3]) -> f32 {
+    fn channel(c: f32) -> f32 {
+        let c = c.clamp(0.0, 1.0);
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    0.2126 * channel(rgb[0]) + 0.7152 * channel(rgb[1]) + 0.0722 * channel(rgb[2])
+}
+
+/// Binary-searches HSL lightness so that `hsl_to_rgb(h, s, l)` stays within `[min_lum, max_lum]`.
+fn clamp_hsl_luminance(h: f32, s: f32, initial_l: f32, min_lum: f32, max_lum: f32) -> [f32; 3] {
+    let rgb = hsl_to_rgb(h, s, initial_l);
+    let lum = relative_luminance(rgb);
+    if (min_lum..=max_lum).contains(&lum) {
+        return rgb;
+    }
+    let target = lum.clamp(min_lum, max_lum);
+    let (mut lo, mut hi) = if lum < target {
+        (initial_l, 1.0_f32)
+    } else {
+        (0.0_f32, initial_l)
+    };
+    for _ in 0..16 {
+        let mid = (lo + hi) * 0.5;
+        let mid_lum = relative_luminance(hsl_to_rgb(h, s, mid));
+        if mid_lum < target {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    hsl_to_rgb(h, s, (lo + hi) * 0.5)
+}
+
 fn extract_ambient_colors(img: &RgbaImage) -> ([f32; 3], [f32; 3]) {
     let raw = img.as_raw();
     let pixel_count = (img.width() * img.height()) as usize;
@@ -128,10 +166,10 @@ fn extract_ambient_colors(img: &RgbaImage) -> ([f32; 3], [f32; 3]) {
     // instead of amplifying faint warm JPEG artifacts or tiny details into a yellow tint.
     if chromatic_ratio < 0.05 || total_weight <= 0.0 {
         let (_, _, avg_l) = rgb_to_hsl(avg_r, avg_g, avg_b);
-        let backdrop_l = (0.16 + avg_l * 0.12).clamp(0.16, 0.28);
+        let backdrop_l = (0.16 + avg_l * 0.09).clamp(0.16, 0.25);
         return (
-            hsl_to_rgb(220.0, 0.06, 0.84),
-            hsl_to_rgb(220.0, 0.05, backdrop_l),
+            clamp_hsl_luminance(220.0 / 360.0, 0.06, 0.84, 0.38, 0.78),
+            clamp_hsl_luminance(220.0 / 360.0, 0.05, backdrop_l, 0.015, 0.060),
         );
     }
 
@@ -143,8 +181,8 @@ fn extract_ambient_colors(img: &RgbaImage) -> ([f32; 3], [f32; 3]) {
     let (h, s, _) = rgb_to_hsl(base_r, base_g, base_b);
     let accent_s = (0.06 + (s.clamp(0.35, 0.85) - 0.06) * coverage).clamp(0.06, 0.85);
     let backdrop_s = (0.05 + (s.clamp(0.25, 0.55) - 0.05) * coverage).clamp(0.05, 0.55);
-    let accent = hsl_to_rgb(h, accent_s, 0.70);
-    let backdrop = hsl_to_rgb(h, backdrop_s, 0.22);
+    let accent = clamp_hsl_luminance(h, accent_s, 0.70, 0.38, 0.78);
+    let backdrop = clamp_hsl_luminance(h, backdrop_s, 0.22, 0.015, 0.060);
     (accent, backdrop)
 }
 
@@ -272,4 +310,40 @@ fn hsl_to_rgb(h: f32, s: f32, l: f32) -> [f32; 3] {
         hue2rgb(p, q, h).clamp(0.0, 1.0),
         hue2rgb(p, q, h - 1.0 / 3.0).clamp(0.0, 1.0),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn solid_cover(r: u8, g: u8, b: u8) -> RgbaImage {
+        RgbaImage::from_pixel(16, 16, image::Rgba([r, g, b, 255]))
+    }
+
+    #[test]
+    fn ambient_luminance_stays_readable_on_extreme_covers() {
+        for (name, rgb) in [
+            ("white", (255, 255, 255)),
+            ("black", (0, 0, 0)),
+            ("bright_yellow", (255, 238, 40)),
+            ("cyan", (0, 240, 255)),
+            ("deep_blue", (16, 32, 160)),
+        ] {
+            let (accent, backdrop) = extract_ambient_colors(&solid_cover(rgb.0, rgb.1, rgb.2));
+            let acc_lum = relative_luminance(accent);
+            let bg_lum = relative_luminance(backdrop);
+            assert!(
+                (0.37..=0.79).contains(&acc_lum),
+                "{name}: accent luminance {acc_lum:.3} out of readable range ({accent:?})"
+            );
+            assert!(
+                (0.014..=0.062).contains(&bg_lum),
+                "{name}: backdrop luminance {bg_lum:.3} out of readable range ({backdrop:?})"
+            );
+            assert!(
+                backdrop[0] > 0.0 || backdrop[1] > 0.0 || backdrop[2] > 0.0,
+                "{name}: backdrop must never be pure #000000"
+            );
+        }
+    }
 }
