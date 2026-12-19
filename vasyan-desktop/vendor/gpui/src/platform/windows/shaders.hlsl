@@ -1254,9 +1254,10 @@ BackdropBlurCompositeVertexOutput backdrop_blur_composite_vertex(uint vertex_id:
 }
 
 float liquid_glass_profile(float x) {
-    // Exponential refraction profile from OverShifted/LiquidGlass:
-    // near 0 at the outer rim (strong bending), rising smoothly to 1 in the interior.
-    return saturate(1.0 - 2.3 * pow(5.2 * 2.7182818, -6.9 * x - 0.7));
+    // Spherical convex-lens slope over the full bevel width [0..1]
+    // (the raw pow(5.2*e, -6.9*x) from OverShifted/LiquidGlass collapsed to ~0 after 2px on screen-space bevels).
+    x = saturate(x);
+    return sqrt(max(0.0, 1.0 - x * x));
 }
 
 float liquid_glass_noise(float2 p) {
@@ -1276,19 +1277,19 @@ float4 backdrop_blur_composite_fragment(BackdropBlurCompositeFragmentInput input
 
     // Adaptive optical bezel width scales cleanly from small pills (26px) to player bar (84px).
     float min_dim = min(quad.bounds.size.x, quad.bounds.size.y);
-    float bezel = clamp(min_dim * 0.34, 8.0, 26.0);
+    float bezel = clamp(min_dim * 0.36, 10.0, 28.0);
     float x = saturate(edge_px / bezel);
 
-    float profile = liquid_glass_profile(x);
-    float refract_strength = pow(1.0 - profile, 1.15);
-    float max_shift_px = min(bezel * 1.15, 28.0);
-    // Inward (-outward) lens displacement so underlying artwork/text bends and splits into R/G/B inside the glass bevel.
-    float2 shift_uv = (-outward * (refract_strength * max_shift_px)) / global_viewport_size;
+    // Broad smooth Snell-like lens strength: 1.0 at the rim, ~0.8 at mid-bezel, 0.0 at interior.
+    float refract_strength = pow(liquid_glass_profile(x), 1.6);
+    float max_shift_px = min(bezel * 0.65, 18.0);
+    // +outward pulls backdrop artwork/text from just outside the edge into the glass bevel.
+    float2 shift_uv = (outward * (refract_strength * max_shift_px)) / global_viewport_size;
 
-    // Strong spectral R/G/B separation on the sharp backdrop across the optical bevel.
-    float2 uv_r = saturate(uv + shift_uv * 1.65);
+    // Wide spectral R/G/B separation on the sharp backdrop across the whole bevel.
+    float2 uv_r = saturate(uv + shift_uv * 1.48);
     float2 uv_g = saturate(uv + shift_uv * 1.00);
-    float2 uv_b = saturate(uv + shift_uv * 0.35);
+    float2 uv_b = saturate(uv + shift_uv * 0.52);
     float3 sharp_rgb = float3(
         t_sharp.Sample(s_sprite, uv_r).r,
         t_sharp.Sample(s_sprite, uv_g).g,
@@ -1296,21 +1297,21 @@ float4 backdrop_blur_composite_fragment(BackdropBlurCompositeFragmentInput input
     );
 
     // Soft blurred interior sample for readable text in the middle of the pill.
-    float3 blurred_rgb = t_sprite.Sample(s_sprite, saturate(uv + shift_uv * 0.30)).rgb;
-    float sharp_mix = smoothstep(0.02, 0.45, refract_strength);
+    float3 blurred_rgb = t_sprite.Sample(s_sprite, saturate(uv + shift_uv * 0.25)).rgb;
+    float sharp_mix = smoothstep(0.05, 0.55, refract_strength) * 0.92;
     float3 refracted = lerp(blurred_rgb, sharp_rgb, sharp_mix);
 
     // Preserve rich spectral saturation; reduce tint opacity inside the lens bevel so R/G/B stays crisp.
     float luma = dot(refracted, float3(0.2126, 0.7152, 0.0722));
     float3 vibrant = saturate(lerp(float3(luma, luma, luma), refracted, 1.38));
-    float effective_tint_a = input.tint_color.a * (1.0 - sharp_mix * 0.65);
+    float effective_tint_a = input.tint_color.a * (1.0 - sharp_mix * 0.72);
     float3 glass_rgb = lerp(vibrant, input.tint_color.rgb, effective_tint_a);
 
     // Thin, restrained specular edge highlight (no thick white border washing out RGB dispersion).
     float rim_angle = dot(outward, normalize(float2(-0.62, -0.78)));
     float directional = pow(saturate(abs(rim_angle)), 1.6);
-    float rim_band = 1.0 - smoothstep(0.0, 1.6, edge_px);
-    float bevel_glow = (1.0 - smoothstep(0.0, 0.30, x)) * 0.04 * saturate(rim_angle * 0.5 + 0.5);
+    float rim_band = 1.0 - smoothstep(0.0, 1.8, edge_px);
+    float bevel_glow = (1.0 - smoothstep(0.0, 0.35, x)) * 0.05 * saturate(rim_angle * 0.5 + 0.5);
     glass_rgb += rim_band * (0.06 + 0.12 * directional) + bevel_glow;
 
     // Tiny anti-banding dither.
