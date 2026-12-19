@@ -137,7 +137,8 @@ impl MediaCard {
 
         let title_el = div()
             .when(self.center_text, |el| el.w_full().text_center())
-            .text_xs()
+            .text_size(px(theme::TEXT_SECONDARY))
+            .line_height(gpui::relative(theme::LEADING_TIGHT))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(theme::text_primary())
             .line_clamp(self.title_lines)
@@ -154,9 +155,10 @@ impl MediaCard {
                 el.child(
                     div()
                         .when(self.center_text, |s| s.w_full().text_center())
-                        .text_xs()
+                        .text_size(px(theme::TEXT_CAPTION))
+                        .line_height(gpui::relative(theme::LEADING_NORMAL))
                         .font_family(theme::FONT_META)
-                        .text_color(theme::text_muted())
+                        .text_color(theme::text_secondary())
                         .line_clamp(1)
                         .child(sub),
                 )

@@ -6,6 +6,18 @@ use std::sync::Arc;
 pub const FONT_FAMILY: &str = "Geist";
 pub const FONT_META: &str = "IBM Plex Sans";
 
+// Unified typography scale (logical px — scales cleanly across Windows 100%–200% DPI).
+pub const TEXT_HERO: f32 = 26.0;
+pub const TEXT_TITLE: f32 = 22.0;
+pub const TEXT_SECTION: f32 = 18.0;
+pub const TEXT_SUBTITLE: f32 = 15.0;
+pub const TEXT_BODY: f32 = 14.0;
+pub const TEXT_SECONDARY: f32 = 12.5;
+pub const TEXT_CAPTION: f32 = 11.5;
+
+pub const LEADING_TIGHT: f32 = 1.22;
+pub const LEADING_NORMAL: f32 = 1.40;
+
 pub const BASE_BG_HEX: u32 = 0x0D0F14;
 pub const BASE_BG_RGB: [f32; 3] = [13.0 / 255.0, 15.0 / 255.0, 20.0 / 255.0];
 
@@ -34,15 +46,17 @@ pub fn base_bg() -> Hsla {
 }
 
 pub fn text_primary() -> Hsla {
-    hex_alpha(0xF5F6FA, 0.96)
+    hex_alpha(0xF6F7FB, 0.96)
 }
 
 pub fn text_secondary() -> Hsla {
-    hex_alpha(0xC8CDD9, 0.68)
+    // Improved contrast on #0D0F14 glass surfaces (~7.4:1 effective luminance contrast).
+    hex_alpha(0xDCE1EC, 0.78)
 }
 
 pub fn text_muted() -> Hsla {
-    hex_alpha(0x9AA2B4, 0.50)
+    // Readable metadata contrast across 100%–200% Windows DPI (~4.9:1 on #0D0F14).
+    hex_alpha(0xB4BCCE, 0.64)
 }
 
 pub fn surface_glass(alpha: f32) -> Hsla {

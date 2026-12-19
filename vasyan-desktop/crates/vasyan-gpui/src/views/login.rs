@@ -55,14 +55,17 @@ pub fn render(app: &VasyanApp, window: &Window, cx: &Context<VasyanApp>) -> AnyE
                                         .gap_1()
                                         .child(
                                             div()
-                                                .text_2xl()
+                                                .text_size(px(theme::TEXT_HERO))
+                                                .line_height(gpui::relative(theme::LEADING_TIGHT))
                                                 .font_weight(gpui::FontWeight::BOLD)
                                                 .text_color(theme::text_primary())
                                                 .child("vasyan"),
                                         )
                                         .child(
                                             div()
-                                                .text_sm()
+                                                .font_family(theme::FONT_META)
+                                                .text_size(px(theme::TEXT_SECONDARY))
+                                                .line_height(gpui::relative(theme::LEADING_NORMAL))
                                                 .text_color(theme::text_secondary())
                                                 .child(if app.registering {
                                                     "Регистрация в vasyan"

@@ -11,6 +11,7 @@ impl VasyanApp {
             wave_vibe: self.wave_vibe.clone(),
             preferred_platform: self.preferred_platform.clone(),
             cache_max_mb: self.cache_max_mb,
+            smooth_transition: self.smooth_transition,
         };
         runtime::tokio_runtime().spawn(async move {
             let _ = tokio::task::spawn_blocking(move || storage::save_settings(&settings)).await;
@@ -170,6 +171,7 @@ impl VasyanApp {
     }
 
     pub fn logout(&mut self, cx: &mut Context<Self>) {
+        crate::playback::cancel_prefetches();
         self.audio.stop();
         self.set_playback_state(false, false);
         self.current_index = None;

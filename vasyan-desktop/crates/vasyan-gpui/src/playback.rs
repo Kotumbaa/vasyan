@@ -1,7 +1,12 @@
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
+use tokio::task::AbortHandle;
 use vasyan_core::api::LinerApi;
 use vasyan_core::audio::{
-    effective_audio_volume, normalization_gain, play_cached_bytes, prepare_and_play,
-    ActiveStreamSource, AudioEngine,
+    effective_audio_volume, normalization_gain, play_cached_bytes_fade,
+    prefetch_progressive_bytes, prepare_and_play_fade, ActiveStreamSource, AudioEngine,
 };
 use vasyan_core::logger;
 use vasyan_core::models::{ResolvedRelayStream, Track};
@@ -15,7 +20,117 @@ pub struct PlayTrackOutcome {
     pub duration_ms: u64,
     pub active_stream: Option<ActiveStreamSource>,
     pub measured_loudness: Option<f32>,
+    pub startup_ms: u64,
     pub result: Result<(), String>,
+}
+
+static PREFETCH_GEN: AtomicU64 = AtomicU64::new(0);
+static PREFETCH_HANDLES: OnceLock<Mutex<Vec<AbortHandle>>> = OnceLock::new();
+static PREFETCH_INFLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+pub fn cancel_prefetches() {
+    PREFETCH_GEN.fetch_add(1, Ordering::SeqCst);
+    let handles = PREFETCH_HANDLES.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(mut guard) = handles.lock() {
+        for h in guard.drain(..) {
+            h.abort();
+        }
+    }
+}
+
+/// Prefetches up to 3 upcoming tracks sequentially on the Tokio runtime.
+/// Cancels any previous stale prefetch batch and skips already cached/in-flight tracks.
+pub fn schedule_prefetch_upcoming(
+    api: LinerApi,
+    tracks: Vec<Track>,
+    preferred_platform: String,
+    cache_max_mb: u64,
+) {
+    cancel_prefetches();
+    let prefetch_gen = PREFETCH_GEN.load(Ordering::SeqCst);
+
+    let mut seen = HashSet::new();
+    let batch: Vec<Track> = tracks
+        .into_iter()
+        .filter(|t| !t.id.is_empty() && seen.insert(t.id.clone()))
+        .take(3)
+        .collect();
+    if batch.is_empty() {
+        return;
+    }
+
+    let handle = crate::runtime::tokio_runtime().spawn(async move {
+        let inflight_lock = PREFETCH_INFLIGHT.get_or_init(|| Mutex::new(HashSet::new()));
+        for track in batch {
+            if PREFETCH_GEN.load(Ordering::SeqCst) != prefetch_gen {
+                return;
+            }
+            let track_id = track.id.clone();
+            let already_cached = tokio::task::spawn_blocking({
+                let id = track_id.clone();
+                move || storage::has_cached_audio(&id)
+            })
+            .await
+            .unwrap_or(false);
+            if already_cached {
+                continue;
+            }
+            let acquired = inflight_lock
+                .lock()
+                .map(|mut s| s.insert(track_id.clone()))
+                .unwrap_or(false);
+            if !acquired {
+                continue;
+            }
+
+            let t0 = Instant::now();
+            let res = resolve_with_priority(&api, &track, &preferred_platform).await;
+            if PREFETCH_GEN.load(Ordering::SeqCst) != prefetch_gen {
+                if let Ok(mut s) = inflight_lock.lock() {
+                    s.remove(&track_id);
+                }
+                return;
+            }
+            if let Ok(stream) = res {
+                if !stream.is_hls {
+                    if let Ok(bytes) = prefetch_progressive_bytes(api.http(), &stream).await {
+                        if PREFETCH_GEN.load(Ordering::SeqCst) == prefetch_gen {
+                            let save_id = track_id.clone();
+                            let _ = tokio::task::spawn_blocking(move || {
+                                storage::save_cached_audio(&save_id, &bytes, cache_max_mb);
+                            })
+                            .await;
+                            logger::log(
+                                "perf",
+                                format!(
+                                    "Prefetched {track_id} ({}) to cache in {}ms",
+                                    stream.source,
+                                    t0.elapsed().as_millis()
+                                ),
+                            );
+                        }
+                    }
+                } else {
+                    logger::log(
+                        "perf",
+                        format!(
+                            "Pre-resolved HLS {track_id} ({}) in {}ms",
+                            stream.source,
+                            t0.elapsed().as_millis()
+                        ),
+                    );
+                }
+            }
+            if let Ok(mut s) = inflight_lock.lock() {
+                s.remove(&track_id);
+            }
+        }
+    });
+
+    let handles = PREFETCH_HANDLES.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(mut guard) = handles.lock() {
+        guard.push(handle.abort_handle());
+    }
 }
 
 pub async fn resolve_and_play_track(
@@ -27,10 +142,13 @@ pub async fn resolve_and_play_track(
     preferred_platform: String,
     cache_max_mb: u64,
     known_loudness: Option<f32>,
+    fade_in_ms: u16,
 ) -> PlayTrackOutcome {
+    let t_total = Instant::now();
     let track_id = track.id.clone();
     let track_dur = track.duration_ms;
 
+    let t_cache = Instant::now();
     let cached_opt = tokio::task::spawn_blocking({
         let id = track_id.clone();
         move || storage::load_cached_audio(&id)
@@ -38,21 +156,32 @@ pub async fn resolve_and_play_track(
     .await
     .ok()
     .flatten();
+    let cache_ms = t_cache.elapsed().as_millis() as u64;
 
     if let Some(cached_bytes) = cached_opt {
         let norm_gain = normalization_gain(known_loudness);
         let effective_vol = effective_audio_volume(user_vol, norm_gain);
-        match play_cached_bytes(
+        let t_play = Instant::now();
+        match play_cached_bytes_fade(
             engine.clone(),
             cached_bytes,
             epoch,
             effective_vol,
             track_dur,
             known_loudness.is_none(),
+            fade_in_ms,
         )
         .await
         {
             Ok((src, resolved_dur, measured)) => {
+                let play_ms = t_play.elapsed().as_millis() as u64;
+                let total_ms = t_total.elapsed().as_millis() as u64;
+                logger::log(
+                    "perf",
+                    format!(
+                        "Play {track_id} via CACHE: cache={cache_ms}ms play={play_ms}ms total={total_ms}ms"
+                    ),
+                );
                 let final_measured = if known_loudness.is_none() {
                     if let Some(db) = measured {
                         let rep_api = api.clone();
@@ -73,6 +202,7 @@ pub async fn resolve_and_play_track(
                     duration_ms: resolved_dur.max(track_dur),
                     active_stream: Some(src),
                     measured_loudness: final_measured,
+                    startup_ms: total_ms,
                     result: Ok(()),
                 };
             }
@@ -82,6 +212,8 @@ pub async fn resolve_and_play_track(
         }
     }
 
+    let t_resolve = Instant::now();
+    let had_cached_url = shared_stream_resolver().get_cached(&track.id).is_some();
     let resolved = match resolve_with_priority(&api, &track, &preferred_platform).await {
         Ok(s) => s,
         Err(e) => {
@@ -93,10 +225,12 @@ pub async fn resolve_and_play_track(
                 duration_ms: track_dur,
                 active_stream: None,
                 measured_loudness: None,
+                startup_ms: t_total.elapsed().as_millis() as u64,
                 result: Err(e),
             };
         }
     };
+    let resolve_ms = t_resolve.elapsed().as_millis() as u64;
 
     let mut current_stream = resolved;
     let mut retried_yt = false;
@@ -114,7 +248,8 @@ pub async fn resolve_and_play_track(
         let resolved_loudness = current_stream.loudness_db;
         let stream_source = current_stream.source.clone();
 
-        match prepare_and_play(
+        let t_play = Instant::now();
+        match prepare_and_play_fade(
             api.http().clone(),
             engine.clone(),
             current_stream,
@@ -122,10 +257,19 @@ pub async fn resolve_and_play_track(
             effective_vol,
             track_dur,
             initial_loudness.is_none(),
+            fade_in_ms,
         )
         .await
         {
             Ok((src, resolved_dur, measured, prog_bytes)) => {
+                let play_ms = t_play.elapsed().as_millis() as u64;
+                let total_ms = t_total.elapsed().as_millis() as u64;
+                logger::log(
+                    "perf",
+                    format!(
+                        "Play {track_id} via {source_label} (url_cache={had_cached_url}): cache={cache_ms}ms resolve={resolve_ms}ms play={play_ms}ms total={total_ms}ms"
+                    ),
+                );
                 if let Some(bytes) = prog_bytes {
                     let save_id = track_id.clone();
                     tokio::task::spawn_blocking(move || {
@@ -152,6 +296,7 @@ pub async fn resolve_and_play_track(
                     duration_ms: resolved_dur.max(track_dur),
                     active_stream: Some(src),
                     measured_loudness: store_db,
+                    startup_ms: total_ms,
                     result: Ok(()),
                 };
             }
@@ -192,6 +337,7 @@ pub async fn resolve_and_play_track(
                     duration_ms: track_dur,
                     active_stream: None,
                     measured_loudness: None,
+                    startup_ms: t_total.elapsed().as_millis() as u64,
                     result: Err(e),
                 };
             }
@@ -200,11 +346,8 @@ pub async fn resolve_and_play_track(
 }
 
 fn shared_stream_resolver() -> &'static vasyan_core::stream_resolver::StreamResolver {
-    use std::sync::OnceLock;
-    use vasyan_core::stream_resolver::StreamResolver;
-
-    static RESOLVER: OnceLock<StreamResolver> = OnceLock::new();
-    RESOLVER.get_or_init(StreamResolver::new)
+    static RESOLVER: OnceLock<vasyan_core::stream_resolver::StreamResolver> = OnceLock::new();
+    RESOLVER.get_or_init(vasyan_core::stream_resolver::StreamResolver::new)
 }
 
 async fn resolve_with_priority(

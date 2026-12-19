@@ -130,6 +130,9 @@ impl VasyanApp {    pub fn set_wave_vibe(&mut self, vibe: String, cx: &mut Conte
             .unwrap_or(0);
         self.queue.insert(insert_idx, track.clone());
         self.original_queue.push(track);
+        if let Some(cur) = self.current_index {
+            self.prefetch_upcoming_from(cur);
+        }
         cx.notify();
     }
 
@@ -244,11 +247,17 @@ impl VasyanApp {    pub fn set_wave_vibe(&mut self, vibe: String, cx: &mut Conte
                 self.current_index = self.queue.iter().position(|t| t.id == id);
             }
         }
+        if let Some(cur) = self.current_index {
+            self.prefetch_upcoming_from(cur);
+        }
         cx.notify();
     }
 
     pub fn cycle_repeat(&mut self, cx: &mut Context<Self>) {
         self.repeat_mode = self.playback_core.cycle_repeat_mode();
+        if let Some(cur) = self.current_index {
+            self.prefetch_upcoming_from(cur);
+        }
         cx.notify();
     }
 

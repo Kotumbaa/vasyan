@@ -31,6 +31,10 @@ fn default_cache_mb() -> u64 {
     512
 }
 
+fn default_smooth_transition() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     #[serde(default = "default_volume")]
@@ -41,6 +45,8 @@ pub struct AppSettings {
     pub preferred_platform: String,
     #[serde(default = "default_cache_mb")]
     pub cache_max_mb: u64,
+    #[serde(default = "default_smooth_transition")]
+    pub smooth_transition: bool,
 }
 
 impl Default for AppSettings {
@@ -50,6 +56,7 @@ impl Default for AppSettings {
             wave_vibe: default_vibe(),
             preferred_platform: default_platform(),
             cache_max_mb: default_cache_mb(),
+            smooth_transition: default_smooth_transition(),
         }
     }
 }
@@ -200,6 +207,14 @@ pub fn load_cached_audio(track_id: &str) -> Option<Vec<u8>> {
     } else {
         Some(bytes)
     }
+}
+
+pub fn has_cached_audio(track_id: &str) -> bool {
+    if track_id.is_empty() {
+        return false;
+    }
+    let path = cache_dir().join(format!("{}.bin", sanitize_track_id(track_id)));
+    fs::metadata(&path).map(|m| m.is_file() && m.len() > 0).unwrap_or(false)
 }
 
 pub fn save_cached_audio(track_id: &str, bytes: &[u8], max_mb: u64) {

@@ -30,7 +30,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .pb(px(112.0))
                 .child(
                     div()
-                        .text_xl()
+                        .text_size(px(theme::TEXT_TITLE))
+                        .line_height(gpui::relative(theme::LEADING_TIGHT))
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::text_primary())
                         .child("Настройки"),
@@ -80,6 +81,65 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                                         cx,
                                                     );
                                                 }),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .pt_2()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(theme::text_primary())
+                                                    .child("Плавный переход между треками"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(theme::text_secondary())
+                                                    .child(match app.last_startup_ms {
+                                                        Some(ms) => format!(
+                                                            "Мягкое нарастание при переключении · последний старт: {ms} мс"
+                                                        ),
+                                                        None => "Мягкое нарастание громкости при старте и переключении треков".to_string(),
+                                                    }),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .gap_2()
+                                            .child(
+                                                GlassButton::new("fade-on", "Включён")
+                                                    .selected(app.smooth_transition)
+                                                    .render(
+                                                        app,
+                                                        cx,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            this.set_smooth_transition(true, cx);
+                                                        }),
+                                                    ),
+                                            )
+                                            .child(
+                                                GlassButton::new("fade-off", "Выключен")
+                                                    .selected(!app.smooth_transition)
+                                                    .render(
+                                                        app,
+                                                        cx,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            this.set_smooth_transition(false, cx);
+                                                        }),
+                                                    ),
                                             ),
                                     ),
                             ),

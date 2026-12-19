@@ -14,8 +14,9 @@ pub use engine::AudioEngine;
 pub use loudness::{effective_audio_volume, measure_bytes_loudness_db, normalization_gain};
 #[cfg(feature = "desktop-audio")]
 pub use streaming::{
-    play_cached_bytes, play_from_source, play_from_source_with_autoplay, prepare_and_play,
-    ActiveStreamSource, HlsSegment,
+    play_cached_bytes, play_cached_bytes_fade, play_from_source, play_from_source_with_autoplay,
+    prefetch_progressive_bytes, prepare_and_play, prepare_and_play_fade, ActiveStreamSource,
+    HlsSegment,
 };
 #[cfg(all(test, feature = "desktop-audio"))]
 pub(crate) use streaming::download_progressive_bytes;
@@ -190,5 +191,16 @@ mod tests {
             (expected_db - streamed_db).abs() < 0.05,
             "loudness mismatch: expected={expected_db}, streamed={streamed_db}"
         );
+    }
+
+    #[test]
+    fn test_fade_in_source_ramps_smoothly() {
+        let samples = vec![1.0_f32; 400];
+        let buf = rodio::buffer::SamplesBuffer::new(2, 2000, samples);
+        let faded: Vec<f32> = engine::FadeInSource::new(buf, 100).collect();
+        assert_eq!(faded.len(), 400);
+        assert!(faded[0].abs() < 0.01, "first sample should start near zero: {}", faded[0]);
+        assert!(faded[200] > 0.5 && faded[200] < 0.9, "midpoint should ramp smoothly: {}", faded[200]);
+        assert!((faded[399] - 1.0).abs() < 0.01, "end sample should reach 1.0: {}", faded[399]);
     }
 }

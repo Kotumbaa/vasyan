@@ -1,8 +1,8 @@
 //! Повторяющиеся информационные блоки: заголовки секций, плашки ошибок и тексты загрузки/пустых состояний.
 
 use crate::icons;
-use crate::theme;
-use gpui::{AnyElement, SharedString, div, prelude::*};
+use crate::theme::{self, FONT_FAMILY, FONT_META};
+use gpui::{AnyElement, SharedString, div, prelude::*, px, relative};
 
 pub struct AlertBanner;
 
@@ -14,8 +14,10 @@ impl AlertBanner {
             .py_2()
             .rounded_xl()
             .bg(theme::hex_alpha(0xE05252, 0.16))
-            .text_xs()
-            .text_color(theme::hex_alpha(0xFF9A9A, 1.0))
+            .font_family(FONT_META)
+            .text_size(px(theme::TEXT_SECONDARY))
+            .line_height(relative(theme::LEADING_NORMAL))
+            .text_color(theme::hex_alpha(0xFFA8A8, 1.0))
             .child(message.into())
             .into_any_element()
     }
@@ -27,7 +29,9 @@ impl StatusMessage {
     pub fn loading(text: impl Into<SharedString>) -> AnyElement {
         div()
             .py_6()
-            .text_sm()
+            .font_family(FONT_META)
+            .text_size(px(theme::TEXT_BODY))
+            .line_height(relative(theme::LEADING_NORMAL))
             .text_color(theme::text_secondary())
             .child(text.into())
             .into_any_element()
@@ -36,7 +40,9 @@ impl StatusMessage {
     pub fn muted(text: impl Into<SharedString>) -> AnyElement {
         div()
             .py_8()
-            .text_sm()
+            .font_family(FONT_META)
+            .text_size(px(theme::TEXT_BODY))
+            .line_height(relative(theme::LEADING_NORMAL))
             .text_color(theme::text_muted())
             .child(text.into())
             .into_any_element()
@@ -46,7 +52,9 @@ impl StatusMessage {
         div()
             .py_6()
             .px_1p5()
-            .text_xs()
+            .font_family(FONT_META)
+            .text_size(px(theme::TEXT_CAPTION))
+            .line_height(relative(theme::LEADING_NORMAL))
             .text_color(theme::text_muted())
             .child(text.into())
             .into_any_element()
@@ -94,12 +102,14 @@ impl SectionHeader {
 
     pub fn render(self) -> AnyElement {
         let mut title_el = div()
+            .font_family(FONT_FAMILY)
             .font_weight(gpui::FontWeight::BOLD)
+            .line_height(relative(theme::LEADING_TIGHT))
             .text_color(theme::text_primary());
         title_el = match self.size {
-            HeaderSize::Sm => title_el.text_sm(),
-            HeaderSize::Lg => title_el.text_lg(),
-            HeaderSize::Xl => title_el.text_xl(),
+            HeaderSize::Sm => title_el.text_size(px(theme::TEXT_SUBTITLE)),
+            HeaderSize::Lg => title_el.text_size(px(theme::TEXT_SECTION)),
+            HeaderSize::Xl => title_el.text_size(px(theme::TEXT_TITLE)),
         };
         let left = div()
             .flex()

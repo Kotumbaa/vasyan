@@ -102,9 +102,15 @@ liner-desktop-rs\
 - Ошибки классифицируются на `DNS`, `TLS/DPI`, `Timeout`, `Proxy`, `Offline` с понятными русскими сообщениями. При неоднозначной ошибке регистрации появляется кнопка **«Попробовать войти»** (переключает в режим входа с сохранением введённых полей).
 - В `login.rs` и `settings.rs` добавлена кнопка **«Проверить связь» / «Диагностика подключения»** (`api.run_network_diagnostics()`): проверяет DNS, API сервера, YouTube и SoundCloud relay без передачи паролей, токенов и личных данных.
 
-### Ползунки (#2) и поиск (#9)
+### Ползунки (#2), запуск треков (#4), типографика (#5) и поиск (#9)
 
 - **`GlassSlider` (`views/slider.rs`, `views/player_bar.rs`, `app/navigation.rs`, `app/mod.rs`):** capture-фаза `window.on_mouse_event` для `MouseMoveEvent`/`MouseUpEvent` гарантирует перетаскивание за пределами полоски; расширенная hit-область (`26px`), сброс drag при потере фокуса окна (`observe_window_activation`), отпускание ЛКМ вне окна, регулировка громкости колёсиком мыши и клик mute/unmute. Перемотка показывает превью и выполняет один `seek_to` при отпускании с сохранением паузы (`play_from_source_with_autoplay`).
+- **Ускорение старта и предзагрузка (`playback.rs`, `audio/engine.rs`, `audio/streaming.rs`, `app/playback.rs`):**
+  - Замеры этапов (`cache_ms`, `resolve_ms`, `play_ms`, `total_ms`) пишутся в `[perf]` лог; последний `startup_ms` отображается в Настройках.
+  - Измерение громкости BS.1770 вынесено **после** старта воспроизведения (не задерживает первый звук).
+  - `schedule_prefetch_upcoming` последовательно предзагружает до 3 следующих треков (прогрессивные скачивает в кэш, HLS прогревает URL в `StreamResolver`) с дедупликацией и отменой устаревших задач (`AbortHandle` + `PREFETCH_GEN`) при переключении/перемешивании/смене повтора.
+  - `FadeInSource` (120 мс ease-out) обеспечивает мягкий переход без щелчков (опция «Плавный переход между треками» в Настройках).
+- **Типографика и контраст (`theme.rs`, `views/*`):** единая шкала размеров (`TEXT_HERO = 26`, `TEXT_TITLE = 22`, `TEXT_SECTION = 18`, `TEXT_SUBTITLE = 15`, `TEXT_BODY = 14`, `TEXT_SECONDARY = 12.5`, `TEXT_CAPTION = 11.5`) и интерлиньяжа (`LEADING_TIGHT = 1.22`, `LEADING_NORMAL = 1.40`, `LEADING_RELAXED = 1.50`), усиленный контраст `text_secondary` (`0xDCE1EC @ 0.78`) и `text_muted` (`0xB4BCCE @ 0.64`) на базе `#0D0F14` для читаемости кириллицы/латиницы на 100–200% DPI (`Geist` для заголовков, `IBM Plex Sans` для метаданных).
 - **Поиск и прямые ссылки (`vasyan-worker/src/catalog.ts`, `streamProxy.ts`):** `/v1/catalog/search` объединяет выдачу YouTube Music, SoundCloud и Spotify, ранжирует по исполнителю/названию/варианту записи (штрафуя нежелательные `cover`/`remix`/`slowed`/`live`), дедуплицирует с учётом длительности (`±12 s`) и поддерживает прямые ссылки SoundCloud (`soundcloud.com`, `on.soundcloud.com`), YouTube (`youtube.com`, `youtu.be`) и Spotify (`open.spotify.com`). Недоступные записи возвращают явную ошибку `TRACK_UNAVAILABLE` без автоматической подмены; для `sc:<id>` релей больше не подменяет трек другим аплоадом.
 
 [Windows CI](../.github/workflows/windows.yml) на ветке `windows-registration` проверяет ядро и собирает `vasyan-gpui.exe` для Windows x64. Артефакт содержит EXE, ZIP и SHA-256. Перед выпуском проверьте создание профиля, повторный вход, ошибки занятого имени и неверного пароля.

@@ -371,6 +371,7 @@ impl VasyanApp {
             wave_vibe: self.wave_vibe.clone(),
             preferred_platform: self.preferred_platform.clone(),
             cache_max_mb: self.cache_max_mb,
+            ..Default::default()
         });
     }
 

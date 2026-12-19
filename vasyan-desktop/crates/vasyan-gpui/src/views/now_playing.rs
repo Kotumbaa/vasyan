@@ -138,7 +138,8 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                                     div()
                                         .id("np-track-title")
                                         .cursor_pointer()
-                                        .text_2xl()
+                                        .text_size(px(theme::TEXT_HERO))
+                                        .line_height(gpui::relative(theme::LEADING_TIGHT))
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(if title_h > 0.3 {
                                             accent
@@ -162,7 +163,9 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                                     div()
                                         .id("np-track-artist")
                                         .cursor_pointer()
-                                        .text_base()
+                                        .font_family(theme::FONT_META)
+                                        .text_size(px(theme::TEXT_SUBTITLE))
+                                        .line_height(gpui::relative(theme::LEADING_NORMAL))
                                         .text_color(if artist_h > 0.3 {
                                             theme::text_primary()
                                         } else {

@@ -45,6 +45,27 @@ pub async fn play_cached_bytes(
     fallback_duration_ms: u64,
     need_loudness: bool,
 ) -> Result<(ActiveStreamSource, u64, Option<f32>), String> {
+    play_cached_bytes_fade(
+        engine,
+        bytes,
+        epoch,
+        effective_volume,
+        fallback_duration_ms,
+        need_loudness,
+        0,
+    )
+    .await
+}
+
+pub async fn play_cached_bytes_fade(
+    engine: AudioEngine,
+    bytes: Vec<u8>,
+    epoch: u64,
+    effective_volume: f32,
+    fallback_duration_ms: u64,
+    need_loudness: bool,
+    fade_in_ms: u16,
+) -> Result<(ActiveStreamSource, u64, Option<f32>), String> {
     let arc_bytes = Arc::new(bytes);
     let open_bytes = Arc::clone(&arc_bytes);
     let source_stream = tokio::task::spawn_blocking(move || SymphoniaSource::open(open_bytes, 0))
@@ -54,7 +75,16 @@ pub async fn play_cached_bytes(
         return Err("Прервано переключением трека".to_string());
     }
     let decoded_dur = source_stream.duration_ms();
-    let measured = if need_loudness {
+    let dur = if decoded_dur > 0 {
+        decoded_dur
+    } else {
+        fallback_duration_ms
+    };
+    // Start audio output BEFORE loudness scanning so first sound isn't delayed by BS.1770 analysis.
+    engine
+        .start_with_decoded_fade(epoch, source_stream, effective_volume, 0, true, true, fade_in_ms)
+        .await?;
+    let measured = if need_loudness && engine.current_epoch() == epoch {
         let loud_bytes = Arc::clone(&arc_bytes);
         tokio::task::spawn_blocking(move || measure_bytes_loudness_db(loud_bytes))
             .await
@@ -63,17 +93,6 @@ pub async fn play_cached_bytes(
     } else {
         None
     };
-    if engine.current_epoch() != epoch {
-        return Err("Прервано переключением трека".to_string());
-    }
-    let dur = if decoded_dur > 0 {
-        decoded_dur
-    } else {
-        fallback_duration_ms
-    };
-    engine
-        .start_with_decoded(epoch, source_stream, effective_volume, 0, true)
-        .await?;
     let source = ActiveStreamSource::Progressive {
         bytes: arc_bytes,
         duration_ms: dur,
@@ -197,6 +216,13 @@ pub(crate) async fn download_progressive_bytes(
     Ok(bytes.to_vec())
 }
 
+pub async fn prefetch_progressive_bytes(
+    client: &Client,
+    stream: &ResolvedRelayStream,
+) -> Result<Vec<u8>, String> {
+    download_progressive_bytes(client, stream).await
+}
+
 pub async fn prepare_and_play(
     client: Client,
     engine: AudioEngine,
@@ -205,6 +231,29 @@ pub async fn prepare_and_play(
     effective_volume: f32,
     fallback_duration_ms: u64,
     need_loudness: bool,
+) -> Result<(ActiveStreamSource, u64, Option<f32>, Option<Arc<Vec<u8>>>), String> {
+    prepare_and_play_fade(
+        client,
+        engine,
+        stream,
+        epoch,
+        effective_volume,
+        fallback_duration_ms,
+        need_loudness,
+        0,
+    )
+    .await
+}
+
+pub async fn prepare_and_play_fade(
+    client: Client,
+    engine: AudioEngine,
+    stream: ResolvedRelayStream,
+    epoch: u64,
+    effective_volume: f32,
+    fallback_duration_ms: u64,
+    need_loudness: bool,
+    fade_in_ms: u16,
 ) -> Result<(ActiveStreamSource, u64, Option<f32>, Option<Arc<Vec<u8>>>), String> {
     logger::log(
         "stream",
@@ -233,6 +282,7 @@ pub async fn prepare_and_play(
             effective_volume,
             need_loudness,
             true,
+            fade_in_ms,
         )
         .await?;
         let dur = if decoded_dur > 0 {
@@ -334,6 +384,7 @@ pub async fn prepare_and_play(
         effective_volume,
         need_loudness,
         true,
+        fade_in_ms,
     )
     .await?;
     let dur = source.duration_ms();
@@ -370,6 +421,7 @@ pub async fn play_from_source_with_autoplay(
         effective_volume,
         false,
         auto_play,
+        0,
     )
     .await?;
     Ok(())
@@ -384,6 +436,7 @@ async fn play_from_source_inner(
     effective_volume: f32,
     need_loudness: bool,
     auto_play: bool,
+    fade_in_ms: u16,
 ) -> Result<(Option<f32>, u64), String> {
     match source {
         ActiveStreamSource::Progressive { bytes, .. } => {
@@ -399,7 +452,19 @@ async fn play_from_source_inner(
                 return Ok((None, 0));
             }
             let dur = source_stream.duration_ms();
-            let measured = if need_loudness && target_ms == 0 {
+            // Start playback first; run BS.1770 loudness analysis after audio begins.
+            engine
+                .start_with_decoded_fade(
+                    epoch,
+                    source_stream,
+                    effective_volume,
+                    target_ms,
+                    true,
+                    auto_play,
+                    fade_in_ms,
+                )
+                .await?;
+            let measured = if need_loudness && target_ms == 0 && engine.current_epoch() == epoch {
                 let loud_bytes = Arc::clone(bytes);
                 tokio::task::spawn_blocking(move || measure_bytes_loudness_db(loud_bytes))
                     .await
@@ -408,19 +473,6 @@ async fn play_from_source_inner(
             } else {
                 None
             };
-            if engine.current_epoch() != epoch {
-                return Ok((None, 0));
-            }
-            engine
-                .start_with_decoded_mode(
-                    epoch,
-                    source_stream,
-                    effective_volume,
-                    target_ms,
-                    true,
-                    auto_play,
-                )
-                .await?;
             Ok((measured, dur))
         }
         ActiveStreamSource::Hls {
@@ -477,7 +529,20 @@ async fn play_from_source_inner(
             if engine.current_epoch() != epoch {
                 return Ok((None, 0));
             }
-            let measured = if need_loudness && target_ms == 0 {
+            let all_loaded = start_idx + 1 >= segments.len();
+            // Start first HLS segment immediately before running loudness analysis.
+            engine
+                .start_with_decoded_fade(
+                    epoch,
+                    source_stream,
+                    effective_volume,
+                    target_ms,
+                    all_loaded,
+                    auto_play,
+                    fade_in_ms,
+                )
+                .await?;
+            let measured = if need_loudness && target_ms == 0 && engine.current_epoch() == epoch {
                 let loud_arc = Arc::clone(&first_arc);
                 tokio::task::spawn_blocking(move || measure_bytes_loudness_db(loud_arc))
                     .await
@@ -486,20 +551,6 @@ async fn play_from_source_inner(
             } else {
                 None
             };
-            if engine.current_epoch() != epoch {
-                return Ok((None, 0));
-            }
-            let all_loaded = start_idx + 1 >= segments.len();
-            engine
-                .start_with_decoded_mode(
-                    epoch,
-                    source_stream,
-                    effective_volume,
-                    target_ms,
-                    all_loaded,
-                    auto_play,
-                )
-                .await?;
 
             if !all_loaded {
                 let rest: Vec<String> = segments[start_idx + 1..]

@@ -66,14 +66,17 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                                 .gap(px(2.0))
                                 .child(
                                     div()
-                                        .text_xl()
+                                        .text_size(px(theme::TEXT_TITLE))
+                                        .line_height(gpui::relative(theme::LEADING_TIGHT))
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(theme::text_primary())
                                         .child("Моя волна"),
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .font_family(theme::FONT_META)
+                                        .text_size(px(theme::TEXT_SECONDARY))
+                                        .line_height(gpui::relative(theme::LEADING_NORMAL))
                                         .text_color(theme::text_secondary())
                                         .child("Бесконечный поток под твой вкус и настроение"),
                                 ),

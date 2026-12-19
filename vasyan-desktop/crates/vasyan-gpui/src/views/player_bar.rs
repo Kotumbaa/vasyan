@@ -108,7 +108,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                             .gap(px(2.0))
                                             .child(
                                                 div()
-                                                    .text_sm()
+                                                    .text_size(px(theme::TEXT_BODY))
+                                                    .line_height(gpui::relative(theme::LEADING_TIGHT))
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(theme::text_primary())
                                                     .line_clamp(1)
@@ -119,9 +120,11 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                                     .flex()
                                                     .items_center()
                                                     .gap_1p5()
+                                                    .font_family(theme::FONT_META)
                                                     .child(
                                                         div()
-                                                            .text_xs()
+                                                            .text_size(px(theme::TEXT_CAPTION))
+                                                            .line_height(gpui::relative(theme::LEADING_TIGHT))
                                                             .text_color(theme::text_secondary())
                                                             .line_clamp(1)
                                                             .child(track.artist_names()),
@@ -314,7 +317,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             div()
                                 .w(px(38.0))
                                 .text_right()
-                                .text_xs()
+                                .text_size(px(theme::TEXT_CAPTION))
                                 .font_family(theme::FONT_META)
                                 .text_color(if app.dragging_seek {
                                     theme::text_primary()
@@ -343,7 +346,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .child(
                             div()
                                 .w(px(38.0))
-                                .text_xs()
+                                .text_size(px(theme::TEXT_CAPTION))
                                 .font_family(theme::FONT_META)
                                 .text_color(theme::text_muted())
                                 .child(theme::format_duration(app.duration_ms)),
@@ -449,7 +452,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             div()
                                 .w(px(32.0))
                                 .text_right()
-                                .text_xs()
+                                .text_size(px(theme::TEXT_CAPTION))
+                                .font_family(theme::FONT_META)
                                 .text_color(if app.dragging_vol {
                                     theme::text_primary()
                                 } else {

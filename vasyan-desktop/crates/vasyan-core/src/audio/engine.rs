@@ -6,6 +6,61 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::Duration;
+pub(crate) struct FadeInSource<S> {
+    inner: S,
+    ramp_samples: u64,
+    done_samples: u64,
+}
+
+impl<S: Source<Item = f32>> FadeInSource<S> {
+    pub(crate) fn new(inner: S, fade_in_ms: u16) -> Self {
+        let ramp_samples = if fade_in_ms == 0 {
+            0
+        } else {
+            let sr = inner.sample_rate().max(1) as u64;
+            let ch = inner.channels().max(1) as u64;
+            (sr * ch * (fade_in_ms as u64)) / 1000
+        };
+        Self {
+            inner,
+            ramp_samples,
+            done_samples: 0,
+        }
+    }
+}
+
+impl<S: Source<Item = f32>> Iterator for FadeInSource<S> {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let sample = self.inner.next()?;
+        if self.done_samples < self.ramp_samples {
+            let t = self.done_samples as f32 / self.ramp_samples as f32;
+            self.done_samples += 1;
+            // Smooth ease-out fade curve to avoid clicks during track handoff.
+            let gain = t * (2.0 - t);
+            Some(sample * gain)
+        } else {
+            Some(sample)
+        }
+    }
+}
+
+impl<S: Source<Item = f32>> Source for FadeInSource<S> {
+    fn current_frame_len(&self) -> Option<usize> {
+        self.inner.current_frame_len()
+    }
+    fn channels(&self) -> u16 {
+        self.inner.channels()
+    }
+    fn sample_rate(&self) -> u32 {
+        self.inner.sample_rate()
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        self.inner.total_duration()
+    }
+}
+
 enum AudioCmd {
     StartTrack {
         epoch: u64,
@@ -14,6 +69,7 @@ enum AudioCmd {
         base_pos_ms: u64,
         all_loaded: bool,
         auto_play: bool,
+        fade_in_ms: u16,
         reply: tokio::sync::oneshot::Sender<Result<(), String>>,
     },
     AppendChunk {
@@ -90,6 +146,7 @@ impl AudioEngine {
                             base_pos_ms: start_base_ms,
                             all_loaded: start_all_loaded,
                             auto_play,
+                            fade_in_ms,
                             reply,
                         } => {
                             if let Some(old) = sink.take() {
@@ -108,7 +165,7 @@ impl AudioEngine {
                             new_sink.set_volume(volume.clamp(0.0, 1.0));
                             let counting =
                                 CountingSource::new(decoded, Arc::clone(&played_samples));
-                            new_sink.append(counting);
+                            new_sink.append(FadeInSource::new(counting, fade_in_ms));
                             if auto_play {
                                 new_sink.play();
                             } else {
@@ -270,6 +327,28 @@ impl AudioEngine {
         all_loaded: bool,
         auto_play: bool,
     ) -> Result<(), String> {
+        self.start_with_decoded_fade(
+            epoch,
+            decoded,
+            volume,
+            base_pos_ms,
+            all_loaded,
+            auto_play,
+            0,
+        )
+        .await
+    }
+
+    pub async fn start_with_decoded_fade(
+        &self,
+        epoch: u64,
+        decoded: SymphoniaSource,
+        volume: f32,
+        base_pos_ms: u64,
+        all_loaded: bool,
+        auto_play: bool,
+        fade_in_ms: u16,
+    ) -> Result<(), String> {
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
         self.tx
             .send(AudioCmd::StartTrack {
@@ -279,6 +358,7 @@ impl AudioEngine {
                 base_pos_ms,
                 all_loaded,
                 auto_play,
+                fade_in_ms,
                 reply: reply_tx,
             })
             .map_err(|_| "Аудиопоток остановлен".to_string())?;

@@ -6,10 +6,44 @@ use vasyan_core::audio::{effective_audio_volume, play_from_source_with_autoplay}
 use vasyan_core::logger;
 use vasyan_core::storage;
 
-impl VasyanApp {    pub fn set_preferred_platform(&mut self, platform: String, cx: &mut Context<Self>) {
+impl VasyanApp {
+    pub fn set_preferred_platform(&mut self, platform: String, cx: &mut Context<Self>) {
         self.preferred_platform = platform;
         self.save_settings();
         cx.notify();
+    }
+
+    pub fn set_smooth_transition(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.smooth_transition = enabled;
+        self.save_settings();
+        cx.notify();
+    }
+
+    pub fn prefetch_upcoming_from(&self, index: usize) {
+        let mut upcoming = Vec::with_capacity(3);
+        let len = self.queue.len();
+        if len <= 1 {
+            return;
+        }
+        for offset in 1..=3 {
+            let next_idx = index + offset;
+            if next_idx < len {
+                upcoming.push(self.queue[next_idx].clone());
+            } else if self.repeat_mode == super::RepeatMode::All {
+                let wrapped = next_idx % len;
+                if wrapped != index {
+                    upcoming.push(self.queue[wrapped].clone());
+                }
+            }
+        }
+        if !upcoming.is_empty() {
+            playback::schedule_prefetch_upcoming(
+                self.api.clone(),
+                upcoming,
+                self.preferred_platform.clone(),
+                self.cache_max_mb,
+            );
+        }
     }
 
 
@@ -44,12 +78,14 @@ impl VasyanApp {    pub fn set_preferred_platform(&mut self, platform: String, c
         cx.notify();
 
         let epoch = self.audio.next_epoch();
+        playback::cancel_prefetches();
         let api = self.api.clone();
         let engine = self.audio.clone();
         let user_vol = self.volume;
         let preferred_platform = self.preferred_platform.clone();
         let cache_max_mb = self.cache_max_mb;
         let known_loudness = self.loudness_map.get(&track.id).copied();
+        let fade_in_ms = if self.smooth_transition { 120 } else { 0 };
 
         cx.spawn(async move |this, cx| {
             let outcome = runtime::run_tokio(playback::resolve_and_play_track(
@@ -61,6 +97,7 @@ impl VasyanApp {    pub fn set_preferred_platform(&mut self, platform: String, c
                 preferred_platform,
                 cache_max_mb,
                 known_loudness,
+                fade_in_ms,
             ))
             .await;
 
@@ -81,12 +118,14 @@ impl VasyanApp {    pub fn set_preferred_platform(&mut self, platform: String, c
                         app.current_norm_gain = outcome.norm_gain;
                         app.duration_ms = outcome.duration_ms;
                         app.stream_source_label = outcome.source_label;
+                        app.last_startup_ms = Some(outcome.startup_ms);
                         app.active_stream = outcome.active_stream;
                         if let Some((pending_epoch, target_ms)) = app.lan_pending_seek.take() {
                             if pending_epoch == outcome.epoch && target_ms > 0 {
                                 app.seek_to(target_ms, cx);
                             }
                         }
+                        app.prefetch_upcoming_from(index);
                         app.push_lan_state(true);
                     }
                     Err(e) => {
