@@ -8,7 +8,7 @@ use vasyan_core::api::LinerApi;
 use vasyan_core::lan_connect::{
     LanCommandPayload, LanConnectHandle, LanPlaybackStatePayload,
 };
-use vasyan_core::models::{Track, TrackArtist};
+use vasyan_core::models::{AuthSession, Track, TrackArtist};
 use vasyan_core::playback_core::{PlaybackCore, RepeatMode};
 use vasyan_core::stream_resolver::{PlatformPriority, StreamResolver};
 use vasyan_core::youtube_auth::{DeviceCodeInfo, DevicePollStatus};
@@ -84,6 +84,38 @@ pub enum FfiYouTubePollStatus {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiAuthUser {
+    pub id: String,
+    pub email: String,
+    pub username: String,
+    pub display_name: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiAuthSession {
+    pub access_token: String,
+    pub refresh_token: String,
+    pub expires_at: i64,
+    pub user: Option<FfiAuthUser>,
+}
+
+impl From<AuthSession> for FfiAuthSession {
+    fn from(s: AuthSession) -> Self {
+        Self {
+            access_token: s.access_token,
+            refresh_token: s.refresh_token,
+            expires_at: s.expires_at,
+            user: s.user.map(|u| FfiAuthUser {
+                id: u.id,
+                email: u.email,
+                username: u.username,
+                display_name: u.display_name,
+            }),
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct FfiHttpHeader {
     pub name: String,
     pub value: String,
@@ -134,6 +166,29 @@ impl VasyanApiClient {
                 .map(|(name, value)| FfiHttpHeader { name, value })
                 .collect(),
         })
+    }
+
+    pub fn login(
+        &self,
+        email: String,
+        password: String,
+    ) -> Result<FfiAuthSession, FfiError> {
+        let session = runtime()
+            .block_on(self.api.login(email, password))
+            .map_err(FfiError::from)?;
+        Ok(session.into())
+    }
+
+    pub fn register(
+        &self,
+        email: String,
+        password: String,
+        username: String,
+    ) -> Result<FfiAuthSession, FfiError> {
+        let session = runtime()
+            .block_on(self.api.register(email, password, username))
+            .map_err(FfiError::from)?;
+        Ok(session.into())
     }
 
     pub fn popular_json(&self) -> Result<String, FfiError> {
