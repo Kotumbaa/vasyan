@@ -70,7 +70,7 @@ liner-desktop-rs\
 │       ├── input.rs              # Лёгкий SimpleInput (кириллица, маска пароля, Ctrl+V)
 │       ├── app\                  # Модульный VasyanApp: mod.rs (состояние, VSync 180Hz+, Render), auth.rs (+ async cache_stats), cover_loader.rs (лимит 1000 обложек + budget preload), navigation.rs, queue.rs, playback.rs, search.rs, detail.rs, library.rs, lan_connect.rs
 │       └── views\                # Модульные экраны и UI-примитивы (см. секцию «UI-кит vasyan-gpui»)
-├── vendor\gpui\                  # Патченный gpui 0.2.2 (`[patch.crates-io]`): `gpui::backdrop_blur(tint, radius)` с 4-проходным 1/4-res Gaussian blur в Windows DX11 (`directx_renderer.rs` + `shaders.hlsl`) и безопасным solid-tint fallback на macOS/Linux
+├── vendor\gpui\                  # Патченный gpui 0.2.2 (`[patch.crates-io]`): `gpui::backdrop_blur(tint, radius)` в Windows DX11 (`directx_renderer.rs` + `shaders.hlsl`) — 1/2-res Gaussian blur + чёткое оптическое преломление Liquid Glass по краю таблетки (`t_sharp` = `backbuffer_copy_srv` в `t2`, экспоненциальный профиль `OverShifted/LiquidGlass` от `quad_sdf`, RGB-дисперсия, направленный specular-блик и анти-бандинг шум); на macOS/Linux безопасный solid-tint fallback
 └── src\
     ├── main.rs                   # Состояние приложения, горячие клавиши, безрамочное окно
     ├── player.rs                 # Управление очередью, воспроизведением, перемоткой и кэшем обложек

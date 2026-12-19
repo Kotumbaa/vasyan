@@ -522,6 +522,7 @@ impl DirectXRenderer {
 
         unsafe {
             self.devices.device_context.PSSetShaderResources(0, Some(&[None]));
+            self.devices.device_context.PSSetShaderResources(2, Some(&copy_srv));
             self.devices
                 .device_context
                 .OMSetRenderTargets(Some(&self.resources.render_target_view), None);
@@ -546,6 +547,7 @@ impl DirectXRenderer {
             )?;
         unsafe {
             self.devices.device_context.PSSetShaderResources(0, Some(&[None]));
+            self.devices.device_context.PSSetShaderResources(2, Some(&[None]));
         }
         Ok(())
     }
