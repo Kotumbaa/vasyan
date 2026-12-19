@@ -676,7 +676,9 @@ export async function handleLibraryRequest(reqCtx: RequestContext): Promise<Resp
       { trackSnapshot: body.trackSnapshot ?? null },
       body.trackId,
     );
-    const id = crypto.randomUUID();
+    // One cumulative row per listen. Include the account so two devices/users
+    // reusing a client ID cannot overwrite each other's history.
+    const id = JSON.stringify([userId, body.playbackSessionId, body.listeningSessionId, body.trackId]);
     const nowIso = new Date().toISOString();
 
     await env.DB.prepare(
@@ -685,7 +687,18 @@ export async function handleLibraryRequest(reqCtx: RequestContext): Promise<Resp
         track_id, track_snapshot, played_duration_ms, track_duration_ms,
         completion_rate, completed, skipped, loop_count, has_seek_backward,
         context_type, context_id, listened_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        played_duration_ms = MAX(played_duration_ms, excluded.played_duration_ms),
+        track_duration_ms = COALESCE(excluded.track_duration_ms, track_duration_ms),
+        completion_rate = MAX(completion_rate, excluded.completion_rate),
+        completed = excluded.completed, skipped = excluded.skipped,
+        loop_count = MAX(loop_count, excluded.loop_count),
+        has_seek_backward = MAX(has_seek_backward, excluded.has_seek_backward),
+        listened_at = excluded.listened_at
+      WHERE user_id = excluded.user_id AND completed = 0 AND skipped = 0
+        AND (excluded.completed OR excluded.skipped OR excluded.played_duration_ms > played_duration_ms
+          OR excluded.loop_count > loop_count OR excluded.has_seek_backward > has_seek_backward)`,
     )
       .bind(
         id,

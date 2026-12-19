@@ -1,5 +1,7 @@
 use super::{DetailKind, DetailPageEntry, VasyanApp};
 use crate::runtime;
+use crate::smooth_scroll::SmoothScroll;
+use std::sync::Arc;
 use gpui::Context;
 use vasyan_core::models::{AlbumDetails, Track, TrackArtist};
 
@@ -15,7 +17,9 @@ impl VasyanApp {    fn collapse_now_playing_for_detail(&mut self) {
 
     pub fn navigate_detail_back(&mut self, cx: &mut Context<Self>) {
         self.detail_stack.pop();
-        self.detail_scroll.reset();
+        self.detail_scroll = self.detail_stack.last()
+            .map(|entry| entry.scroll.clone())
+            .unwrap_or_else(SmoothScroll::new);
         self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
         if self.detail_stack.is_empty() && self.detail_return_to_now_playing {
             self.detail_return_to_now_playing = false;
@@ -38,11 +42,12 @@ impl VasyanApp {    fn collapse_now_playing_for_detail(&mut self) {
             return;
         }
         self.collapse_now_playing_for_detail();
-        self.detail_scroll.reset();
+        self.detail_scroll = SmoothScroll::new();
         self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
 
         if let Some(cached) = self.artist_cache.get(&artist_id).cloned() {
             self.detail_stack.push(DetailPageEntry {
+                scroll: self.detail_scroll.clone(),
                 kind: DetailKind::Artist,
                 id: artist_id,
                 title_hint,
@@ -61,6 +66,7 @@ impl VasyanApp {    fn collapse_now_playing_for_detail(&mut self) {
 
         let target_id = artist_id.clone();
         self.detail_stack.push(DetailPageEntry {
+            scroll: self.detail_scroll.clone(),
             kind: DetailKind::Artist,
             id: artist_id,
             title_hint,
@@ -78,7 +84,7 @@ impl VasyanApp {    fn collapse_now_playing_for_detail(&mut self) {
         let api = self.api.clone();
         cx.spawn(async move |this, cx| {
             let fetch_id = target_id.clone();
-            let res = runtime::run_tokio(async move { api.get_artist(&fetch_id).await }).await;
+            let res = runtime::run_tokio(async move { api.get_artist(&fetch_id).await }).await.map(Arc::new);
             let _ = this.update(cx, |app, cx| {
                 if let Ok(ref details) = res {
                     app.artist_cache.insert(target_id.clone(), details.clone());
@@ -115,11 +121,12 @@ impl VasyanApp {    fn collapse_now_playing_for_detail(&mut self) {
             return;
         }
         self.collapse_now_playing_for_detail();
-        self.detail_scroll.reset();
+        self.detail_scroll = SmoothScroll::new();
         self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
 
         if let Some(cached) = self.album_cache.get(&album_id).cloned() {
             self.detail_stack.push(DetailPageEntry {
+                scroll: self.detail_scroll.clone(),
                 kind: DetailKind::Album,
                 id: album_id,
                 title_hint,
@@ -138,6 +145,7 @@ impl VasyanApp {    fn collapse_now_playing_for_detail(&mut self) {
 
         let target_id = album_id.clone();
         self.detail_stack.push(DetailPageEntry {
+            scroll: self.detail_scroll.clone(),
             kind: DetailKind::Album,
             id: album_id,
             title_hint,
@@ -155,7 +163,7 @@ impl VasyanApp {    fn collapse_now_playing_for_detail(&mut self) {
         let api = self.api.clone();
         cx.spawn(async move |this, cx| {
             let fetch_id = target_id.clone();
-            let res = runtime::run_tokio(async move { api.get_album(&fetch_id).await }).await;
+            let res = runtime::run_tokio(async move { api.get_album(&fetch_id).await }).await.map(Arc::new);
             let _ = this.update(cx, |app, cx| {
                 if let Ok(ref details) = res {
                     app.album_cache.insert(target_id.clone(), details.clone());
@@ -293,7 +301,7 @@ impl VasyanApp {    fn collapse_now_playing_for_detail(&mut self) {
             return;
         };
         self.collapse_now_playing_for_detail();
-        self.detail_scroll.reset();
+        self.detail_scroll = SmoothScroll::new();
         self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
 
         let mut artists: Vec<TrackArtist> = Vec::new();
@@ -326,6 +334,7 @@ impl VasyanApp {    fn collapse_now_playing_for_detail(&mut self) {
         };
 
         self.detail_stack.push(DetailPageEntry {
+            scroll: self.detail_scroll.clone(),
             kind: DetailKind::Mix,
             id: details.id.clone(),
             title_hint: details.title.clone(),
@@ -333,7 +342,7 @@ impl VasyanApp {    fn collapse_now_playing_for_detail(&mut self) {
             loading: false,
             error: None,
             artist: None,
-            album: Some(details),
+            album: Some(Arc::new(details)),
             show_all_tracks: false,
             bio_expanded: false,
         });

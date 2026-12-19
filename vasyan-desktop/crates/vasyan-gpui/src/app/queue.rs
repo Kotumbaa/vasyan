@@ -5,81 +5,101 @@ use gpui::Context;
 use std::collections::HashSet;
 use vasyan_core::models::Track;
 
-impl VasyanApp {    pub fn set_wave_vibe(&mut self, vibe: String, cx: &mut Context<Self>) {
-        self.wave_vibe = vibe;
-        self.save_settings();
-        if self.is_wave_active {
-            self.start_wave(cx);
-        } else {
+impl VasyanApp {
+    pub(super) fn cancel_wave(&mut self) {
+        self.wave_generation = self.wave_generation.wrapping_add(1);
+        self.wave_loading = false;
+        self.wave_refilling = false;
+        self.is_wave_active = false;
+        self.wave_error = None;
+    }
+
+    pub fn set_wave_vibe(&mut self, vibe: String, cx: &mut Context<Self>) {
+        if self.wave_vibe != vibe {
+            self.wave_vibe = vibe;
+            self.save_settings();
+            if self.is_wave_active || self.wave_loading {
+                self.request_wave(false, cx);
+            }
             cx.notify();
         }
     }
 
-
     pub fn start_wave(&mut self, cx: &mut Context<Self>) {
-        if self.wave_loading {
-            return;
+        if !self.wave_loading && !self.wave_refilling {
+            let retry_refill = self.is_wave_active && self.wave_error.is_some();
+            self.request_wave(retry_refill, cx);
         }
-        self.wave_loading = true;
-        cx.notify();
-        let api = self.api.clone();
-        let vibe = self.wave_vibe.clone();
-        cx.spawn(async move |this, cx| {
-            let res = runtime::run_tokio(async move { api.get_my_wave(&vibe, vec![]).await }).await;
-            let _ = this.update(cx, |app, cx| {
-                app.wave_loading = false;
-                if let Ok(tracks) = res {
-                    if !tracks.is_empty() {
-                        app.playback_core
-                            .start_wave(app.wave_vibe.clone(), tracks.clone());
-                        app.is_wave_active = true;
-                        app.is_shuffled = false;
-                        app.original_queue = tracks.clone();
-                        app.queue = tracks;
-                        app.enqueue_missing_covers(cx);
-                        app.play_index(0, cx);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     pub(super) fn maybe_refill_wave(&mut self, index: usize, cx: &mut Context<Self>) {
         self.playback_core.play_index(index);
-        if !self.is_wave_active
-            || self.wave_refilling
-            || !self.playback_core.needs_wave_refill()
+        if self.is_wave_active && !self.wave_loading && !self.wave_refilling
+            && self.playback_core.needs_wave_refill()
         {
-            return;
+            self.request_wave(true, cx);
         }
-        self.wave_refilling = true;
-        let exclude_ids = self.playback_core.wave_exclude_ids();
-        let api = self.api.clone();
-        let vibe = self.wave_vibe.clone();
-        cx.spawn(async move |this, cx| {
-            let res =
-                runtime::run_tokio(async move { api.get_my_wave(&vibe, exclude_ids).await }).await;
-            let _ = this.update(cx, |app, cx| {
-                app.wave_refilling = false;
-                if let Ok(more) = res {
-                    app.playback_core.append_wave_tracks(more.clone());
-                    let existing: HashSet<String> =
-                        app.queue.iter().map(|t| t.id.clone()).collect();
-                    for t in more {
-                        if !existing.contains(&t.id) {
-                            app.queue.push(t);
-                        }
-                    }
-                    app.enqueue_missing_covers(cx);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
     }
 
+    fn request_wave(&mut self, refill: bool, cx: &mut Context<Self>) {
+        self.wave_generation = self.wave_generation.wrapping_add(1);
+        let generation = self.wave_generation;
+        self.wave_loading = !refill;
+        self.wave_refilling = refill;
+        self.wave_error = None;
+        cx.notify();
+        let api = self.api.clone();
+        let vibe = self.wave_vibe.clone();
+        let exploration = self.wave_exploration;
+        let mut exclude = self.playback_core.wave_exclude_ids();
+        if let Some(current) = self.current_track() {
+            if !exclude.contains(&current.id) {
+                exclude.push(current.id.clone());
+            }
+        }
+        cx.spawn(async move |this, cx| {
+            let result = runtime::run_tokio(async move {
+                let mut seen: HashSet<_> = exclude.iter().cloned().collect();
+                let mut tracks = api.get_my_wave(&vibe, exclude, exploration).await?;
+                tracks.retain(|t| !t.id.is_empty() && seen.insert(t.id.clone()));
+                Ok::<_, String>(tracks)
+            }).await;
+            let _ = this.update(cx, |app, cx| {
+                if app.wave_generation != generation || !app.logged_in {
+                    return;
+                }
+                app.wave_loading = false;
+                app.wave_refilling = false;
+                let mut tracks = result.unwrap_or_default();
+                if refill {
+                    let existing: HashSet<_> = app.queue.iter().map(|t| t.id.as_str()).collect();
+                    tracks.retain(|t| !existing.contains(t.id.as_str()));
+                }
+                if tracks.is_empty() {
+                    if !refill {
+                        app.is_wave_active = false;
+                    }
+                    app.wave_error = Some("Персональная подборка недоступна");
+                } else if refill {
+                    app.playback_core.append_wave_tracks(tracks.clone());
+                    app.original_queue.extend(tracks.iter().cloned());
+                    app.queue.extend(tracks);
+                    if let Some(cur) = app.current_index {
+                        app.prefetch_upcoming_from(cur);
+                    }
+                    app.enqueue_missing_covers(cx);
+                } else {
+                    app.playback_core.start_wave(app.wave_vibe.clone(), tracks.clone());
+                    app.is_wave_active = true;
+                    app.is_shuffled = false;
+                    app.original_queue = tracks.clone();
+                    app.queue = tracks;
+                    app.play_index(0, cx);
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
 
     pub fn handle_track_click(&mut self, action: TrackClickAction, cx: &mut Context<Self>) {
         match action {
@@ -151,8 +171,7 @@ impl VasyanApp {    pub fn set_wave_vibe(&mut self, vibe: String, cx: &mut Conte
         if tracks.is_empty() {
             return;
         }
-        self.is_wave_active = false;
-        self.wave_refilling = false;
+        self.cancel_wave();
         self.is_shuffled = false;
         self.original_queue = tracks.clone();
         let target = idx.min(tracks.len() - 1);
@@ -179,6 +198,8 @@ impl VasyanApp {    pub fn set_wave_vibe(&mut self, vibe: String, cx: &mut Conte
 
     pub fn prev_track(&mut self, cx: &mut Context<Self>) {
         if self.position_ms > 3000 {
+            self.finish_listening(false, true);
+            self.begin_listening();
             self.seek_to(0, cx);
             return;
         }
@@ -192,6 +213,7 @@ impl VasyanApp {    pub fn set_wave_vibe(&mut self, vibe: String, cx: &mut Conte
     }
 
     pub(super) fn on_track_finished(&mut self, cx: &mut Context<Self>) {
+        self.finish_listening(true, self.repeat_mode == RepeatMode::One);
         if self.repeat_mode == RepeatMode::One {
             if let Some(idx) = self.current_index {
                 self.play_index(idx, cx);

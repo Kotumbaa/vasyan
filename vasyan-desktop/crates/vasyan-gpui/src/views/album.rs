@@ -25,20 +25,7 @@ pub fn render(app: &VasyanApp, entry: &DetailPageEntry, cx: &Context<VasyanApp>)
     );
 
     let content: AnyElement = if entry.loading && entry.album.is_none() {
-        div()
-            .w_full()
-            .py_12()
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_sm()
-            .text_color(theme::text_secondary())
-            .child(if entry.title_hint.is_empty() {
-                "Загрузка альбома...".to_string()
-            } else {
-                format!("Загрузка «{}»...", entry.title_hint)
-            })
-            .into_any_element()
+        components::loading_tracks(6, Some(&entry.title_hint))
     } else if let Some(err) = &entry.error {
         div()
             .w_full()
@@ -62,7 +49,7 @@ pub fn render(app: &VasyanApp, entry: &DetailPageEntry, cx: &Context<VasyanApp>)
 
     smooth_scroll_container(
         "album-scroll",
-        &app.detail_scroll,
+        &entry.scroll,
         |this| &mut this.detail_scroll,
         cx,
     )

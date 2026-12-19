@@ -195,6 +195,7 @@ pub(crate) struct VasyanApp {
     pub(crate) home_loading: bool,
     pub(crate) library_loading: bool,
     pub(crate) wave_vibe: String,
+    pub(crate) wave_exploration: f32,
     pub(crate) preferred_platform: String,
     pub(crate) cache_max_mb: u64,
     pub(crate) cache_stats: (usize, u64),
@@ -269,6 +270,7 @@ impl VasyanApp {
             home_loading: is_logged_in,
             library_loading: false,
             wave_vibe: settings.wave_vibe,
+            wave_exploration: settings.wave_exploration,
             preferred_platform: settings.preferred_platform,
             cache_max_mb: settings.cache_max_mb,
             cache_stats: storage::audio_cache_stats(),
@@ -369,6 +371,7 @@ impl VasyanApp {
         storage::save_settings(&storage::AppSettings {
             volume: self.volume,
             wave_vibe: self.wave_vibe.clone(),
+            wave_exploration: self.wave_exploration,
             preferred_platform: self.preferred_platform.clone(),
             cache_max_mb: self.cache_max_mb,
             ..Default::default()
@@ -716,8 +719,10 @@ impl VasyanApp {
                 self.player_error = None;
                 let api = self.api.clone();
                 let vibe = self.wave_vibe.clone();
+                let exploration = self.wave_exploration;
+                let exclude_ids = self.queue.iter().rev().take(150).map(|t| t.id.clone()).collect();
                 Task::perform(
-                    async move { api.get_my_wave(&vibe, Vec::new()).await },
+                    async move { api.get_my_wave(&vibe, exclude_ids, exploration).await },
                     Message::WaveLoaded,
                 )
             }

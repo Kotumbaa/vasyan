@@ -91,20 +91,24 @@ pub struct TrackContextMenu {
 
 #[derive(Clone)]
 pub struct DetailPageEntry {
+    pub scroll: SmoothScroll,
     pub kind: DetailKind,
     pub id: String,
     pub title_hint: String,
     pub cover_hint: Option<String>,
     pub loading: bool,
     pub error: Option<String>,
-    pub artist: Option<ArtistDetails>,
-    pub album: Option<AlbumDetails>,
+    pub artist: Option<Arc<ArtistDetails>>,
+    pub album: Option<Arc<AlbumDetails>>,
     pub show_all_tracks: bool,
     pub bio_expanded: bool,
 }
 
 pub struct VasyanApp {
     pub api: LinerApi,
+    settings_writer: tokio::sync::watch::Sender<Option<storage::AppSettings>>,
+    account_generation: u64,
+    search_generation: u64,
     pub audio: AudioEngine,
     pub focus_handle: FocusHandle,
     pub logged_in: bool,
@@ -127,6 +131,10 @@ pub struct VasyanApp {
     pub saved_window_size: Option<Size<Pixels>>,
 
     pub wave_vibe: String,
+    pub wave_exploration: f32,
+    pub wave_error: Option<&'static str>,
+    wave_generation: u64,
+    listening: vasyan_core::listening::Listening,
     pub wave_loading: bool,
     pub is_wave_active: bool,
     pub wave_refilling: bool,
@@ -145,8 +153,8 @@ pub struct VasyanApp {
     pub detail_stack: Vec<DetailPageEntry>,
     pub detail_scroll: SmoothScroll,
     pub detail_return_to_now_playing: bool,
-    pub artist_cache: HashMap<String, ArtistDetails>,
-    pub album_cache: HashMap<String, AlbumDetails>,
+    pub artist_cache: HashMap<String, Arc<ArtistDetails>>,
+    pub album_cache: HashMap<String, Arc<AlbumDetails>>,
     pub resolved_artist_ids: HashMap<String, String>,
 
     pub library_loading: bool,
@@ -206,6 +214,9 @@ pub struct VasyanApp {
     pub home_scroll: SmoothScroll,
     pub search_scroll: SmoothScroll,
     pub library_scroll: SmoothScroll,
+    cover_start: usize,
+    pub playlists_scroll: SmoothScroll,
+    pub playlist_tracks_scroll: SmoothScroll,
     pub queue_scroll: SmoothScroll,
     pub settings_scroll: SmoothScroll,
 
@@ -337,6 +348,7 @@ impl VasyanApp {
             if !window.is_window_active() {
                 this.finish_active_drags(cx);
             }
+            cx.notify();
         });
         let initial_vol = settings.volume.clamp(0.0, 1.0);
         let initial_nonzero_vol = if initial_vol > 0.02 { initial_vol } else { 0.5 };
@@ -363,6 +375,13 @@ impl VasyanApp {
             mini_player_mode: false,
             saved_window_size: None,
             wave_vibe: settings.wave_vibe,
+            settings_writer: auth::settings_writer(),
+            account_generation: 0,
+            search_generation: 0,
+            wave_exploration: settings.wave_exploration.clamp(0.0, 1.0),
+            wave_error: None,
+            wave_generation: 0,
+            listening: Default::default(),
             wave_loading: false,
             is_wave_active: false,
             wave_refilling: false,
@@ -435,6 +454,9 @@ impl VasyanApp {
             home_scroll: SmoothScroll::new(),
             search_scroll: SmoothScroll::new(),
             library_scroll: SmoothScroll::new(),
+            cover_start: 0,
+            playlists_scroll: SmoothScroll::new(),
+            playlist_tracks_scroll: SmoothScroll::new(),
             queue_scroll: SmoothScroll::new(),
             settings_scroll: SmoothScroll::new(),
             reduced_motion: motion::system_reduced_motion(),
@@ -556,6 +578,8 @@ impl VasyanApp {
             || self.home_scroll.is_animating()
             || self.search_scroll.is_animating()
             || self.library_scroll.is_animating()
+            || self.playlists_scroll.is_animating()
+            || self.playlist_tracks_scroll.is_animating()
             || self.queue_scroll.is_animating()
             || self.lyrics_scroll.is_animating()
             || self.settings_scroll.is_animating()
@@ -570,7 +594,7 @@ impl VasyanApp {
             self.marquee_elapsed = 0.0;
             self.marquee_metrics.borrow_mut().clear();
         }
-        let marquee_was_active = self.marquee_active.replace(false);
+        let marquee_was_active = self.marquee_active.replace(false) && window.is_window_active();
         if !marquee_was_active && !self.has_active_animations() {
             self.was_animating = false;
             return;
@@ -652,6 +676,8 @@ impl VasyanApp {
         self.home_scroll.tick(dt);
         self.search_scroll.tick(dt);
         self.library_scroll.tick(dt);
+        self.playlists_scroll.tick(dt);
+        self.playlist_tracks_scroll.tick(dt);
         self.queue_scroll.tick(dt);
         self.lyrics_scroll.tick(dt);
         self.settings_scroll.tick(dt);
@@ -706,6 +732,9 @@ impl VasyanApp {
                         let pos = app.audio.position_ms();
                         if pos != app.position_ms {
                             app.position_ms = pos;
+                            if let Some(event) = app.listening.progress(pos, false) {
+                                app.send_listening_event(event);
+                            }
                             changed = true;
                         }
                         if app.audio.take_finished() {
@@ -864,6 +893,20 @@ impl Render for VasyanApp {
         self.active_detail_snapshot = self.detail_stack.last().cloned();
 
         self.step_frame_animations(window, cx);
+
+        if self.logged_in && self.detail_stack.is_empty() && !self.now_playing_open {
+            let (scroll, columns) = match self.page {
+                Page::Home => (&self.home_scroll, if f32::from(window.viewport_size().width) >= 1040.0 { 2 } else { 1 }),
+                Page::Search => (&self.search_scroll, 1),
+                Page::Library if self.library_tab == LibraryTab::Playlists && self.selected_playlist.is_some() => (&self.playlist_tracks_scroll, 1),
+                _ => (&self.library_scroll, 1),
+            };
+            let start = (scroll.first_track_row() * columns / 24 * 24).saturating_sub(24);
+            if self.cover_start != start {
+                self.cover_start = start;
+                self.enqueue_missing_covers(cx);
+            }
+        }
 
         if !self.logged_in {
             return login::render(self, window, cx);

@@ -57,7 +57,6 @@ impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self
         self.library_tab = tab;
         self.detail_stack.clear();
         self.detail_return_to_now_playing = false;
-        self.library_scroll.reset();
         self.enqueue_missing_covers(cx);
         cx.notify();
     }
@@ -70,7 +69,6 @@ impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self
         self.detail_return_to_now_playing = false;
         self.now_playing_open = false;
         self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
-        self.library_scroll.reset();
         self.wake_ticker();
         self.enqueue_missing_covers(cx);
         cx.notify();
@@ -83,7 +81,6 @@ impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self
         self.detail_return_to_now_playing = false;
         self.now_playing_open = false;
         self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
-        self.library_scroll.reset();
         self.open_playlist(playlist, cx);
     }
 

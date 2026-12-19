@@ -160,8 +160,9 @@ impl VasyanApp {
         let exclude_ids: Vec<String> = self.queue[start..].iter().map(|t| t.id.clone()).collect();
         let api = self.api.clone();
         let vibe = self.wave_vibe.clone();
+        let exploration = self.wave_exploration;
         Task::perform(
-            async move { api.get_my_wave(&vibe, exclude_ids).await },
+            async move { api.get_my_wave(&vibe, exclude_ids, exploration).await },
             Message::WaveRefilled,
         )
     }

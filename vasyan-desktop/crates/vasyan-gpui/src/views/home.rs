@@ -4,7 +4,7 @@ use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::button::{ButtonSize, ButtonVariant, GlassButton};
 use crate::views::components::{self, TrackClickAction};
-use crate::views::feedback::{AlertBanner, HeaderSize, SectionHeader, StatusMessage};
+use crate::views::feedback::{AlertBanner, HeaderSize, SectionHeader};
 use crate::views::media_card::MediaCard;
 use crate::views::scroll_area::smooth_scroll_container;
 use crate::views::surface::GlassSurface;
@@ -78,7 +78,7 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                                         .text_size(px(theme::TEXT_SECONDARY))
                                         .line_height(gpui::relative(theme::LEADING_NORMAL))
                                         .text_color(theme::text_secondary())
-                                        .child("Бесконечный поток под твой вкус и настроение"),
+                                        .child(app.wave_error.unwrap_or("Музыка по вашим лайкам и прослушиваниям")),
                                 ),
                         ),
                 )
@@ -87,6 +87,8 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                         "start-wave-btn",
                         if app.wave_loading {
                             "Загрузка..."
+                        } else if app.wave_error.is_some() {
+                            "Повторить"
                         } else if app.is_wave_active && app.is_playing {
                             "Волна играет"
                         } else {
@@ -95,7 +97,7 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                     )
                     .variant(ButtonVariant::Primary)
                     .size(ButtonSize::Lg)
-                    .when_icon(!app.wave_loading, icons::PLAY)
+                    .when_icon(!app.wave_loading && app.wave_error.is_none(), icons::PLAY)
                     .render(
                         app,
                         cx,
@@ -259,43 +261,6 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                 })),
         );
 
-    let popular_list: AnyElement = if two_col_tracks {
-        div()
-            .w_full()
-            .grid()
-            .grid_cols(2)
-            .gap_x_4()
-            .gap_y_1()
-            .children(app.popular.iter().enumerate().map(|(idx, track)| {
-                components::render_track_row(
-                    app,
-                    track,
-                    format!("pop-{idx}"),
-                    TrackClickAction::PlayPopular(idx),
-                    accent,
-                    cx,
-                )
-            }))
-            .into_any_element()
-    } else {
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .children(app.popular.iter().enumerate().map(|(idx, track)| {
-                components::render_track_row(
-                    app,
-                    track,
-                    format!("pop-{idx}"),
-                    TrackClickAction::PlayPopular(idx),
-                    accent,
-                    cx,
-                )
-            }))
-            .into_any_element()
-    };
-
     let popular_inner = div()
         .w_full()
         .p_5()
@@ -311,12 +276,15 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
             ),
         )
         .when(app.home_loading && app.popular.is_empty(), |el| {
-            el.child(div().px_1().child(StatusMessage::loading("Загрузка рекомендаций...")))
+            el.child(components::loading_tracks(6, None))
         })
         .when_some(app.home_error.as_ref(), |el, err| {
             el.child(AlertBanner::error(err.clone()))
         })
-        .when(!app.popular.is_empty(), |el| el.child(popular_list));
+        .when(!app.popular.is_empty(), |el| el.child(components::track_grid(
+            app, &app.popular, &app.home_scroll, if two_col_tracks { 2 } else { 1 },
+            "pop", TrackClickAction::PlayPopular, cx,
+        )));
 
     let popular_section = GlassSurface::liquid(28.0)
         .w_full()
@@ -337,6 +305,11 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                 .gap_6()
                 .pb(px(112.0))
                 .child(wave_banner)
+                .when(app.home_loading && app.mixes.is_empty(), |el| el.child(
+                    div().w_full().grid().grid_cols(4).gap_4()
+                        .children((0..4).map(|_| div().w_full().h(px(260.0)).rounded_2xl()
+                            .bg(theme::hex_alpha(0xFFFFFF, 0.06)))),
+                ))
                 .when(!app.mixes.is_empty(), |el| el.child(mixes_section))
                 .child(popular_section),
         )

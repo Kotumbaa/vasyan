@@ -4,18 +4,32 @@ use gpui::Context;
 use vasyan_core::lan_connect::extract_user_id_from_session;
 use vasyan_core::storage::{self, AppSettings};
 
+pub(super) fn settings_writer() -> tokio::sync::watch::Sender<Option<AppSettings>> {
+    let (tx, mut rx) = tokio::sync::watch::channel(None::<AppSettings>);
+    runtime::tokio_runtime().spawn(async move {
+        while rx.changed().await.is_ok() {
+            // Coalesce bursts and serialize disk writes so older snapshots cannot win.
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            let latest = rx.borrow_and_update().clone();
+            if let Some(settings) = latest {
+                let _ = tokio::task::spawn_blocking(move || storage::save_settings(&settings)).await;
+            }
+        }
+    });
+    tx
+}
+
 impl VasyanApp {
     pub(crate) fn save_settings(&self) {
         let settings = AppSettings {
             volume: self.volume,
             wave_vibe: self.wave_vibe.clone(),
+            wave_exploration: self.wave_exploration,
             preferred_platform: self.preferred_platform.clone(),
             cache_max_mb: self.cache_max_mb,
             smooth_transition: self.smooth_transition,
         };
-        runtime::tokio_runtime().spawn(async move {
-            let _ = tokio::task::spawn_blocking(move || storage::save_settings(&settings)).await;
-        });
+        self.settings_writer.send_replace(Some(settings));
     }
 
     pub fn refresh_cache_stats(&self, cx: &mut Context<Self>) {
@@ -172,6 +186,23 @@ impl VasyanApp {
 
     pub fn logout(&mut self, cx: &mut Context<Self>) {
         crate::playback::cancel_prefetches();
+        self.cancel_wave();
+        self.account_generation = self.account_generation.wrapping_add(1);
+        self.search_generation = self.search_generation.wrapping_add(1);
+        self.search_loading = false;
+        self.search_results.clear();
+        self.library_scroll.reset();
+        self.playlists_scroll.reset();
+        self.playlist_tracks_scroll.reset();
+        self.listening = Default::default();
+        self.playback_core = vasyan_core::playback_core::PlaybackCore::new();
+        self.liked_tracks.clear();
+        self.liked_ids.clear();
+        self.mixes.clear();
+        self.playlists.clear();
+        self.playlist_tracks.clear();
+        self.selected_playlist = None;
+        self.audio.next_epoch();
         self.audio.stop();
         self.set_playback_state(false, false);
         self.current_index = None;
@@ -185,7 +216,6 @@ impl VasyanApp {
         self.dragging_seek = false;
         self.seek_preview_ms = None;
         self.dragging_vol = false;
-        storage::save_session(None);
         self.lan_is_local_slave = false;
         self.lan_pending_seek = None;
         self.lan.set_user_id(None);
@@ -196,7 +226,8 @@ impl VasyanApp {
         self.resolved_artist_ids.clear();
         self.search_artists.clear();
         self.search_albums.clear();
-        let api = self.api.clone();
+        // Outstanding requests keep the old session and cannot use the next account.
+        let api = std::mem::replace(&mut self.api, vasyan_core::api::LinerApi::new(None));
         cx.spawn(async move |_, _| {
             runtime::run_tokio(async move { api.logout().await }).await;
         })
@@ -205,6 +236,7 @@ impl VasyanApp {
     }
 
     pub fn load_initial_data(&mut self, cx: &mut Context<Self>) {
+        let generation = self.account_generation;
         self.home_loading = true;
         self.home_error = None;
         self.library_loading = true;
@@ -222,6 +254,7 @@ impl VasyanApp {
             .await;
 
             let _ = this.update(cx, |app, cx| {
+                if generation != app.account_generation { return; }
                 app.home_loading = false;
                 app.library_loading = false;
                 match pop {

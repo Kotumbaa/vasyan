@@ -850,7 +850,7 @@ export async function buildMyWaveBatch(
     env.DB.prepare(
       `SELECT track_id, track_snapshot, completion_rate, completed, skipped, loop_count
        FROM playback_history
-       WHERE user_id = ?
+       WHERE user_id = ? AND (played_duration_ms > 0 OR completed OR skipped OR loop_count > 0)
        ORDER BY listened_at DESC
        LIMIT 200`,
     )
@@ -937,7 +937,8 @@ export async function buildMyWaveBatch(
     }
   }
 
-  const explorationC = VIBE_EXPLORATION_C[vibe];
+  const exploration = Math.max(0, Math.min(1, req.exploration ?? 0.5));
+  const explorationC = VIBE_EXPLORATION_C[vibe] * (0.5 + exploration);
 
   // Pick seeds using UCT/UCB1 + Thompson Sampling over artist arms
   const allScored = Array.from(seedMap.values()).sort((a, b) => {
@@ -983,7 +984,7 @@ export async function buildMyWaveBatch(
   }
 
   if (seedTrackIds.length === 0) {
-    seedTrackIds.push(...shuffleInPlace([...FALLBACK_POPULAR_SEEDS]).slice(0, 2));
+    return { items: [], vibe, seedLabel: "", generatedAt: new Date().toISOString() };
   }
 
   const vibeQueries: Record<WaveVibe, string[]> = {
@@ -1047,13 +1048,10 @@ export async function buildMyWaveBatch(
     }
   };
 
-  // Prioritize mood-specific radio first when energy/calm is chosen
-  if (vibe === "energy" || vibe === "calm") {
-    for (const list of extraVibeRadios) list.forEach(addCandidate);
-  }
+  // Generic mood searches must never be the only source of a personal wave.
   for (const t of resolvedSimilar) addCandidate(t);
   for (const list of radioResults) list.forEach(addCandidate);
-  if (vibe !== "energy" && vibe !== "calm") {
+  if (candidateMap.size > 0) {
     for (const list of extraVibeRadios) list.forEach(addCandidate);
   }
 
@@ -1064,6 +1062,7 @@ export async function buildMyWaveBatch(
       let s = scoreArtistBandit(arm, totalBanditPulls, explorationC);
       const isLiked = likedIds.has(t.id);
       const isKnown = knownIds.has(t.id);
+      s += (isKnown ? -1 : 1) * (exploration - 0.5) * 2;
       const loops = Math.min(trackLoops.get(t.id) ?? 0, 3);
       if (vibe === "favorite") {
         if (isLiked) s += 0.55;
@@ -1084,7 +1083,7 @@ export async function buildMyWaveBatch(
 
   // In "favorite" mode, prioritize liked & frequently-played tracks (~75%) over radio discoveries
   let items: Track[];
-  if (vibe === "favorite") {
+  if (vibe === "favorite" || (vibe !== "discover" && exploration < 0.5)) {
     const familiarTracks = Array.from(seedMap.values())
       .filter(
         (s) =>
@@ -1098,7 +1097,8 @@ export async function buildMyWaveBatch(
         viewer: { liked: likedIds.has(s.track.id) },
       }));
 
-    const familiarTarget = Math.min(familiarTracks.length, Math.ceil(limit * 0.75));
+    const familiarTarget = Math.min(familiarTracks.length,
+      Math.ceil(limit * (vibe === "favorite" ? 1 - exploration * 0.5 : 1 - exploration)));
     const familiarChosen = spreadByArtist(rankWithBandit(familiarTracks), familiarTarget);
     const chosenIds = new Set(familiarChosen.map((t) => t.id));
 
@@ -1166,11 +1166,15 @@ export async function handleRecommendationsRequest(
 
     let vibe: WaveVibe = normalizeWaveVibe(reqCtx.url.searchParams.get("vibe"));
     let excludeIds: string[] = [];
+    let exploration = 0.5;
     let limit = clampLimit(reqCtx.url.searchParams.get("limit"), 24, 5, 50);
 
     if (method === "POST") {
       const body = await readJsonObject(reqCtx.request);
       if (body) {
+        if (typeof body.exploration === "number" && Number.isFinite(body.exploration)) {
+          exploration = Math.max(0, Math.min(1, body.exploration));
+        }
         if (typeof body.vibe === "string") {
           vibe = normalizeWaveVibe(body.vibe);
         }
@@ -1185,7 +1189,10 @@ export async function handleRecommendationsRequest(
       }
     }
 
-    const wave = await buildMyWaveBatch(reqCtx.env, reqCtx.userId, { vibe, excludeIds, limit });
+    const wave = await buildMyWaveBatch(reqCtx.env, reqCtx.userId, { vibe, excludeIds, limit, exploration });
+    if (!wave.items.length) {
+      return errorResponse(503, "Персональная подборка недоступна", reqCtx.requestId, "WAVE_UNAVAILABLE");
+    }
     return jsonResponse(wave, reqCtx.requestId);
   }
 

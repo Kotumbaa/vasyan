@@ -10,7 +10,6 @@ use crate::views::surface::GlassSurface;
 use gpui::{AnyElement, Context, div, prelude::*, px};
 
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
-    let accent = theme::rgb_f32(app.accent_rgb, 1.0);
 
     div()
         .size_full()
@@ -65,8 +64,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .when(app.search_loading, |el| {
-                    el.child(StatusMessage::loading("Поиск треков..."))
+                .when(app.search_loading && app.search_results.is_empty()
+                    && app.search_artists.is_empty() && app.search_albums.is_empty(), |el| {
+                    el.child(components::loading_tracks(8, None))
                 })
                 .when_some(app.search_error.as_ref(), |el, err| {
                     el.child(AlertBanner::error(err.clone()))
@@ -184,16 +184,10 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         )
                     },
                 )
-                .children(app.search_results.iter().enumerate().map(|(idx, track)| {
-                    components::render_track_row(
-                        app,
-                        track,
-                        format!("search-{idx}"),
-                        TrackClickAction::PlaySearch(idx),
-                        accent,
-                        cx,
-                    )
-                })),
+                .when(!app.search_results.is_empty(), |el| el.child(components::track_grid(
+                    app, &app.search_results, &app.search_scroll, 1,
+                    "search", TrackClickAction::PlaySearch, cx,
+                ))),
         )
         .into_any_element()
 }

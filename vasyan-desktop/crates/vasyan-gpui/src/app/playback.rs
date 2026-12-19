@@ -21,6 +21,29 @@ fn lyrics_use_measured_duration_even_when_shorter_than_catalog() {
 }
 
 impl VasyanApp {
+    pub(super) fn send_listening_event(&self, event: vasyan_core::listening::PlaybackEvent) {
+        let api = self.api.clone();
+        runtime::tokio_runtime().spawn(async move {
+            if api.report_playback(&event).await.is_err() {
+                logger::log("history", "Не удалось отправить событие прослушивания");
+            }
+        });
+    }
+
+    pub(super) fn finish_listening(&mut self, completed: bool, repeat: bool) {
+        if let Some(event) = self.listening.finish(self.position_ms, completed, repeat) {
+            self.send_listening_event(event);
+        }
+    }
+
+    pub(super) fn begin_listening(&mut self) {
+        if let Some(track) = self.current_track().cloned() {
+            let duration = lyrics_duration(track.duration_ms, self.active_stream.as_ref());
+            let event = self.listening.start(track, duration);
+            self.send_listening_event(event);
+        }
+    }
+
     pub fn set_preferred_platform(&mut self, platform: String, cx: &mut Context<Self>) {
         self.preferred_platform = platform;
         self.save_settings();
@@ -68,6 +91,7 @@ impl VasyanApp {
         if matches!(self.context_menu, Some(super::ContextMenu::Lyrics { .. })) {
             self.context_menu = None;
         }
+        self.finish_listening(false, false);
         self.current_index = Some(index);
         self.claim_local_slave();
         self.lan_pending_seek = None;
@@ -140,6 +164,7 @@ impl VasyanApp {
                         app.stream_source_label = outcome.source_label;
                         app.last_startup_ms = Some(outcome.startup_ms);
                         app.active_stream = outcome.active_stream;
+                        app.begin_listening();
                         if app.now_playing_open {
                             app.load_lyrics_for_current(cx);
                         }
@@ -253,6 +278,9 @@ impl VasyanApp {
         self.audio.pause();
         if !self.is_buffering {
             self.position_ms = self.audio.position_ms();
+            if let Some(event) = self.listening.progress(self.position_ms, true) {
+                self.send_listening_event(event);
+            }
         }
         self.recenter_lyrics();
         self.set_playback_state(false, self.is_buffering);
@@ -276,6 +304,7 @@ impl VasyanApp {
 
     pub fn seek_to(&mut self, target_ms: u64, cx: &mut Context<Self>) {
         let clamped_ms = target_ms.min(self.duration_ms);
+        self.listening.seek(clamped_ms);
         self.position_ms = clamped_ms;
         self.recenter_lyrics();
         if let Some(src) = self.active_stream.clone() {

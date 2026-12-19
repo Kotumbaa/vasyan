@@ -145,6 +145,26 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             ),
                     ),
                 )
+                .child(
+                    GlassSurface::settings_card(16.0).w_full().render(
+                        app,
+                        div().p_5().flex().flex_wrap().items_center().gap_2()
+                            .child(div().flex_1().text_color(theme::text_primary()).child("Моя волна"))
+                            .children([
+                                ("wave-familiar", "Больше знакомого", 0.2_f32),
+                                ("wave-balanced", "Баланс", 0.5),
+                                ("wave-new", "Больше открытий", 0.8),
+                            ].into_iter().map(|(id, label, value)| {
+                                GlassButton::new(id, label)
+                                    .selected((app.wave_exploration - value).abs() < 0.01)
+                                    .render(app, cx, cx.listener(move |this, _, _, cx| {
+                                        this.wave_exploration = value;
+                                        this.save_settings();
+                                        cx.notify();
+                                    }))
+                            })),
+                    ),
+                )
                 .child(render_youtube_oauth_card(app, cx))
                 .child(render_network_diagnostics_card(app, cx))
                 .child(

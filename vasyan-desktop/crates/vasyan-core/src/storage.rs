@@ -19,6 +19,10 @@ fn default_volume() -> f32 {
     0.5
 }
 
+fn default_exploration() -> f32 {
+    0.5
+}
+
 fn default_vibe() -> String {
     "all".to_string()
 }
@@ -41,6 +45,8 @@ pub struct AppSettings {
     pub volume: f32,
     #[serde(default = "default_vibe")]
     pub wave_vibe: String,
+    #[serde(default = "default_exploration")]
+    pub wave_exploration: f32,
     #[serde(default = "default_platform")]
     pub preferred_platform: String,
     #[serde(default = "default_cache_mb")]
@@ -54,6 +60,7 @@ impl Default for AppSettings {
         Self {
             volume: default_volume(),
             wave_vibe: default_vibe(),
+            wave_exploration: 0.5,
             preferred_platform: default_platform(),
             cache_max_mb: default_cache_mb(),
             smooth_transition: default_smooth_transition(),

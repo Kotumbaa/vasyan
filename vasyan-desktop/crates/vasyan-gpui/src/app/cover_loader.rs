@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use vasyan_core::cover::{process_cover_bytes, COVER_SIZE, SAMPLE_SIZE};
 use vasyan_core::models::Track;
 
-const MAX_COVER_CACHE: usize = 600;
+// 256 × (320² + 48²) × 4 bytes = 102.25 MiB of decoded pixel buffers.
+const MAX_COVER_CACHE: usize = 256;
 const BG_PRELOAD_LIMIT: usize = MAX_COVER_CACHE - 64;
 const ACTIVE_LIST_COVER_LIMIT: usize = MAX_COVER_CACHE - 32;
 
@@ -90,20 +91,20 @@ impl VasyanApp {    pub fn cover_for_track(&self, track: &Track) -> Option<Arc<R
         allow_overflow: bool,
         cap: usize,
     ) -> bool {
-        if !allow_overflow && urls.len() >= cap {
+        if !allow_overflow && (urls.len() >= cap || seen.len() >= ACTIVE_LIST_COVER_LIMIT) {
             return false;
         }
         if let Some(url) = raw_url {
             if !url.is_empty()
+                && seen.insert(url.to_string())
                 && !self.cover_cache.contains_key(url)
                 && !self.cover_loading.contains(url)
                 && self.cover_failed.get(url).copied().unwrap_or(0) < 2
-                && seen.insert(url.to_string())
             {
                 urls.push(url.to_string());
             }
         }
-        urls.len() < cap
+        urls.len() < cap && seen.len() < ACTIVE_LIST_COVER_LIMIT
     }
 
     pub(super) fn enqueue_missing_covers(&mut self, cx: &mut Context<Self>) {
@@ -210,14 +211,12 @@ impl VasyanApp {    pub fn cover_for_track(&self, track: &Track) -> Option<Arc<R
             }
         }
 
-        // 4. Active page items first.
-        if urls.len() < cap {
+        // The detail page already owns this viewport.
+        if self.detail_stack.is_empty() && urls.len() < cap {
             match self.page {
                 Page::Home => {
-                    for t in self
-                        .popular
-                        .iter()
-                        .chain(self.mixes.iter().flat_map(|m| m.tracks.iter()))
+                    for t in self.mixes.iter().filter_map(|m| m.tracks.first())
+                        .chain(self.popular.iter().skip(self.cover_start))
                     {
                         if !self.push_candidate_url(
                             t.cover.as_ref().and_then(|c| c.url.as_deref()),
@@ -253,7 +252,7 @@ impl VasyanApp {    pub fn cover_for_track(&self, track: &Track) -> Option<Arc<R
                             break;
                         }
                     }
-                    for t in &self.search_results {
+                    for t in self.search_results.iter().skip(self.cover_start) {
                         if !self.push_candidate_url(
                             t.cover.as_ref().and_then(|c| c.url.as_deref()),
                             &mut seen,
@@ -266,12 +265,12 @@ impl VasyanApp {    pub fn cover_for_track(&self, track: &Track) -> Option<Arc<R
                     }
                 }
                 Page::Library => {
-                    let tracks = if self.selected_playlist.is_some() {
+                    let tracks = if self.library_tab == super::LibraryTab::Playlists && self.selected_playlist.is_some() {
                         &self.playlist_tracks
                     } else {
                         &self.liked_tracks
                     };
-                    for t in tracks.iter().take(ACTIVE_LIST_COVER_LIMIT) {
+                    for t in tracks.iter().skip(self.cover_start).take(ACTIVE_LIST_COVER_LIMIT) {
                         if !self.push_candidate_url(
                             t.cover.as_ref().and_then(|c| c.url.as_deref()),
                             &mut seen,
@@ -342,7 +341,12 @@ impl VasyanApp {    pub fn cover_for_track(&self, track: &Track) -> Option<Arc<R
                         None => api.fetch_image_bytes(&url).await,
                     };
                     let data = match bytes_res {
-                        Ok(bytes) => tokio::task::spawn_blocking(move || process_cover_bytes(&bytes))
+                        Ok(bytes) => tokio::task::spawn_blocking(move || {
+                            let p = process_cover_bytes(&bytes)?;
+                            let cover = theme::rgba_to_render_image(p.rounded_rgba, COVER_SIZE, COVER_SIZE)?;
+                            let blur = theme::rgba_to_render_image(p.blurred_rgba, SAMPLE_SIZE, SAMPLE_SIZE)?;
+                            Some((cover, blur, p.accent_rgb, p.backdrop_rgb))
+                        })
                             .await
                             .ok()
                             .flatten(),
@@ -354,22 +358,13 @@ impl VasyanApp {    pub fn cover_for_track(&self, track: &Track) -> Option<Arc<R
 
                 let _ = this.update(cx, |app, cx| {
                     app.cover_loading.remove(&u);
-                    if let Some(p) = processed {
+                    if let Some((cover, blur, accent, backdrop)) = processed {
                         app.cover_failed.remove(&u);
-                        if let Some(img) =
-                            theme::rgba_to_render_image(p.rounded_rgba, COVER_SIZE, COVER_SIZE)
-                        {
-                            app.cover_cache.insert(u.clone(), img);
-                            app.cover_loaded_at.insert(u.clone(), Instant::now());
-                        }
-                        if let Some(blurred) =
-                            theme::rgba_to_render_image(p.blurred_rgba, SAMPLE_SIZE, SAMPLE_SIZE)
-                        {
-                            app.cover_blurred.insert(u.clone(), blurred);
-                        }
-                        app.cover_ambient
-                            .insert(u, (p.accent_rgb, p.backdrop_rgb));
-                        app.evict_old_covers();
+                        app.cover_cache.insert(u.clone(), cover);
+                        app.cover_loaded_at.insert(u.clone(), Instant::now());
+                        app.cover_blurred.insert(u.clone(), blur);
+                        app.cover_ambient.insert(u, (accent, backdrop));
+                        app.evict_old_covers(cx);
                         app.sync_ambient();
                     } else {
                         let count = app.cover_failed.entry(u).or_insert(0);
@@ -383,7 +378,7 @@ impl VasyanApp {    pub fn cover_for_track(&self, track: &Track) -> Option<Arc<R
         }
     }
 
-    pub(super) fn evict_old_covers(&mut self) {
+    pub(super) fn evict_old_covers(&mut self, cx: &mut Context<Self>) {
         if self.cover_cache.len() <= MAX_COVER_CACHE {
             return;
         }
@@ -400,8 +395,11 @@ impl VasyanApp {    pub fn cover_for_track(&self, track: &Track) -> Option<Arc<R
         entries.sort_by_key(|(_, ts)| *ts);
         let to_remove = self.cover_cache.len().saturating_sub(MAX_COVER_CACHE);
         for (url, _) in entries.into_iter().take(to_remove) {
-            self.cover_cache.remove(&url);
-            self.cover_blurred.remove(&url);
+            for image in [self.cover_cache.remove(&url), self.cover_blurred.remove(&url)]
+                .into_iter().flatten()
+            {
+                cx.drop_image(image, None);
+            }
             self.cover_loaded_at.remove(&url);
             self.cover_ambient.remove(&url);
         }

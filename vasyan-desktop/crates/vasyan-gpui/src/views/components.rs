@@ -443,6 +443,84 @@ pub fn render_track_row(
 }
 
 /// Shared virtualized track list backed by `gpui::uniform_list` and `SmoothScroll`.
+pub fn loading_tracks(rows: usize, title: Option<&str>) -> AnyElement {
+    let placeholder = |w: f32, h: f32| {
+        div().w(px(w)).h(px(h)).rounded_md().bg(theme::hex_alpha(0xFFFFFF, 0.065))
+    };
+    div().w_full().flex().flex_col().overflow_hidden()
+        .when_some(title, |el, text| el.child(
+            div().p_5().flex().items_center().gap_5()
+                .child(placeholder(176.0, 176.0))
+                .child(div().flex().flex_col().gap_3()
+                    .child(if text.is_empty() {
+                        placeholder(216.0, 24.0)
+                    } else {
+                        div().text_size(px(theme::TEXT_TITLE)).text_color(theme::text_primary())
+                            .line_clamp(1).child(text.to_owned())
+                    }).child(placeholder(132.0, 14.0))),
+        ))
+        .children((0..rows).map(|i| {
+            div().h(px(crate::smooth_scroll::TRACK_PITCH)).flex_none().px_3()
+                .flex().items_center().gap_3().child(placeholder(44.0, 44.0))
+                .child(div().flex().flex_col().gap_2()
+                    .child(placeholder([174.0, 132.0, 202.0][i % 3], 12.0))
+                    .child(placeholder(102.0, 9.0)))
+        }))
+        .into_any_element()
+}
+
+fn visible_rows(total: usize, first: usize, height: f32) -> Range<usize> {
+    let count = (height.max(660.0) / crate::smooth_scroll::TRACK_PITCH).ceil() as usize;
+    first.saturating_sub(6).min(total)..(first + count + 6).min(total)
+}
+
+// Keep the variable-height header and rows in one scroll surface. Only build
+// visible rows + overscan, even when the header wraps on a narrow window.
+pub fn track_grid(
+    app: &VasyanApp,
+    tracks: &[Track],
+    scroll: &SmoothScroll,
+    columns: usize,
+    prefix: &'static str,
+    action: fn(usize) -> TrackClickAction,
+    cx: &Context<VasyanApp>,
+) -> AnyElement {
+    use crate::smooth_scroll::TRACK_PITCH;
+    let total = tracks.len().div_ceil(columns);
+    let rows = visible_rows(total, scroll.first_track_row(), scroll.handle.bounds().size.height.into());
+    let header = scroll.track_list_top.clone();
+    let handle = scroll.handle.clone();
+    let accent = theme::rgb_f32(app.accent_rgb, 1.0);
+    let entity = cx.entity().downgrade();
+    div().w_full().flex_none().flex().flex_col()
+        .on_children_prepainted(move |bounds, _, cx| {
+            if let Some(first) = bounds.first() {
+                let top = f32::from(first.top() - handle.bounds().top() - handle.offset().y);
+                if (header.replace(top) - top).abs() > 0.5 {
+                    let _ = entity.update(cx, |_, cx| cx.notify());
+                }
+            }
+        })
+        .child(div().flex_none().h(px(rows.start as f32 * TRACK_PITCH)))
+        .children(rows.clone().map(|row| {
+            let start = row * columns;
+            div().w_full().h(px(TRACK_PITCH)).pb(px(4.0)).flex_none().flex().gap_4()
+                .children((start..start + columns).map(|idx| {
+                    div().flex_1().min_w_0().when_some(tracks.get(idx), |el, track| {
+                        el.child(render_track_row(app, track, format!("{prefix}-{idx}"), action(idx), accent, cx))
+                    })
+                }))
+        }))
+        .child(div().flex_none().h(px((total - rows.end) as f32 * TRACK_PITCH)))
+        .into_any_element()
+}
+
+#[test]
+fn large_list_builds_only_visible_rows_and_overscan() {
+    assert_eq!(visible_rows(100_000, 50_000, 792.0), 49_994..50_018);
+    assert_eq!(visible_rows(4, 0, 792.0), 0..4);
+}
+
 pub fn virtual_track_list<S, T, A>(
     id: impl Into<ElementId>,
     item_count: usize,

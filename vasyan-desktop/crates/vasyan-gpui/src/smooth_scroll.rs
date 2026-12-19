@@ -1,9 +1,14 @@
 use gpui::{Point, ScrollDelta, ScrollHandle, ScrollWheelEvent, UniformListScrollHandle, px};
 use std::time::{Duration, Instant};
+use std::{cell::Cell, rc::Rc};
 
+pub const TRACK_PITCH: f32 = 66.0;
+
+#[derive(Clone)]
 pub struct SmoothScroll {
     pub handle: ScrollHandle,
     pub uniform: UniformListScrollHandle,
+    pub track_list_top: Rc<Cell<f32>>,
     current_y: f32,
     target_y: f32,
     animating: bool,
@@ -17,6 +22,7 @@ impl SmoothScroll {
         Self {
             handle,
             uniform,
+            track_list_top: Rc::new(Cell::new(0.0)),
             current_y: 0.0,
             target_y: 0.0,
             animating: false,
@@ -66,7 +72,7 @@ impl SmoothScroll {
                     self.current_y = f32::from(self.handle.offset().y);
                     self.target_y = self.current_y;
                 }
-                self.target_y = (self.target_y + dy).round().clamp(-max_y, 0.0);
+                self.target_y = (self.target_y + dy).clamp(-max_y, 0.0);
                 self.animating = (self.target_y - self.current_y).abs() > 0.08;
             }
         }
@@ -127,7 +133,12 @@ impl SmoothScroll {
         self.animating = (self.target_y - self.current_y).abs() > 0.5;
     }
 
+    pub fn first_track_row(&self) -> usize {
+        ((-f32::from(self.handle.offset().y) - self.track_list_top.get()) / TRACK_PITCH) as usize
+    }
+
     pub fn reset(&mut self) {
+        self.track_list_top.set(0.0);
         self.current_y = 0.0;
         self.target_y = 0.0;
         self.animating = false;

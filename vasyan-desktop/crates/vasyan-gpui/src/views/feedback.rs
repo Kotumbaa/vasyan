@@ -26,17 +26,6 @@ impl AlertBanner {
 pub struct StatusMessage;
 
 impl StatusMessage {
-    pub fn loading(text: impl Into<SharedString>) -> AnyElement {
-        div()
-            .py_6()
-            .font_family(FONT_META)
-            .text_size(px(theme::TEXT_BODY))
-            .line_height(relative(theme::LEADING_NORMAL))
-            .text_color(theme::text_secondary())
-            .child(text.into())
-            .into_any_element()
-    }
-
     pub fn muted(text: impl Into<SharedString>) -> AnyElement {
         div()
             .py_8()

@@ -134,9 +134,9 @@ impl VasyanApp {
             .or_else(|| tracks.iter().position(|t| t.id == target_id))
             .unwrap_or(0);
 
-        self.is_wave_active = false;
-        self.wave_refilling = false;
+        self.cancel_wave();
         self.is_shuffled = false;
+        self.playback_core.set_queue(tracks.clone(), target_idx);
         self.original_queue = tracks.clone();
         self.queue = std::mem::take(&mut tracks);
         self.play_index(target_idx, cx);

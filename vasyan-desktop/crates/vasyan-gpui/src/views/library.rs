@@ -42,7 +42,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
             .w_full()
             .overflow_hidden()
             .when(app.library_loading && app.liked_tracks.is_empty(), |el| {
-                el.child(StatusMessage::loading("Загрузка понравившихся треков..."))
+                el.child(components::loading_tracks(10, None))
             })
             .when(!app.library_loading && app.liked_tracks.is_empty(), |el| {
                 el.child(StatusMessage::muted("Пока нет понравившихся треков"))
@@ -177,14 +177,14 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             .w_full()
                             .overflow_hidden()
                             .when(app.playlist_loading, |el| {
-                                el.child(StatusMessage::loading("Загрузка треков плейлиста..."))
+                                el.child(components::loading_tracks(10, None))
                             })
                             .when(!app.playlist_tracks.is_empty(), |el| {
                                 el.child(components::virtual_track_list(
                                     "pl-tracks-scroll",
                                     app.playlist_tracks.len(),
-                                    &app.library_scroll,
-                                    |this| &mut this.library_scroll,
+                                    &app.playlist_tracks_scroll,
+                                    |this| &mut this.playlist_tracks_scroll,
                                     |this| &this.playlist_tracks,
                                     "pl-track",
                                     TrackClickAction::PlayPlaylist,
@@ -196,8 +196,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
             } else {
                 smooth_scroll_container(
                     "lib-playlists-scroll",
-                    &app.library_scroll,
-                    |this| &mut this.library_scroll,
+                    &app.playlists_scroll,
+                    |this| &mut this.playlists_scroll,
                     cx,
                 )
                 .flex_1()

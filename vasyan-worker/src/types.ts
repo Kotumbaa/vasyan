@@ -237,6 +237,7 @@ export interface DailyMixesResponse {
 export type WaveVibe = "all" | "favorite" | "discover" | "energy" | "calm";
 
 export interface MyWaveRequest {
+  exploration?: number;
   vibe?: WaveVibe;
   excludeIds?: string[];
   limit?: number;

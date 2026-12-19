@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::collections::{HashSet, VecDeque};
 
 const MAX_WAVE_EXCLUDE_IDS: usize = 150;
-const WAVE_REFILL_THRESHOLD: usize = 3;
+const WAVE_REFILL_THRESHOLD: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -249,10 +249,10 @@ impl PlaybackCore {
     }
 
     pub fn append_wave_tracks(&mut self, incoming: Vec<Track>) -> usize {
-        let existing: HashSet<String> = self.tracks.iter().map(|t| t.id.clone()).collect();
+        let mut existing: HashSet<String> = self.tracks.iter().map(|t| t.id.clone()).collect();
         let mut added = 0;
         for t in incoming {
-            if !existing.contains(&t.id) {
+            if existing.insert(t.id.clone()) {
                 self.tracks.push(t);
                 added += 1;
             }
@@ -281,6 +281,11 @@ impl PlaybackCore {
             if out.len() >= MAX_WAVE_EXCLUDE_IDS {
                 break;
             }
+        }
+        // A library queue may contain thousands of unplayed likes. Exclude
+        // its listening history, not every track in the source collection.
+        if !self.wave_active {
+            return out;
         }
         for t in &self.tracks {
             if out.len() >= MAX_WAVE_EXCLUDE_IDS {
@@ -329,12 +334,23 @@ mod tests {
     }
 
     #[test]
+    fn restarting_wave_does_not_exclude_unplayed_library_tracks() {
+        let mut core = PlaybackCore::new();
+        core.set_queue(vec![mk("a"), mk("b")], 0);
+        assert_eq!(core.wave_exclude_ids(), vec!["a"]);
+        core.start_wave("all".into(), vec![mk("b"), mk("c")]);
+        assert_eq!(core.wave_exclude_ids(), vec!["b", "a", "c"]);
+    }
+
+    #[test]
     fn play_next_remove_and_wave_refill() {
         let mut core = PlaybackCore::new();
         core.start_wave("energetic".to_string(), vec![mk("1"), mk("2"), mk("3"), mk("4")]);
         assert!(core.needs_wave_refill());
         let added = core.append_wave_tracks(vec![mk("3"), mk("5"), mk("6")]);
         assert_eq!(added, 2);
+        assert!(core.needs_wave_refill());
+        assert_eq!(core.append_wave_tracks(vec![mk("7"), mk("7")]), 1);
         assert!(!core.needs_wave_refill());
 
         core.play_next(mk("99"));

@@ -4,6 +4,7 @@ pub mod cover;
 pub mod download;
 pub mod innertube;
 pub mod lan_connect;
+pub mod listening;
 pub mod logger;
 pub mod models;
 pub mod playback_core;

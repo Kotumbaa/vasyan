@@ -333,19 +333,13 @@ impl LinerApi {
     }
 
     pub async fn logout(&self) {
-        let token = self
-            .session
-            .read()
-            .await
-            .as_ref()
-            .map(|s| s.refresh_token.clone());
+        let token = self.session.write().await.take().map(|s| s.refresh_token);
+        Self::save_session_async(None).await;
         if let Some(refresh_token) = token {
             let url = format!("{}/v1/auth/logout", self.base_url);
             let payload = json!({ "refreshToken": refresh_token });
             let _ = self.send_resilient(|c| c.post(&url).json(&payload)).await;
         }
-        *self.session.write().await = None;
-        Self::save_session_async(None).await;
     }
 
     async fn refresh_access_token(&self, failed_token: Option<&str>) -> Result<String, String> {
@@ -451,14 +445,22 @@ impl LinerApi {
         Ok(resp.items)
     }
 
+    pub async fn report_playback(&self, event: &crate::listening::PlaybackEvent) -> Result<(), String> {
+        let body = serde_json::to_value(event).map_err(|e| e.to_string())?;
+        self.authed_request(reqwest::Method::POST, "/v1/me/playback/events", Some(&body)).await?;
+        Ok(())
+    }
+
     pub async fn get_my_wave(
         &self,
         vibe: &str,
         exclude_ids: Vec<String>,
+        exploration: f32,
     ) -> Result<Vec<Track>, String> {
         let body = json!({
             "vibe": vibe,
             "excludeIds": exclude_ids,
+            "exploration": exploration,
             "limit": 25,
         });
         let res = self

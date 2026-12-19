@@ -5,7 +5,11 @@ use vasyan_core::models::{Track, UserPlaylist};
 
 impl VasyanApp {
     pub fn open_playlist(&mut self, playlist: UserPlaylist, cx: &mut Context<Self>) {
+        if self.selected_playlist.as_ref().map(|p| &p.id) != Some(&playlist.id) {
+            self.playlist_tracks_scroll.reset();
+        }
         let pid = playlist.id.clone();
+        let requested_id = pid.clone();
         self.selected_playlist = Some(playlist);
         self.renaming_playlist = false;
         self.playlist_tracks.clear();
@@ -18,6 +22,9 @@ impl VasyanApp {
             let res =
                 runtime::run_tokio(async move { api.get_playlist_items(&pid).await }).await;
             let _ = this.update(cx, |app, cx| {
+                if app.selected_playlist.as_ref().map(|p| &p.id) != Some(&requested_id) {
+                    return;
+                }
                 app.playlist_loading = false;
                 if let Ok(items) = res {
                     let (ids, tracks): (Vec<String>, Vec<Track>) = items.into_iter().unzip();
