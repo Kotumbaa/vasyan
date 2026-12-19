@@ -10,6 +10,8 @@ impl Badge {
     /// Компактный бейдж источника потока (`SC` / `YT` / `CACHE`) в стиле Liquid Glass.
     pub fn source(label: impl Into<SharedString>, pill: bool) -> AnyElement {
         div()
+            .flex_none()
+            .whitespace_nowrap()
             .when(pill, |el| el.px_2p5().py_1())
             .when(!pill, |el| el.px_2().py(px(1.5)))
             .rounded_full()

@@ -224,6 +224,7 @@ pub fn render(
                                         }))
                                         .child(
                                             MarqueeText::new(
+                                                "np-title",
                                                 track.title.clone(),
                                                 theme::TEXT_HERO,
                                                 if title_h > 0.3 {
@@ -255,6 +256,7 @@ pub fn render(
                                         }))
                                         .child(
                                             MarqueeText::new(
+                                                "np-artist",
                                                 track.artist_names(),
                                                 theme::TEXT_SUBTITLE,
                                                 if artist_h > 0.3 {

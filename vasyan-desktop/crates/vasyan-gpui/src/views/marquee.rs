@@ -1,12 +1,14 @@
 //! Плавная замкнутая бегущая строка (`MarqueeText`) для длинных названий треков и артистов.
-//! Занимает строго фиксированную высоту и не расширяет родителя — кнопки плеера никогда не сдвигаются.
+//! Рендерит текст нативными GPUI `div()` (с полным наследованием шрифтов, fallback'ов и кириллицы)
+//! внутри `absolute` слоя — никогда не ломает текст и не сдвигает кнопки плеера.
 
 use crate::app::VasyanApp;
+use crate::motion;
 use crate::theme::{FONT_FAMILY, LEADING_TIGHT};
 use gpui::{
-    AnyElement, ContentMask, Context, Font, FontFeatures, FontStyle, FontWeight, Hsla,
-    SharedString, TextRun, canvas, div, point, prelude::*, px,
+    AnyElement, Context, FontWeight, Hsla, SharedString, canvas, div, prelude::*, px,
 };
+use std::rc::Rc;
 
 const MARQUEE_PAUSE_SEC: f32 = 1.8;
 const MARQUEE_SPEED_PX: f32 = 32.0;
@@ -28,6 +30,7 @@ pub fn marquee_offset(elapsed_sec: f32, text_width: f32, container_width: f32) -
 }
 
 pub struct MarqueeText {
+    slot: &'static str,
     text: SharedString,
     font_family: &'static str,
     font_size: f32,
@@ -37,8 +40,9 @@ pub struct MarqueeText {
 }
 
 impl MarqueeText {
-    pub fn new(text: impl Into<SharedString>, font_size: f32, color: Hsla) -> Self {
+    pub fn new(slot: &'static str, text: impl Into<SharedString>, font_size: f32, color: Hsla) -> Self {
         Self {
+            slot,
             text: text.into(),
             font_family: FONT_FAMILY,
             font_size,
@@ -74,81 +78,114 @@ impl MarqueeText {
         let reduced = app.reduced_motion;
         let elapsed = app.marquee_elapsed;
         let active_flag = app.marquee_active.clone();
-        let weak = cx.entity().downgrade();
+        let metrics = app.marquee_metrics.clone();
+        let key = motion::hover_key(self.slot) ^ motion::hover_key(text.as_ref());
+        let (container_w, text_w) = metrics.borrow().get(&key).copied().unwrap_or((0.0, 0.0));
+        let overflows = container_w > 4.0 && text_w > container_w + 1.0;
+        let offset = if overflows && !reduced {
+            marquee_offset(elapsed, text_w, container_w)
+        } else {
+            0.0
+        };
+
+        let weak_container = cx.entity().downgrade();
+        let metrics_container = Rc::clone(&metrics);
+        let active_container = Rc::clone(&active_flag);
+
+        let weak_text = cx.entity().downgrade();
+        let metrics_text = Rc::clone(&metrics);
+        let active_text = Rc::clone(&active_flag);
+
+        let text_style = move |el: gpui::Div| {
+            el.flex_none()
+                .whitespace_nowrap()
+                .font_family(font_family)
+                .text_size(px(font_size))
+                .line_height(px(line_height_px))
+                .font_weight(font_weight)
+                .text_color(color)
+        };
 
         div()
             .w_full()
             .min_w_0()
             .h(px(line_height_px))
+            .flex_none()
+            .relative()
             .overflow_hidden()
+            // Invisible container width probe
             .child(
                 canvas(
                     |_, _, _| {},
-                    move |bounds, _, window, app_cx| {
-                        let width_f = f32::from(bounds.size.width);
-                        if width_f <= 2.0 || text.is_empty() {
-                            return;
+                    move |bounds, _, window, _| {
+                        let cw = f32::from(bounds.size.width);
+                        let (prev_cw, tw) = metrics_container
+                            .borrow()
+                            .get(&key)
+                            .copied()
+                            .unwrap_or((0.0, 0.0));
+                        if (prev_cw - cw).abs() > 0.5 {
+                            metrics_container.borrow_mut().insert(key, (cw, tw));
                         }
-                        let font = Font {
-                            family: font_family.into(),
-                            features: FontFeatures::default(),
-                            fallbacks: None,
-                            weight: font_weight,
-                            style: FontStyle::Normal,
-                        };
-                        let run = TextRun {
-                            len: text.len(),
-                            font,
-                            color,
-                            background_color: None,
-                            underline: None,
-                            strikethrough: None,
-                        };
-                        let shaped = window.text_system().shape_line(
-                            text.clone(),
-                            px(font_size),
-                            &[run],
-                            None,
-                        );
-                        let text_w = f32::from(shaped.width);
-                        let overflows = text_w > width_f + 1.0;
-
-                        if overflows && !reduced {
-                            let was_active = active_flag.replace(true);
+                        if cw > 4.0 && tw > cw + 1.0 && !reduced {
+                            let was_active = active_container.replace(true);
                             if !was_active {
-                                let wake_entity = weak.clone();
+                                let wake = weak_container.clone();
                                 window.on_next_frame(move |_, cx| {
-                                    let _ = wake_entity.update(cx, |_, cx| cx.notify());
+                                    let _ = wake.update(cx, |_, cx| cx.notify());
                                 });
                             }
                         }
-
-                        let offset = if overflows && !reduced {
-                            marquee_offset(elapsed, text_w, width_f)
-                        } else {
-                            0.0
-                        };
-                        let lh = px(line_height_px);
-                        window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                            let origin0 = point(bounds.origin.x - px(offset), bounds.origin.y);
-                            let _ = shaped.paint(origin0, lh, window, app_cx);
-                            if overflows && !reduced {
-                                let x1 = bounds.origin.x - px(offset)
-                                    + shaped.width
-                                    + px(MARQUEE_GAP_PX);
-                                if f32::from(x1) < f32::from(bounds.right()) {
-                                    let _ = shaped.paint(
-                                        point(x1, bounds.origin.y),
-                                        lh,
-                                        window,
-                                        app_cx,
-                                    );
-                                }
-                            }
-                        });
                     },
                 )
-                .size_full(),
+                .absolute()
+                .inset_0(),
+            )
+            // Native GPUI text track (absolute so it can never push or shift controls)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(-offset))
+                    .h(px(line_height_px))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .whitespace_nowrap()
+                    .child(
+                        text_style(div().relative())
+                            .child(text.clone())
+                            .child(
+                                canvas(
+                                    |_, _, _| {},
+                                    move |bounds, _, window, _| {
+                                        let tw = f32::from(bounds.size.width);
+                                        let (cw, prev_tw) = metrics_text
+                                            .borrow()
+                                            .get(&key)
+                                            .copied()
+                                            .unwrap_or((0.0, 0.0));
+                                        if (prev_tw - tw).abs() > 0.5 {
+                                            metrics_text.borrow_mut().insert(key, (cw, tw));
+                                        }
+                                        if cw > 4.0 && tw > cw + 1.0 && !reduced {
+                                            let was_active = active_text.replace(true);
+                                            if !was_active {
+                                                let wake = weak_text.clone();
+                                                window.on_next_frame(move |_, cx| {
+                                                    let _ = wake.update(cx, |_, cx| cx.notify());
+                                                });
+                                            }
+                                        }
+                                    },
+                                )
+                                .absolute()
+                                .inset_0(),
+                            ),
+                    )
+                    .when(overflows && !reduced, |el| {
+                        el.child(text_style(div().pl(px(MARQUEE_GAP_PX))).child(text))
+                    }),
             )
             .into_any_element()
     }

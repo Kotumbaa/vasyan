@@ -23,7 +23,7 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, RenderImage, Size, Subscription, Window,
     canvas, div, img, linear_color_stop, linear_gradient, prelude::*, px,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -228,6 +228,7 @@ pub struct VasyanApp {
     pub dragging_vol: bool,
     pub marquee_elapsed: f32,
     pub marquee_active: Rc<Cell<bool>>,
+    pub marquee_metrics: Rc<RefCell<HashMap<u64, (f32, f32)>>>,
     marquee_last_track_gen: u64,
 
     pub logo_base_rgba: Option<Vec<u8>>,
@@ -451,6 +452,7 @@ impl VasyanApp {
             dragging_vol: false,
             marquee_elapsed: 0.0,
             marquee_active: Rc::new(Cell::new(false)),
+            marquee_metrics: Rc::new(RefCell::new(HashMap::new())),
             marquee_last_track_gen: 0,
             logo_base_rgba,
             logo_tint_rgb,
@@ -554,6 +556,7 @@ impl VasyanApp {
         if self.marquee_last_track_gen != self.track_anim_gen {
             self.marquee_last_track_gen = self.track_anim_gen;
             self.marquee_elapsed = 0.0;
+            self.marquee_metrics.borrow_mut().clear();
         }
         let marquee_was_active = self.marquee_active.replace(false);
         if !marquee_was_active && !self.has_active_animations() {

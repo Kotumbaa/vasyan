@@ -109,6 +109,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                             .gap(px(2.0))
                                             .child(
                                                 MarqueeText::new(
+                                                    "bar-title",
                                                     track.title.clone(),
                                                     theme::TEXT_BODY,
                                                     theme::text_primary(),
@@ -126,6 +127,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                                     .child(
                                                         div().flex_1().min_w_0().child(
                                                             MarqueeText::new(
+                                                                "bar-artist",
                                                                 track.artist_names(),
                                                                 theme::TEXT_CAPTION,
                                                                 theme::text_secondary(),
