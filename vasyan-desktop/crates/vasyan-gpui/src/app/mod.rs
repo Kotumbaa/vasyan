@@ -75,6 +75,12 @@ pub enum ViewKey {
 }
 
 #[derive(Clone)]
+pub enum ContextMenu {
+    Track(TrackContextMenu),
+    Lyrics { position: gpui::Point<Pixels> },
+}
+
+#[derive(Clone)]
 pub struct TrackContextMenu {
     pub track: Track,
     pub position: gpui::Point<Pixels>,
@@ -156,7 +162,7 @@ pub struct VasyanApp {
     pub renaming_playlist: bool,
     pub playlist_mutating: bool,
     pub library_notice: Option<String>,
-    pub context_menu: Option<TrackContextMenu>,
+    pub context_menu: Option<ContextMenu>,
     pub context_menu_closing: bool,
 
     pub playback_core: PlaybackCore,
@@ -733,13 +739,17 @@ impl VasyanApp {
         playlist_item_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.context_menu = Some(TrackContextMenu {
+        self.open_context_menu(ContextMenu::Track(TrackContextMenu {
             track,
             position,
             playlist_id,
             playlist_item_id,
             playlists_expanded: false,
-        });
+        }), cx);
+    }
+
+    pub fn open_context_menu(&mut self, menu: ContextMenu, cx: &mut Context<Self>) {
+        self.context_menu = Some(menu);
         self.context_menu_closing = false;
         if self.reduced_motion {
             self.context_menu_spring.snap(1.0);
@@ -768,7 +778,7 @@ impl VasyanApp {
     }
 
     pub fn toggle_context_menu_playlists(&mut self, cx: &mut Context<Self>) {
-        if let Some(menu) = self.context_menu.as_mut() {
+        if let Some(ContextMenu::Track(menu)) = self.context_menu.as_mut() {
             menu.playlists_expanded = !menu.playlists_expanded;
             cx.notify();
         }
@@ -1015,7 +1025,6 @@ impl Render for VasyanApp {
                 div()
                     .relative()
                     .size_full()
-                    .px_3()
                     .pb_3()
                     .flex()
                     .flex_col()
@@ -1028,7 +1037,7 @@ impl Render for VasyanApp {
                         div()
                             .flex_1()
                             .min_h_0()
-                            .w_full()
+                            .mx_3()
                             .relative()
                             .child(
                                 div()
@@ -1075,7 +1084,7 @@ impl Render for VasyanApp {
                                     .bottom(px(8.0))
                                     .left(px(8.0))
                                     .right(px(8.0))
-                                    .child(player_bar::render(self, cx)),
+                                    .child(player_bar::render(self, window, cx)),
                             ),
                     ),
             )

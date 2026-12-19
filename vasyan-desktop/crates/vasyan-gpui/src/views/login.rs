@@ -20,11 +20,7 @@ pub fn render(app: &VasyanApp, window: &Window, cx: &Context<VasyanApp>) -> AnyE
         .flex()
         .flex_col()
         .font_family(FONT_FAMILY)
-        .child(
-            div()
-                .px_3()
-                .child(Titlebar::render(app, "login-titlebar-drag", window, cx)),
-        )
+        .child(Titlebar::render(app, "login-titlebar-drag", window, cx))
         .child(
             div()
                 .flex_1()

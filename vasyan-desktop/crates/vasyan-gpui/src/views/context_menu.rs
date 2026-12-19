@@ -1,4 +1,4 @@
-use crate::app::{TrackContextMenu, VasyanApp};
+use crate::app::{ContextMenu, TrackContextMenu, VasyanApp};
 use crate::icons;
 use crate::motion;
 use crate::theme::{self, FONT_FAMILY, FONT_META};
@@ -9,20 +9,26 @@ use gpui::{
 
 pub fn render(
     app: &VasyanApp,
-    menu: &TrackContextMenu,
+    menu: &ContextMenu,
     window: &Window,
     cx: &Context<VasyanApp>,
 ) -> AnyElement {
     let vw = f32::from(window.viewport_size().width).max(320.0);
     let vh = f32::from(window.viewport_size().height).max(240.0);
     let menu_w = 248.0_f32;
-    let est_h = if menu.playlists_expanded {
-        260.0 + (app.playlists.len().min(6) as f32 * 30.0)
-    } else {
-        250.0
+    let (position, est_h, items) = match menu {
+        ContextMenu::Track(menu) => {
+            let height = if menu.playlists_expanded {
+                260.0 + (app.playlists.len().min(6) as f32 * 30.0)
+            } else {
+                250.0
+            };
+            (menu.position, height, track_items(app, menu, cx))
+        }
+        ContextMenu::Lyrics { position } => (*position, 144.0, lyrics_items(app, cx)),
     };
-    let left = f32::from(menu.position.x).clamp(12.0, (vw - menu_w - 12.0).max(12.0));
-    let top = f32::from(menu.position.y).clamp(44.0, (vh - est_h - 16.0).max(44.0));
+    let left = f32::from(position.x).clamp(12.0, (vw - menu_w - 12.0).max(12.0));
+    let top = f32::from(position.y).clamp(44.0, (vh - est_h - 16.0).max(44.0));
     let p = if app.reduced_motion {
         1.0
     } else {
@@ -30,6 +36,95 @@ pub fn render(
     };
     let anim_top = top - 6.0 * (1.0 - p);
 
+    div()
+        .id("ctx-backdrop")
+        .absolute()
+        .inset_0()
+        .occlude()
+        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+            this.close_context_menu(cx);
+        }))
+        .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| {
+            this.close_context_menu(cx);
+        }))
+        .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .absolute()
+                .left(px(left))
+                .top(px(anim_top))
+                .opacity(p)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .child(
+                    GlassSurface::liquid(16.0)
+                        .occlude("context-menu")
+                        .w_px(menu_w)
+                        .blur_radius(26.0)
+                        .tint_alpha(0.55)
+                        .border_alpha(0.14)
+                        .render(app, items),
+                ),
+        )
+        .into_any_element()
+}
+
+fn lyrics_items(app: &VasyanApp, cx: &Context<VasyanApp>) -> gpui::Div {
+    let offset = app.lyrics_offset_ms();
+    let status = match offset.cmp(&0) {
+        std::cmp::Ordering::Greater => format!("Раньше на {offset} мс"),
+        std::cmp::Ordering::Less => format!("Позже на {} мс", -offset),
+        std::cmp::Ordering::Equal => "Без сдвига".to_owned(),
+    };
+    div()
+        .p_1p5()
+        .flex()
+        .flex_col()
+        .font_family(FONT_META)
+        .text_size(px(theme::TEXT_BODY))
+        .text_color(theme::text_primary())
+        .child(
+            div()
+                .px_2p5()
+                .h(px(32.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .text_size(px(theme::TEXT_SECONDARY))
+                .text_color(theme::text_secondary())
+                .child("Текст песни")
+                .child(status),
+        )
+        .children([
+            ("lyrics-earlier", "На 250 мс раньше", 250),
+            ("lyrics-later", "На 250 мс позже", -250),
+            ("lyrics-reset", "Сбросить", 0),
+        ].into_iter().map(|(id, label, delta)| {
+            let key = motion::hover_key(id);
+            div()
+                .id(id)
+                .h(px(32.0))
+                .px_2p5()
+                .flex()
+                .items_center()
+                .rounded_lg()
+                .bg(theme::hex_alpha(0xFFFFFF, 0.10 * app.hover_val(key)))
+                .on_hover(cx.listener(move |this, hovered, window, cx| {
+                    this.set_hover(key, *hovered, window, cx);
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.context_menu_closing {
+                        this.adjust_lyrics_offset(delta, cx);
+                        if delta == 0 {
+                            this.close_context_menu(cx);
+                        }
+                    }
+                }))
+                .child(label)
+        }))
+}
+
+fn track_items(app: &VasyanApp, menu: &TrackContextMenu, cx: &Context<VasyanApp>) -> gpui::Div {
     let track = &menu.track;
     let track_for_next = track.clone();
     let track_for_queue = track.clone();
@@ -214,36 +309,7 @@ pub fn render(
         ));
     }
 
-    div()
-        .id("ctx-backdrop")
-        .absolute()
-        .inset_0()
-        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-            this.close_context_menu(cx);
-        }))
-        .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| {
-            this.close_context_menu(cx);
-        }))
-        .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-        .child(
-            div()
-                .absolute()
-                .left(px(left))
-                .top(px(anim_top))
-                .opacity(p)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                .child(
-                    GlassSurface::liquid(16.0)
-                        .occlude("track-context-menu")
-                        .w_px(menu_w)
-                        .blur_radius(26.0)
-                        .tint_alpha(0.55)
-                        .border_alpha(0.14)
-                        .render(app, items),
-                ),
-        )
-        .into_any_element()
+    items
 }
 
 fn menu_row(

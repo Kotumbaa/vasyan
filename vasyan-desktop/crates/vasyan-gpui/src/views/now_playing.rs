@@ -1,4 +1,4 @@
-use crate::app::VasyanApp;
+use crate::app::{ContextMenu, VasyanApp};
 use crate::icons;
 use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
@@ -17,42 +17,26 @@ fn lyric_clock(app: &VasyanApp) -> i128 {
 }
 
 pub fn active_lyric_index(app: &VasyanApp) -> Option<usize> {
-    let clock = lyric_clock(app);
-    app.lyrics_lines.iter().rposition(|line| {
+    line_at(&app.lyrics_lines, lyric_clock(app))
+}
+
+fn line_at(lines: &[vasyan_core::models::LyricLine], clock: i128) -> Option<usize> {
+    lines.iter().rposition(|line| {
         line.time_ms.is_some_and(|ms| i128::from(ms) <= clock)
     })
 }
 
-fn offset_controls(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
-    let offset = app.lyrics_offset_ms();
-    let value = if offset == 0 { "0 мс".to_string() } else { format!("{offset:+} мс") };
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .text_sm()
-        .text_color(theme::text_secondary())
-        .child("Сдвиг текста")
-        .children([("lyrics-later", "−250", -250), ("lyrics-reset", value.as_str(), 0),
-                   ("lyrics-earlier", "+250", 250)].into_iter().map(|(id, label, delta)| {
-            let key = motion::hover_key(id);
-            let hover = app.hover_val(key);
-            div()
-                .id(id)
-                .cursor_pointer()
-                .rounded_xl()
-                .px_3()
-                .py_1()
-                .bg(theme::hex_alpha(0xFFFFFF, 0.06 + 0.10 * hover))
-                .on_hover(cx.listener(move |this, hovered, window, cx| {
-                    this.set_hover(key, *hovered, window, cx);
-                }))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.adjust_lyrics_offset(delta, cx);
-                }))
-                .child(label.to_owned())
-        }))
-        .into_any_element()
+#[test]
+fn lyric_clock_handles_paused_seeks_and_plain_text() {
+    use vasyan_core::models::{LyricLine, parse_lyrics_lines};
+    let lines = parse_lyrics_lines("lrc", "[00:01]Раз\n[00:04]Два");
+    let at = |pos, offset| line_at(&lines, LyricLine::clock(pos, offset));
+    assert_eq!(at(629, 250), None);
+    assert_eq!(at(630, 250), Some(0));
+    assert_eq!(at(4_129, -250), Some(0));
+    assert_eq!(at(4_130, -250), Some(1));
+    assert_eq!(at(lines[0].seek_ms(-250).unwrap(), -250), Some(0));
+    assert_eq!(line_at(&parse_lyrics_lines("plain", "Текст"), 10_000), None);
 }
 
 pub fn render(
@@ -145,50 +129,6 @@ pub fn render(
                             }),
                         ),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            IconButton::new("np-mini-btn", icons::MINI_PLAYER)
-                                .size(34.0)
-                                .icon_size(17.0)
-                                .variant(IconButtonVariant::Subtle)
-                                .render(
-                                    app,
-                                    cx,
-                                    cx.listener(|this, _, window, cx| {
-                                        this.toggle_mini_player(window, cx);
-                                    }),
-                                ),
-                        )
-                        .child(
-                            IconButton::new(
-                                "np-fullscreen-btn",
-                                if is_fs {
-                                    icons::FULLSCREEN_EXIT
-                                } else {
-                                    icons::FULLSCREEN
-                                },
-                            )
-                            .size(34.0)
-                            .icon_size(17.0)
-                            .variant(if is_fs {
-                                IconButtonVariant::Tinted
-                            } else {
-                                IconButtonVariant::Subtle
-                            })
-                            .active_border(is_fs)
-                            .render(
-                                app,
-                                cx,
-                                cx.listener(|this, _, window, cx| {
-                                    this.toggle_fullscreen(window, cx);
-                                }),
-                            ),
-                        ),
-                ),
         )
         .child(
             div()
@@ -363,8 +303,6 @@ pub fn render(
                         .py_2()
                         .flex()
                         .flex_col()
-                        .gap_3()
-                        .when(synced, |el| el.child(offset_controls(app, cx)))
                         .child(
                             smooth_scroll_container(
                                 "lyrics-scroll",
@@ -377,6 +315,16 @@ pub fn render(
                             .min_w_0()
                             .w_full()
                             .pr_3()
+                            .when(synced, |el| {
+                                el.on_mouse_down(gpui::MouseButton::Right, cx.listener(
+                                    |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        this.open_context_menu(ContextMenu::Lyrics {
+                                            position: ev.position,
+                                        }, cx);
+                                    },
+                                ))
+                            })
                                 .flex()
                                 .flex_col()
                                 .gap_2p5()
@@ -467,7 +415,7 @@ pub fn render(
                                                 }))
                                         })
                                         .flex_shrink_0()
-                                        .text_size(px(if is_active { 24.0 } else { 20.0 }))
+                                        .text_size(px(if is_active { theme::TEXT_HERO } else { theme::TEXT_TITLE }))
                                         .font_weight(if is_active {
                                             gpui::FontWeight::BOLD
                                         } else {
@@ -476,27 +424,23 @@ pub fn render(
                                         .text_color(color)
                                         .child(text);
 
-                                    if is_active {
-                                        if reduced {
-                                            row.bg(accent.opacity(0.18)).into_any_element()
-                                        } else {
-                                            row.with_animation(
-                                                ("lyric-active", lyric_gen),
-                                                Animation::new(motion::DURATION_LYRICS)
-                                                    .with_easing(motion::ease_out_strong),
-                                                move |el, t| {
-                                                    el.bg(accent.opacity(0.18 * t))
-                                                        .opacity(0.62 + 0.38 * t)
-                                                },
-                                            )
-                                            .into_any_element()
-                                        }
+                                    if is_active && !reduced {
+                                        row.with_animation(
+                                            ("lyric-active", lyric_gen),
+                                            Animation::new(motion::DURATION_LYRICS)
+                                                .with_easing(motion::ease_out_strong),
+                                            |el, t| el.opacity(0.65 + 0.35 * t),
+                                        )
+                                        .into_any_element()
                                     } else if is_prev_active && !reduced {
                                         row.with_animation(
                                             ("lyric-prev", lyric_gen),
                                             Animation::new(motion::DURATION_LYRICS)
                                                 .with_easing(motion::ease_out_strong),
-                                            move |el, t| el.bg(accent.opacity(0.18 * (1.0 - t))),
+                                            move |el, t| {
+                                                let alpha = theme::text_primary().a * (1.0 - t) + color.a * t;
+                                                el.text_color(gpui::Hsla { a: alpha, ..color })
+                                            },
                                         )
                                         .into_any_element()
                                     } else {

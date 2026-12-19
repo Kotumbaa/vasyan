@@ -2,9 +2,23 @@ use super::VasyanApp;
 use crate::playback;
 use crate::runtime;
 use gpui::Context;
-use vasyan_core::audio::{effective_audio_volume, play_from_source_with_autoplay};
+use vasyan_core::audio::{ActiveStreamSource, effective_audio_volume, play_from_source_with_autoplay};
 use vasyan_core::logger;
 use vasyan_core::storage;
+
+fn lyrics_duration(catalog_ms: u64, source: Option<&ActiveStreamSource>) -> u64 {
+    source.map(ActiveStreamSource::duration_ms).filter(|ms| *ms > 0).unwrap_or(catalog_ms)
+}
+
+#[test]
+fn lyrics_use_measured_duration_even_when_shorter_than_catalog() {
+    let stream = ActiveStreamSource::Progressive {
+        bytes: Default::default(),
+        duration_ms: 180_480,
+    };
+    assert_eq!(lyrics_duration(180_510, Some(&stream)), 180_480);
+    assert_eq!(lyrics_duration(180_510, None), 180_510);
+}
 
 impl VasyanApp {
     pub fn set_preferred_platform(&mut self, platform: String, cx: &mut Context<Self>) {
@@ -51,6 +65,9 @@ impl VasyanApp {
         let Some(track) = self.queue.get(index).cloned() else {
             return;
         };
+        if matches!(self.context_menu, Some(super::ContextMenu::Lyrics { .. })) {
+            self.context_menu = None;
+        }
         self.current_index = Some(index);
         self.claim_local_slave();
         self.lan_pending_seek = None;
@@ -191,13 +208,9 @@ impl VasyanApp {
             return;
         };
         // The display duration may include the longer catalog estimate.
-        if let Some(duration) = self.active_stream.as_ref()
-            .map(|source| source.duration_ms()).filter(|ms| *ms > 0)
-        {
-            track.duration_ms = duration;
-        }
+        track.duration_ms = lyrics_duration(track.duration_ms, self.active_stream.as_ref());
         if self.lyrics_track_id.as_deref() == Some(track.id.as_str())
-            && self.lyrics_duration_ms.abs_diff(track.duration_ms) <= 500
+            && self.lyrics_duration_ms == track.duration_ms
             && (!self.lyrics_lines.is_empty()
                 || self.lyrics_loading
                 || self.lyrics_error.is_some())
@@ -236,17 +249,21 @@ impl VasyanApp {
         .detach();
     }
 
+    pub(super) fn pause_at_current_position(&mut self) {
+        self.audio.pause();
+        if !self.is_buffering {
+            self.position_ms = self.audio.position_ms();
+        }
+        self.recenter_lyrics();
+        self.set_playback_state(false, self.is_buffering);
+    }
+
     pub fn toggle_play_pause(&mut self, cx: &mut Context<Self>) {
         if self.current_track().is_none() {
             return;
         }
         if self.is_playing {
-            self.audio.pause();
-            if !self.is_buffering {
-                self.position_ms = self.audio.position_ms();
-            }
-            self.recenter_lyrics();
-            self.set_playback_state(false, self.is_buffering);
+            self.pause_at_current_position();
         } else {
             self.claim_local_slave();
             self.audio.resume();
@@ -284,7 +301,17 @@ impl VasyanApp {
                 .await;
                 let _ = this.update(cx, |app, cx| {
                     if app.audio.current_epoch() == epoch {
-                        app.set_playback_state(was_playing && res.is_ok(), false);
+                        // Pause/resume may have changed while the seek was being decoded.
+                        let playing = app.is_playing && res.is_ok();
+                        if res.is_ok() && playing != was_playing {
+                            if playing {
+                                app.audio.resume();
+                            } else {
+                                app.audio.pause();
+                            }
+                        }
+                        app.set_playback_state(playing, false);
+                        app.recenter_lyrics();
                         cx.notify();
                     }
                 });

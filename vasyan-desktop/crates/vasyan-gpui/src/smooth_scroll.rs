@@ -92,13 +92,23 @@ impl SmoothScroll {
             return;
         };
 
-        let cur_offset_y = f32::from(self.handle.offset().y);
-        // GPUI stores unscrolled child bounds. Applying offset again causes drift.
-        let item_center_in_content = f32::from(item_bounds.center().y - viewport.top());
-        let desired_center = viewport_h * 0.40;
-
+        // Read a single laid-out frame before mutating the handle. GPUI stores
+        // child bounds in unscrolled coordinates, even for wrapped text.
+        let offset = self.handle.offset();
         let max_y = f32::from(self.handle.max_offset().height).max(0.0);
-        let next_target = (desired_center - item_center_in_content)
+        let center = f32::from(item_bounds.center().y - viewport.top());
+        self.center_item(viewport_h, center, max_y, offset, reduced_motion);
+    }
+
+    fn center_item(
+        &mut self,
+        viewport_h: f32,
+        center: f32,
+        max_y: f32,
+        offset: Point<gpui::Pixels>,
+        reduced_motion: bool,
+    ) {
+        let next_target = (viewport_h * 0.40 - center)
             .round()
             .clamp(-max_y, 0.0);
 
@@ -106,13 +116,12 @@ impl SmoothScroll {
             self.current_y = next_target;
             self.target_y = next_target;
             self.animating = false;
-            let x = self.handle.offset().x;
-            self.handle.set_offset(Point::new(x, px(next_target)));
+            self.handle.set_offset(Point::new(offset.x, px(next_target)));
             return;
         }
 
         if !self.animating {
-            self.current_y = cur_offset_y;
+            self.current_y = f32::from(offset.y);
         }
         self.target_y = next_target;
         self.animating = (self.target_y - self.current_y).abs() > 0.5;
@@ -149,5 +158,25 @@ impl SmoothScroll {
         let x = self.handle.offset().x;
         self.handle.set_offset(Point::new(x, px(self.current_y)));
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrapped_line_retargets_without_drift_or_restarting_motion() {
+        let mut scroll = SmoothScroll::new();
+        let offset = Point::new(px(0.0), px(-120.0));
+        scroll.center_item(500.0, 620.0, 900.0, offset, false);
+        assert_eq!((scroll.current_y, scroll.target_y), (-120.0, -420.0));
+        scroll.current_y = -230.0;
+        scroll.center_item(500.0, 660.0, 900.0, offset, false);
+        assert_eq!((scroll.current_y, scroll.target_y), (-230.0, -460.0));
+        assert!(scroll.is_animating());
+        scroll.center_item(500.0, 660.0, 900.0, offset, true);
+        assert_eq!(scroll.handle.offset().y, px(-460.0));
+        assert!(!scroll.is_animating());
     }
 }

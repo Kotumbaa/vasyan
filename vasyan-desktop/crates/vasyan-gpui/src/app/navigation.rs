@@ -329,7 +329,9 @@ impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self
                 self.toggle_fullscreen(window, cx);
             }
             "escape" if self.logged_in => {
-                if window.is_fullscreen() {
+                if self.context_menu.is_some() {
+                    self.close_context_menu(cx);
+                } else if window.is_fullscreen() {
                     window.toggle_fullscreen();
                     cx.notify();
                 } else if self.mini_player_mode {

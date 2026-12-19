@@ -160,8 +160,7 @@ impl VasyanApp {
             }
             LanCommandAction::Pause => {
                 if self.is_playing {
-                    self.audio.pause();
-                    self.set_playback_state(false, self.is_buffering);
+                    self.pause_at_current_position();
                 }
             }
             LanCommandAction::Toggle => {
@@ -189,7 +188,7 @@ impl VasyanApp {
                     self.lan_is_local_slave = false;
                     self.lan_pending_seek = None;
                     if self.is_playing || self.is_buffering {
-                        self.audio.pause();
+                        self.pause_at_current_position();
                         self.set_playback_state(false, false);
                     }
                 }

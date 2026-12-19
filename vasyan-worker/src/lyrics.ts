@@ -30,15 +30,25 @@ function normalizeText(value: string): string {
   return value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
-function namesMatch(a: string, b: string): boolean {
-  const x = normalizeText(a);
-  const y = normalizeText(b);
-  return !!x && !!y && (` ${x} `.includes(` ${y} `) || ` ${y} `.includes(` ${x} `));
+function titleKey(title: string): string {
+  // Ignore video metadata without allowing a shorter song name to match a different title.
+  return normalizeText(title.replace(/\s*[\[(](?:official (?:music )?(?:video|audio)|lyrics?|feat\.?\s+[^)\]]+)[\])]\s*$/iu, ""));
+}
+
+function primaryArtist(artist: string): string {
+  return normalizeText(artist.split(/,\s+|\s+(?:feat\.?|ft\.?|featuring|&)\s+/iu, 1)[0]);
+}
+
+function durationDelta(record: LrclibRecord, durationMs?: number | null): number | undefined {
+  if (!durationMs || durationMs <= 0 || !record.duration || record.duration <= 0) return undefined;
+  return Math.abs(durationMs - Math.round(record.duration * 1000));
 }
 
 function sameRecording(record: LrclibRecord, title: string, artist: string): boolean {
   const name = record.trackName ?? "";
-  return namesMatch(name, title) && namesMatch(record.artistName ?? "", artist)
+  const song = titleKey(name);
+  const performer = primaryArtist(record.artistName ?? "");
+  return !!song && !!performer && song === titleKey(title) && performer === primaryArtist(artist)
     && detectTrackVariantTags(name) === detectTrackVariantTags(title);
 }
 
@@ -65,12 +75,8 @@ function buildQuality(
     reasons.push("artist_match");
   }
 
-  const recordDurationMs =
-    typeof record.duration === "number" && record.duration > 0
-      ? Math.round(record.duration * 1000)
-      : undefined;
-  if (queryDurationMs && recordDurationMs) {
-    const diff = Math.abs(queryDurationMs - recordDurationMs);
+  const diff = durationDelta(record, queryDurationMs);
+  if (diff !== undefined) {
     if (diff <= 3000) {
       match = Math.min(1, match + 0.05);
       reasons.push("duration_exact");
@@ -104,8 +110,7 @@ function toCandidate(
   queryDurationMs?: number | null,
 ): LyricsCandidate | null {
   if (!sameRecording(record, queryTitle, queryArtist)) return null;
-  const delta = queryDurationMs && record.duration
-    ? Math.abs(queryDurationMs - record.duration * 1000) : 0;
+  const delta = durationDelta(record, queryDurationMs) ?? 0;
   // Do not drive the playback cursor with timestamps from a different cut.
   const synced = delta <= 8_000 ? record.syncedLyrics?.trim() : undefined;
   const plain = record.plainLyrics?.trim();
@@ -172,7 +177,7 @@ async function lookupLrclib(
   try {
     const exact = await fetchLrclibJson<LrclibRecord>(`/get?${params.toString()}`);
     if (exact.data && sameRecording(exact.data, title, artist)) {
-      if (exact.data.instrumental) {
+      if (exact.data.instrumental && (durationDelta(exact.data, durationMs) ?? 0) <= 5_000) {
         return { candidate: null, instrumental: true };
       }
       const candidate = toCandidate(exact.data, title, artist, durationMs);
@@ -197,7 +202,8 @@ async function lookupLrclib(
       const candidate = toCandidate(record, title, artist, durationMs);
       if (candidate && (!best || candidate.quality.total > best.quality.total)) best = candidate;
     }
-    const instrumental = !best && records.some(rec => rec.instrumental && sameRecording(rec, title, artist));
+    const instrumental = !best && records.some(rec => rec.instrumental
+      && sameRecording(rec, title, artist) && (durationDelta(rec, durationMs) ?? 0) <= 5_000);
     return { candidate: best, instrumental };
   } catch (error) {
     if (fallback) return { candidate: fallback, instrumental: false };

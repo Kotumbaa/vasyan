@@ -12,7 +12,8 @@ use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, div, prelude::*, pulsating_between, px,
 };
 
-pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
+pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -> AnyElement {
+    let fullscreen = window.is_fullscreen();
     let accent = theme::rgb_f32(app.accent_rgb, 1.0);
     let current = app.current_track().cloned();
     let duration = app.duration_ms.max(1);
@@ -368,15 +369,15 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         ),
                 ),
         )
-        // Right: lyrics, queue, mini-player, volume
+        // Player modes stay with playback controls, outside the Windows caption.
         .child(
             div()
-                .w(px(276.0))
+                .w(px(296.0))
                 .flex_none()
                 .flex()
                 .items_center()
                 .justify_end()
-                .gap_2()
+                .gap_1()
                 .child(
                     IconButton::new("btn-lyrics", icons::LYRICS)
                         .size(34.0)
@@ -429,6 +430,19 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 this.toggle_mini_player(window, cx);
                             }),
                         ),
+                )
+                .child(
+                    IconButton::new("btn-fullscreen", if fullscreen {
+                        icons::FULLSCREEN_EXIT
+                    } else {
+                        icons::FULLSCREEN
+                    })
+                    .size(34.0)
+                    .icon_size(17.0)
+                    .variant(IconButtonVariant::Ghost)
+                    .render(app, cx, cx.listener(|this, _, window, cx| {
+                        this.toggle_fullscreen(window, cx);
+                    })),
                 )
                 .child(
                     div()

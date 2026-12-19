@@ -44,43 +44,15 @@ impl Titlebar {
 
 fn window_controls(app: &VasyanApp, window: &Window, cx: &Context<VasyanApp>) -> AnyElement {
     let is_max = window.is_maximized();
-    let is_fs = window.is_fullscreen();
     div()
         .flex()
         .items_center()
-        .gap_1()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .when(app.logged_in, |el| {
-            el.child(window_btn(
-                app,
-                "win-mini-player",
-                icons::MINI_PLAYER,
-                false,
-                cx,
-                cx.listener(|this, _, window, cx| {
-                    this.toggle_mini_player(window, cx);
-                }),
-            ))
-            .child(window_btn(
-                app,
-                "win-fullscreen",
-                if is_fs {
-                    icons::FULLSCREEN_EXIT
-                } else {
-                    icons::FULLSCREEN
-                },
-                false,
-                cx,
-                cx.listener(|this, _, window, cx| {
-                    this.toggle_fullscreen(window, cx);
-                }),
-            ))
-        })
         .child(window_btn(
             app,
             "win-min",
             icons::WIN_MIN,
-            false,
+            WindowControlArea::Min,
             cx,
             |_, window, _| {
                 window.minimize_window();
@@ -94,7 +66,7 @@ fn window_controls(app: &VasyanApp, window: &Window, cx: &Context<VasyanApp>) ->
             } else {
                 icons::WIN_MAX
             },
-            false,
+            WindowControlArea::Max,
             cx,
             |_, _, _| {
                 win32_window::toggle_maximize();
@@ -104,7 +76,7 @@ fn window_controls(app: &VasyanApp, window: &Window, cx: &Context<VasyanApp>) ->
             app,
             "win-close",
             icons::WIN_CLOSE,
-            true,
+            WindowControlArea::Close,
             cx,
             |_, window, _| {
                 window.remove_window();
@@ -117,14 +89,14 @@ fn window_btn(
     app: &VasyanApp,
     id: &'static str,
     icon_path: &'static str,
-    is_close: bool,
+    area: WindowControlArea,
     cx: &Context<VasyanApp>,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     let hk = motion::hover_key(id);
     let h = app.hover_val(hk);
-    let bg = if is_close {
-        theme::hex_alpha(0xD94848, 0.85 * h)
+    let bg = if matches!(area, WindowControlArea::Close) {
+        theme::hex_alpha(0xC42B1C, h)
     } else {
         theme::hex_alpha(0xFFFFFF, 0.12 * h)
     };
@@ -135,18 +107,17 @@ fn window_btn(
     };
     div()
         .id(id)
-        .w(px(36.0))
-        .h(px(28.0))
-        .rounded_lg()
+        .window_control_area(area)
+        .w(px(46.0))
+        .h(px(36.0))
         .bg(bg)
         .active(|s| s.opacity(0.72))
         .flex()
         .items_center()
         .justify_center()
-        .cursor_pointer()
         .on_hover(cx.listener(move |this, hovered, window, cx| {
             this.set_hover(hk, *hovered, window, cx);
         }))
         .on_click(on_click)
-        .child(icons::icon(icon_path, 14.0, icon_color))
+        .child(icons::icon(icon_path, 20.0, icon_color))
 }
