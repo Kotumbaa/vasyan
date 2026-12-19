@@ -447,6 +447,22 @@ fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterInt64: FfiConverterPrimitive {
+    typealias FfiType = Int64
+    typealias SwiftType = Int64
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Int64 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Int64, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterFloat: FfiConverterPrimitive {
     typealias FfiType = Float
     typealias SwiftType = Float
@@ -536,7 +552,11 @@ public protocol VasyanApiClientProtocol : AnyObject {
     
     func executeRaw(method: String, url: String, headers: [FfiHttpHeader], body: String?) throws  -> FfiHttpResponse
     
+    func login(email: String, password: String) throws  -> FfiAuthSession
+    
     func popularJson() throws  -> String
+    
+    func register(email: String, password: String, username: String) throws  -> FfiAuthSession
     
     func resolveRelayStream(videoId: String, title: String, artist: String, durationMs: UInt64?) throws  -> FfiResolvedStream
     
@@ -615,9 +635,28 @@ open func executeRaw(method: String, url: String, headers: [FfiHttpHeader], body
 })
 }
     
+open func login(email: String, password: String)throws  -> FfiAuthSession {
+    return try  FfiConverterTypeFfiAuthSession.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_vasyan_ffi_fn_method_vasyanapiclient_login(self.uniffiClonePointer(),
+        FfiConverterString.lower(email),
+        FfiConverterString.lower(password),$0
+    )
+})
+}
+    
 open func popularJson()throws  -> String {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
     uniffi_vasyan_ffi_fn_method_vasyanapiclient_popular_json(self.uniffiClonePointer(),$0
+    )
+})
+}
+    
+open func register(email: String, password: String, username: String)throws  -> FfiAuthSession {
+    return try  FfiConverterTypeFfiAuthSession.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_vasyan_ffi_fn_method_vasyanapiclient_register(self.uniffiClonePointer(),
+        FfiConverterString.lower(email),
+        FfiConverterString.lower(password),
+        FfiConverterString.lower(username),$0
     )
 })
 }
@@ -1328,6 +1367,170 @@ public func FfiConverterTypeVasyanStreamResolver_lower(_ value: VasyanStreamReso
 }
 
 
+public struct FfiAuthSession {
+    public var accessToken: String
+    public var refreshToken: String
+    public var expiresAt: Int64
+    public var user: FfiAuthUser?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(accessToken: String, refreshToken: String, expiresAt: Int64, user: FfiAuthUser?) {
+        self.accessToken = accessToken
+        self.refreshToken = refreshToken
+        self.expiresAt = expiresAt
+        self.user = user
+    }
+}
+
+
+
+extension FfiAuthSession: Equatable, Hashable {
+    public static func ==(lhs: FfiAuthSession, rhs: FfiAuthSession) -> Bool {
+        if lhs.accessToken != rhs.accessToken {
+            return false
+        }
+        if lhs.refreshToken != rhs.refreshToken {
+            return false
+        }
+        if lhs.expiresAt != rhs.expiresAt {
+            return false
+        }
+        if lhs.user != rhs.user {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(accessToken)
+        hasher.combine(refreshToken)
+        hasher.combine(expiresAt)
+        hasher.combine(user)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiAuthSession: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiAuthSession {
+        return
+            try FfiAuthSession(
+                accessToken: FfiConverterString.read(from: &buf), 
+                refreshToken: FfiConverterString.read(from: &buf), 
+                expiresAt: FfiConverterInt64.read(from: &buf), 
+                user: FfiConverterOptionTypeFfiAuthUser.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiAuthSession, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.accessToken, into: &buf)
+        FfiConverterString.write(value.refreshToken, into: &buf)
+        FfiConverterInt64.write(value.expiresAt, into: &buf)
+        FfiConverterOptionTypeFfiAuthUser.write(value.user, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiAuthSession_lift(_ buf: RustBuffer) throws -> FfiAuthSession {
+    return try FfiConverterTypeFfiAuthSession.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiAuthSession_lower(_ value: FfiAuthSession) -> RustBuffer {
+    return FfiConverterTypeFfiAuthSession.lower(value)
+}
+
+
+public struct FfiAuthUser {
+    public var id: String
+    public var email: String
+    public var username: String
+    public var displayName: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, email: String, username: String, displayName: String) {
+        self.id = id
+        self.email = email
+        self.username = username
+        self.displayName = displayName
+    }
+}
+
+
+
+extension FfiAuthUser: Equatable, Hashable {
+    public static func ==(lhs: FfiAuthUser, rhs: FfiAuthUser) -> Bool {
+        if lhs.id != rhs.id {
+            return false
+        }
+        if lhs.email != rhs.email {
+            return false
+        }
+        if lhs.username != rhs.username {
+            return false
+        }
+        if lhs.displayName != rhs.displayName {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(email)
+        hasher.combine(username)
+        hasher.combine(displayName)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiAuthUser: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiAuthUser {
+        return
+            try FfiAuthUser(
+                id: FfiConverterString.read(from: &buf), 
+                email: FfiConverterString.read(from: &buf), 
+                username: FfiConverterString.read(from: &buf), 
+                displayName: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiAuthUser, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.email, into: &buf)
+        FfiConverterString.write(value.username, into: &buf)
+        FfiConverterString.write(value.displayName, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiAuthUser_lift(_ buf: RustBuffer) throws -> FfiAuthUser {
+    return try FfiConverterTypeFfiAuthUser.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiAuthUser_lower(_ value: FfiAuthUser) -> RustBuffer {
+    return FfiConverterTypeFfiAuthUser.lower(value)
+}
+
+
 public struct FfiDownloadResult {
     public var bytesWritten: UInt64
     public var loudnessDb: Float?
@@ -2003,6 +2206,30 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeFfiAuthUser: FfiConverterRustBuffer {
+    typealias SwiftType = FfiAuthUser?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeFfiAuthUser.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeFfiAuthUser.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeFfiResolvedStream: FfiConverterRustBuffer {
     typealias SwiftType = FfiResolvedStream?
 
@@ -2208,7 +2435,13 @@ private var initializationResult: InitializationResult = {
     if (uniffi_vasyan_ffi_checksum_method_vasyanapiclient_execute_raw() != 29606) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vasyan_ffi_checksum_method_vasyanapiclient_login() != 57792) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vasyan_ffi_checksum_method_vasyanapiclient_popular_json() != 29725) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vasyan_ffi_checksum_method_vasyanapiclient_register() != 36503) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vasyan_ffi_checksum_method_vasyanapiclient_resolve_relay_stream() != 40570) {

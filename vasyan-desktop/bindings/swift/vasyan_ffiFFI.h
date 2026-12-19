@@ -271,9 +271,19 @@ void*_Nonnull uniffi_vasyan_ffi_fn_constructor_vasyanapiclient_new(RustBuffer ba
 RustBuffer uniffi_vasyan_ffi_fn_method_vasyanapiclient_execute_raw(void*_Nonnull ptr, RustBuffer method, RustBuffer url, RustBuffer headers, RustBuffer body, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_FN_METHOD_VASYANAPICLIENT_LOGIN
+#define UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_FN_METHOD_VASYANAPICLIENT_LOGIN
+RustBuffer uniffi_vasyan_ffi_fn_method_vasyanapiclient_login(void*_Nonnull ptr, RustBuffer email, RustBuffer password, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_FN_METHOD_VASYANAPICLIENT_POPULAR_JSON
 #define UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_FN_METHOD_VASYANAPICLIENT_POPULAR_JSON
 RustBuffer uniffi_vasyan_ffi_fn_method_vasyanapiclient_popular_json(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_FN_METHOD_VASYANAPICLIENT_REGISTER
+#define UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_FN_METHOD_VASYANAPICLIENT_REGISTER
+RustBuffer uniffi_vasyan_ffi_fn_method_vasyanapiclient_register(void*_Nonnull ptr, RustBuffer email, RustBuffer password, RustBuffer username, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_FN_METHOD_VASYANAPICLIENT_RESOLVE_RELAY_STREAM
@@ -856,9 +866,21 @@ uint16_t uniffi_vasyan_ffi_checksum_method_vasyanapiclient_execute_raw(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_CHECKSUM_METHOD_VASYANAPICLIENT_LOGIN
+#define UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_CHECKSUM_METHOD_VASYANAPICLIENT_LOGIN
+uint16_t uniffi_vasyan_ffi_checksum_method_vasyanapiclient_login(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_CHECKSUM_METHOD_VASYANAPICLIENT_POPULAR_JSON
 #define UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_CHECKSUM_METHOD_VASYANAPICLIENT_POPULAR_JSON
 uint16_t uniffi_vasyan_ffi_checksum_method_vasyanapiclient_popular_json(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_CHECKSUM_METHOD_VASYANAPICLIENT_REGISTER
+#define UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_CHECKSUM_METHOD_VASYANAPICLIENT_REGISTER
+uint16_t uniffi_vasyan_ffi_checksum_method_vasyanapiclient_register(void
     
 );
 #endif

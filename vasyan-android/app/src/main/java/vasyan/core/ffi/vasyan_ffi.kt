@@ -808,6 +808,10 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -835,7 +839,11 @@ internal interface UniffiLib : Library {
     ): Pointer
     fun uniffi_vasyan_ffi_fn_method_vasyanapiclient_execute_raw(`ptr`: Pointer,`method`: RustBuffer.ByValue,`url`: RustBuffer.ByValue,`headers`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    fun uniffi_vasyan_ffi_fn_method_vasyanapiclient_login(`ptr`: Pointer,`email`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_vasyan_ffi_fn_method_vasyanapiclient_popular_json(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_vasyan_ffi_fn_method_vasyanapiclient_register(`ptr`: Pointer,`email`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,`username`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_vasyan_ffi_fn_method_vasyanapiclient_resolve_relay_stream(`ptr`: Pointer,`videoId`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`artist`: RustBuffer.ByValue,`durationMs`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1063,7 +1071,11 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_vasyan_ffi_checksum_method_vasyanapiclient_execute_raw(
     ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanapiclient_login(
+    ): Short
     fun uniffi_vasyan_ffi_checksum_method_vasyanapiclient_popular_json(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanapiclient_register(
     ): Short
     fun uniffi_vasyan_ffi_checksum_method_vasyanapiclient_resolve_relay_stream(
     ): Short
@@ -1178,7 +1190,13 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_vasyan_ffi_checksum_method_vasyanapiclient_execute_raw() != 29606.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanapiclient_login() != 57792.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_vasyan_ffi_checksum_method_vasyanapiclient_popular_json() != 29725.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanapiclient_register() != 36503.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_vasyan_ffi_checksum_method_vasyanapiclient_resolve_relay_stream() != 40570.toShort()) {
@@ -1393,6 +1411,29 @@ public object FfiConverterULong: FfiConverter<ULong, Long> {
 
     override fun write(value: ULong, buf: ByteBuffer) {
         buf.putLong(value.toLong())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterLong: FfiConverter<Long, Long> {
+    override fun lift(value: Long): Long {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Long {
+        return buf.getLong()
+    }
+
+    override fun lower(value: Long): Long {
+        return value
+    }
+
+    override fun allocationSize(value: Long) = 8UL
+
+    override fun write(value: Long, buf: ByteBuffer) {
+        buf.putLong(value)
     }
 }
 
@@ -1669,7 +1710,11 @@ public interface VasyanApiClientInterface {
     
     fun `executeRaw`(`method`: kotlin.String, `url`: kotlin.String, `headers`: List<FfiHttpHeader>, `body`: kotlin.String?): FfiHttpResponse
     
+    fun `login`(`email`: kotlin.String, `password`: kotlin.String): FfiAuthSession
+    
     fun `popularJson`(): kotlin.String
+    
+    fun `register`(`email`: kotlin.String, `password`: kotlin.String, `username`: kotlin.String): FfiAuthSession
     
     fun `resolveRelayStream`(`videoId`: kotlin.String, `title`: kotlin.String, `artist`: kotlin.String, `durationMs`: kotlin.ULong?): FfiResolvedStream
     
@@ -1782,12 +1827,38 @@ open class VasyanApiClient: Disposable, AutoCloseable, VasyanApiClientInterface 
     
 
     
+    @Throws(FfiException::class)override fun `login`(`email`: kotlin.String, `password`: kotlin.String): FfiAuthSession {
+            return FfiConverterTypeFfiAuthSession.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanapiclient_login(
+        it, FfiConverterString.lower(`email`),FfiConverterString.lower(`password`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(FfiException::class)override fun `popularJson`(): kotlin.String {
             return FfiConverterString.lift(
     callWithPointer {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanapiclient_popular_json(
         it, _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(FfiException::class)override fun `register`(`email`: kotlin.String, `password`: kotlin.String, `username`: kotlin.String): FfiAuthSession {
+            return FfiConverterTypeFfiAuthSession.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanapiclient_register(
+        it, FfiConverterString.lower(`email`),FfiConverterString.lower(`password`),FfiConverterString.lower(`username`),_status)
 }
     }
     )
@@ -2942,6 +3013,86 @@ public object FfiConverterTypeVasyanStreamResolver: FfiConverter<VasyanStreamRes
 
 
 
+data class FfiAuthSession (
+    var `accessToken`: kotlin.String, 
+    var `refreshToken`: kotlin.String, 
+    var `expiresAt`: kotlin.Long, 
+    var `user`: FfiAuthUser?
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiAuthSession: FfiConverterRustBuffer<FfiAuthSession> {
+    override fun read(buf: ByteBuffer): FfiAuthSession {
+        return FfiAuthSession(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterOptionalTypeFfiAuthUser.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiAuthSession) = (
+            FfiConverterString.allocationSize(value.`accessToken`) +
+            FfiConverterString.allocationSize(value.`refreshToken`) +
+            FfiConverterLong.allocationSize(value.`expiresAt`) +
+            FfiConverterOptionalTypeFfiAuthUser.allocationSize(value.`user`)
+    )
+
+    override fun write(value: FfiAuthSession, buf: ByteBuffer) {
+            FfiConverterString.write(value.`accessToken`, buf)
+            FfiConverterString.write(value.`refreshToken`, buf)
+            FfiConverterLong.write(value.`expiresAt`, buf)
+            FfiConverterOptionalTypeFfiAuthUser.write(value.`user`, buf)
+    }
+}
+
+
+
+data class FfiAuthUser (
+    var `id`: kotlin.String, 
+    var `email`: kotlin.String, 
+    var `username`: kotlin.String, 
+    var `displayName`: kotlin.String
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiAuthUser: FfiConverterRustBuffer<FfiAuthUser> {
+    override fun read(buf: ByteBuffer): FfiAuthUser {
+        return FfiAuthUser(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiAuthUser) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`email`) +
+            FfiConverterString.allocationSize(value.`username`) +
+            FfiConverterString.allocationSize(value.`displayName`)
+    )
+
+    override fun write(value: FfiAuthUser, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`email`, buf)
+            FfiConverterString.write(value.`username`, buf)
+            FfiConverterString.write(value.`displayName`, buf)
+    }
+}
+
+
+
 data class FfiDownloadResult (
     var `bytesWritten`: kotlin.ULong, 
     var `loudnessDb`: kotlin.Float?
@@ -3406,6 +3557,38 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
         } else {
             buf.put(1)
             FfiConverterString.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeFfiAuthUser: FfiConverterRustBuffer<FfiAuthUser?> {
+    override fun read(buf: ByteBuffer): FfiAuthUser? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeFfiAuthUser.read(buf)
+    }
+
+    override fun allocationSize(value: FfiAuthUser?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeFfiAuthUser.allocationSize(value)
+        }
+    }
+
+    override fun write(value: FfiAuthUser?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeFfiAuthUser.write(value, buf)
         }
     }
 }
