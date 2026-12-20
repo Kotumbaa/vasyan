@@ -576,6 +576,41 @@ impl LinerApi {
         Ok(picked.id)
     }
 
+    pub async fn resolve_album_id_for_track(&self, track: &Track) -> Result<String, String> {
+        if let Some(alb) = &track.album {
+            let id = alb.id.trim();
+            if !id.is_empty() && id != "unknown" {
+                return Ok(id.to_string());
+            }
+        }
+        // 1. For native YouTube tracks, ask the catalog track details endpoint for the canonical album ID.
+        if track.id.len() == 11 && !track.id.starts_with("sp:") && !track.id.starts_with("sc:") {
+            if let Ok(details) = self
+                .get_json::<crate::models::Track>(&format!(
+                    "/v1/catalog/tracks/{}",
+                    url_encode(&track.id)
+                ))
+                .await
+            {
+                if let Some(alb) = details.album {
+                    let id = alb.id.trim();
+                    if !id.is_empty() && id != "unknown" {
+                        return Ok(id.to_string());
+                    }
+                }
+            }
+        }
+        // 2. Fall back to album search using album title (when known) and requiring artist match.
+        let search_title = track
+            .album
+            .as_ref()
+            .map(|a| a.title.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| track.title.trim());
+        let artist = track.artist_names();
+        self.resolve_album_id(search_title, &artist).await
+    }
+
     pub async fn resolve_album_id(&self, title: &str, artist: &str) -> Result<String, String> {
         let query = if artist.trim().is_empty() || artist == "Неизвестный артист" {
             title.trim().to_string()
@@ -596,14 +631,8 @@ impl LinerApi {
             .into_iter()
             .filter_map(|i| i.into_album())
             .collect();
-        let wanted = title.trim().to_lowercase();
-        let picked = albums
-            .iter()
-            .find(|a| a.title.trim().to_lowercase() == wanted)
-            .or_else(|| albums.first())
-            .cloned()
-            .ok_or_else(|| format!("Альбом для «{}» не найден", title.trim()))?;
-        Ok(picked.id)
+        pick_matching_album_id(&albums, title, artist)
+            .ok_or_else(|| format!("Альбом для «{}» не найден", title.trim()))
     }
 
     pub async fn list_liked_tracks(&self) -> Result<Vec<Track>, String> {
@@ -1007,6 +1036,94 @@ mod net_tests {
             NetErrorKind::Offline
         );
     }
+
+    #[test]
+    fn pick_matching_album_rejects_unrelated_artist() {
+        use crate::models::{AlbumSearchHit, TrackArtist};
+        let beethoven = AlbumSearchHit {
+            id: "beethoven-op68".into(),
+            title: "Beethoven: Symphony No. 6 in F Major, Op. 68 \"Pastoral\"".into(),
+            artists: vec![TrackArtist {
+                id: None,
+                name: "Kleiber, Carlos".into(),
+            }],
+            year: Some(2016),
+            cover: None,
+        };
+        let real_album = AlbumSearchHit {
+            id: "sixty-eight-album".into(),
+            title: "In Humor and Sadness".into(),
+            artists: vec![TrackArtist {
+                id: None,
+                name: "'68".into(),
+            }],
+            year: Some(2014),
+            cover: None,
+        };
+        assert_eq!(
+            pick_matching_album_id(&[beethoven.clone()], "Track 7 n", "'68"),
+            None
+        );
+        assert_eq!(
+            pick_matching_album_id(&[beethoven, real_album], "In Humor and Sadness", "'68"),
+            Some("sixty-eight-album".into())
+        );
+    }
+}
+
+fn normalize_album_key(s: &str) -> String {
+    s.chars()
+        .flat_map(|c| c.to_lowercase())
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn pick_matching_album_id(
+    albums: &[crate::models::AlbumSearchHit],
+    wanted_title: &str,
+    wanted_artist: &str,
+) -> Option<String> {
+    let norm_title = normalize_album_key(wanted_title);
+    let norm_artist = normalize_album_key(wanted_artist);
+    let artist_tokens: Vec<&str> = norm_artist
+        .split_whitespace()
+        .filter(|t| !t.is_empty() && *t != "неизвестный" && *t != "артист")
+        .collect();
+
+    let artist_matches = |a: &crate::models::AlbumSearchHit| -> bool {
+        if artist_tokens.is_empty() {
+            return true;
+        }
+        let cand_artist = normalize_album_key(&a.artist_names());
+        let cand_tokens: Vec<&str> = cand_artist.split_whitespace().collect();
+        artist_tokens.iter().any(|t| cand_tokens.contains(t))
+    };
+
+    // 1. Exact title + matching artist.
+    if let Some(hit) = albums
+        .iter()
+        .find(|a| !norm_title.is_empty() && normalize_album_key(&a.title) == norm_title && artist_matches(a))
+    {
+        return Some(hit.id.clone());
+    }
+    // 2. Title contains + matching artist (never fall back blindly to an unrelated artist like Beethoven Op. 68).
+    if let Some(hit) = albums.iter().find(|a| {
+        let ct = normalize_album_key(&a.title);
+        !norm_title.is_empty() && ct.contains(&norm_title) && artist_matches(a)
+    }) {
+        return Some(hit.id.clone());
+    }
+    // 3. Only if exact title matches without artist metadata.
+    if artist_tokens.is_empty() {
+        return albums
+            .iter()
+            .find(|a| normalize_album_key(&a.title) == norm_title)
+            .map(|a| a.id.clone());
+    }
+    None
 }
 
 fn url_encode(input: &str) -> String {

@@ -241,16 +241,22 @@ impl VasyanApp {    fn collapse_now_playing_for_detail(&mut self) {
                 return;
             }
         }
-        let title = track.title.clone();
-        let artist = track.artist_names();
+        let track_for_lookup = track.clone();
+        let fallback_title = track
+            .album
+            .as_ref()
+            .map(|a| a.title.clone())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| track.title.clone());
         let api = self.api.clone();
         cx.spawn(async move |this, cx| {
-            let res =
-                runtime::run_tokio(async move { api.resolve_album_id(&title, &artist).await })
-                    .await;
+            let res = runtime::run_tokio(async move {
+                api.resolve_album_id_for_track(&track_for_lookup).await
+            })
+            .await;
             if let Ok(album_id) = res {
                 let _ = this.update(cx, |app, cx| {
-                    app.open_album_by_id(album_id, track.title, cover_hint, cx);
+                    app.open_album_by_id(album_id, fallback_title, cover_hint, cx);
                 });
             }
         })
