@@ -66,3 +66,15 @@ liner-worker\
 - Локальная проверка — `node --test test/wave.test.mjs` на Node 24. Тесты используют схему D1 в SQLite в памяти и подменяют внешние запросы.
 - Для «Волны» из выдачи исключаются треки из последних десяти прослушиваний аккаунта за 30 минут. Они сохраняют влияние на выбор похожей музыки. Ограничение дополняет `excludeIds` клиента и действует после перезапуска и на других устройствах.
 - Обновляйте Worker до распространения Windows-клиента с отправкой промежуточного прогресса. Старый обработчик сохраняет каждое событие отдельной строкой.
+
+## Тестовый стенд на Railway (Node.js + `node:sqlite`)
+
+Основной продакшен остаётся на Cloudflare Workers (`https://vasyan-worker.vasyan.workers.dev`). Параллельно поднят тестовый стенд на Railway без изменения бизнес-логики воркера:
+
+- **URL:** `https://vasyan-worker-production.up.railway.app` (проект `vasyan-worker-test`, регион `ams`, сервис `vasyan-worker`, volume `vasyan-sqlite-data` `500 MB` на `/data`).
+- **Адаптер:** `vasyan-worker/railway/server.mjs` запускает собранный `esbuild`-бандл `dist/worker.mjs` поверх Node 24 HTTP-сервера и встроенного `node:sqlite` (`PRAGMA journal_mode = WAL`, `foreign_keys = ON`, авто-инициализация `schema.sql`). Реализует совместимый с `D1Database` интерфейс (`prepare`/`bind`/`first`/`all`/`run`/`raw`/`batch` в транзакции/`exec`), стриминг тел запросов/ответов (включая аудио и SSE), `Set-Cookie` и заголовки `x-forwarded-proto`/`x-forwarded-host` (для корректного `ctx.url.origin`). `env.AI` не подключается — рекомендации корректно деградируют до кластеризации по артистам.
+- **Контейнер и скрипты:** `vasyan-worker/Dockerfile` (`node:24-slim`, multi-stage), `vasyan-worker/.dockerignore`, `npm run build:node` / `npm run start:node`.
+- **Переменные окружения:** `PORT=8787`, `DB_PATH=/data/liner-db.sqlite`, `ENVIRONMENT=production`, `JWT_SECRET` (опционально `LASTFM_API_KEY`, `EDGE_KEY`).
+- **Деплой из CLI:** `railway up ./vasyan-worker --path-as-root -p 42d71735-6646-4f4c-bea5-2a83226baa6b -e bf8c8421-a32a-4121-b820-d505ddb522c8 -s b8cd5b50-92fd-4da8-b216-3c06fa095729 --ci`. (GitHub-автодеплой заработает после выдачи доступа Railway GitHub App к `Kotumbaa/vasyan`.)
+- **Проверка с клиентами:** Android — `.\gradlew.bat assembleDebug "-Pliner.apiBaseUrl=https://vasyan-worker-production.up.railway.app"`.
+
