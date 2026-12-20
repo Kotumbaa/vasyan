@@ -159,6 +159,7 @@ impl VasyanApp {
                 }
             }
             LanCommandAction::Pause => {
+                self.wave_ended_at = None;
                 if self.is_playing {
                     self.pause_at_current_position();
                 }

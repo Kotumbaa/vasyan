@@ -118,6 +118,14 @@ impl PlaybackCore {
         Some(track)
     }
 
+    /// GPUI shuffles the queue itself. Follow its indices without starting a
+    /// new session or recording the same listen again.
+    pub fn sync_queue_order(&mut self, tracks: &[Track], current: usize) {
+        self.tracks.clear();
+        self.tracks.extend_from_slice(tracks);
+        self.current_index = (current < tracks.len()).then_some(current);
+    }
+
     pub fn play_index(&mut self, index: usize) -> Option<Track> {
         if index >= self.tracks.len() {
             return None;
@@ -331,6 +339,16 @@ mod tests {
         core.set_repeat_mode(RepeatMode::All);
         assert_eq!(core.next_track(false).unwrap().id, "a");
         assert_eq!(core.prev_track().unwrap().id, "c");
+    }
+
+    #[test]
+    fn shuffled_wave_tracks_follow_the_displayed_order() {
+        let mut core = PlaybackCore::new();
+        core.start_wave("all".into(), vec![mk("a"), mk("b"), mk("c")]);
+        core.sync_queue_order(&[mk("a"), mk("c"), mk("b")], 0);
+        assert_eq!(core.play_index(1).unwrap().id, "c");
+        assert_eq!(core.wave_exclude_ids()[..2], ["c", "a"]);
+        assert!(core.needs_wave_refill());
     }
 
     #[test]

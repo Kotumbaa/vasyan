@@ -10,6 +10,9 @@ use crate::views::surface::GlassSurface;
 use gpui::{AnyElement, Context, div, prelude::*, px};
 
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
+    let loading = app.search_loading && app.search_results.is_empty()
+        && app.search_artists.is_empty() && app.search_albums.is_empty();
+    let show_cards = loading && !app.search_direct;
 
     div()
         .size_full()
@@ -64,10 +67,6 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .when(app.search_loading && app.search_results.is_empty()
-                    && app.search_artists.is_empty() && app.search_albums.is_empty(), |el| {
-                    el.child(components::loading_tracks(8, None))
-                })
                 .when_some(app.search_error.as_ref(), |el, err| {
                     el.child(AlertBanner::error(err.clone()))
                 })
@@ -83,7 +82,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         ))
                     },
                 )
-                .when(!app.search_artists.is_empty(), |el| {
+                .when(show_cards || !app.search_artists.is_empty(), |el| {
                     el.child(
                         div()
                             .mb_3()
@@ -96,6 +95,10 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                     .flex()
                                     .flex_wrap()
                                     .gap_3()
+                                    .when(show_cards, |el| el.children((0..3).map(|_| {
+                                        MediaCard::new("artist-loading", "").width(142.0)
+                                            .cover(None, 108.0, 54.0).center_text().loading(false)
+                                    })))
                                     .children(app.search_artists.iter().enumerate().map(|(idx, artist)| {
                                         let aid = artist.id.clone();
                                         let name = artist.name.clone();
@@ -125,7 +128,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             ),
                     )
                 })
-                .when(!app.search_albums.is_empty(), |el| {
+                .when(show_cards || !app.search_albums.is_empty(), |el| {
                     el.child(
                         div()
                             .mb_3()
@@ -138,6 +141,10 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                     .flex()
                                     .flex_wrap()
                                     .gap_3()
+                                    .when(show_cards, |el| el.children((0..3).map(|_| {
+                                        MediaCard::new("album-loading", "").width(156.0)
+                                            .cover(None, 136.0, 12.0).loading(true)
+                                    })))
                                     .children(app.search_albums.iter().enumerate().map(|(idx, album)| {
                                         let al_id = album.id.clone();
                                         let title = album.title.clone();
@@ -174,8 +181,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                     )
                 })
                 .when(
-                    !app.search_results.is_empty()
-                        && (!app.search_artists.is_empty() || !app.search_albums.is_empty()),
+                    show_cards || (!app.search_results.is_empty()
+                        && (!app.search_artists.is_empty() || !app.search_albums.is_empty())),
                     |el| {
                         el.child(
                             div()
@@ -184,8 +191,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         )
                     },
                 )
-                .when(!app.search_results.is_empty(), |el| el.child(components::track_grid(
-                    app, &app.search_results, &app.search_scroll, 1,
+                .when(loading, |el| el.child(components::loading_tracks(8, None)))
+                .when(!app.search_results.is_empty(), |el| el.child(components::virtual_track_grid(
+                    app.search_results.len(), |app| &app.search_results, &app.search_scroll, 1,
                     "search", TrackClickAction::PlaySearch, cx,
                 ))),
         )

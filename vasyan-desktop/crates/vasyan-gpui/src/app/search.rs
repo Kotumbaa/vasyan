@@ -15,6 +15,9 @@ impl VasyanApp {    pub fn submit_search(&mut self, cx: &mut Context<Self>) {
         self.search_generation = self.search_generation.wrapping_add(1);
         let generation = self.search_generation;
         self.search_loading = true;
+        self.search_direct = query.contains("://") || query.starts_with("spotify:")
+            || ["youtu.be/", "youtube.com/", "soundcloud.com/", "open.spotify.com/"]
+                .iter().any(|host| query.contains(host));
         self.search_error = None;
         cx.notify();
 

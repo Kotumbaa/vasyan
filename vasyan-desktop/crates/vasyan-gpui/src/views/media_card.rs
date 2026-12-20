@@ -91,6 +91,32 @@ impl MediaCard {
         self
     }
 
+    /// Reserve the same cover, padding and text line boxes as the loaded card.
+    pub fn loading(self, with_subtitle: bool) -> AnyElement {
+        let line = |width: f32, height: f32| {
+            div().h(px(height)).flex().items_center().child(
+                div().w(px(width)).h(px(height * 0.6)).rounded_md()
+                    .bg(theme::hex_alpha(0xFFFFFF, 0.065)),
+            )
+        };
+        div()
+            .when_some(self.width_px, |el, w| el.w(px(w)))
+            .p_2p5().rounded_2xl().bg(theme::hex_alpha(0xFFFFFF, 0.03))
+            .flex().flex_col().gap_2p5()
+            .when(self.center_text, |el| el.items_center())
+            .child(div()
+                .when(self.cover_full_w, |el| el.w_full())
+                .when(!self.cover_full_w, |el| el.w(px(self.cover_size_px)))
+                .h(px(self.cover_size_px)).rounded(px(self.cover_rounding_px))
+                .bg(theme::surface_elevated(0.85)))
+            .child(div().flex().flex_col().gap(px(2.0)).overflow_hidden()
+                .child(line(86.0, theme::TEXT_SECONDARY * theme::LEADING_TIGHT))
+                .when(with_subtitle, |el| el.child(
+                    line(64.0, theme::TEXT_CAPTION * theme::LEADING_NORMAL)
+                )))
+            .into_any_element()
+    }
+
     pub fn render(
         self,
         app: &VasyanApp,

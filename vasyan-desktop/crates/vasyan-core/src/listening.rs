@@ -93,9 +93,20 @@ impl Listening {
         self.advance(position)?;
         let mut e = self.active.take()?;
         e.completed = e.completion_rate >= 0.9 || (finished && e.track_duration_ms == 0);
-        e.skipped = !repeat && !e.completed;
+        // A partial listen is useful history. Only an early manual change is
+        // negative feedback, never a natural end or most of a short song.
+        e.skipped = !finished && !repeat && !e.completed
+            && e.played_duration_ms < 30_000 && e.completion_rate < 0.5;
         e.loop_count = u32::from(repeat);
-        e.event_type = if repeat { "repeat" } else if e.completed { "complete" } else { "skip" };
+        e.event_type = if repeat {
+            "repeat"
+        } else if e.completed {
+            "complete"
+        } else if e.skipped {
+            "skip"
+        } else {
+            "progress"
+        };
         Some(e)
     }
 }
@@ -103,6 +114,27 @@ impl Listening {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_short_manual_listen_is_a_skip() {
+        let track: Track = serde_json::from_str(r#"{"id":"a","title":"A"}"#).unwrap();
+        let mut log = Listening::default();
+        for (duration, played, ended, expected) in [
+            (200_000, 29_999, false, "skip"),
+            (200_000, 30_000, false, "progress"),
+            (200_000, 160_000, false, "progress"),
+            (20_000, 16_000, false, "progress"),
+            (200_000, 10_000, true, "progress"),
+            (200_000, 192_000, false, "complete"),
+            (0, 20_000, true, "complete"),
+        ] {
+            log.start(track.clone(), duration);
+            let event = log.finish(played, ended, false).unwrap();
+            assert_eq!(event.event_type, expected);
+            assert_eq!(event.skipped, expected == "skip");
+            assert!(log.finish(played, ended, false).is_none());
+        }
+    }
+
     #[test]
     fn listening_counts_audio_not_seeks_and_emits_one_terminal_event() {
         let track: Track = serde_json::from_str(r#"{"id":"a","title":"A","durationMs":100000}"#).unwrap();

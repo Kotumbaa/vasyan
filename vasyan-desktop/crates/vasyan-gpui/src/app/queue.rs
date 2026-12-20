@@ -5,8 +5,22 @@ use gpui::Context;
 use std::collections::HashSet;
 use vasyan_core::models::Track;
 
+fn resume_after_refill(ended_at: Option<usize>, current: Option<usize>, old_len: usize) -> bool {
+    ended_at.is_some() && ended_at == current && ended_at == old_len.checked_sub(1)
+}
+
+#[test]
+fn refill_resumes_only_the_exhausted_queue() {
+    assert!(resume_after_refill(Some(2), Some(2), 3));
+    assert!(!resume_after_refill(None, Some(2), 3)); // paused or still playing
+    assert!(!resume_after_refill(Some(2), Some(1), 3));
+    assert!(!resume_after_refill(Some(2), Some(2), 4));
+    assert!(!resume_after_refill(None, None, 0));
+}
+
 impl VasyanApp {
     pub(super) fn cancel_wave(&mut self) {
+        self.wave_ended_at = None;
         self.wave_generation = self.wave_generation.wrapping_add(1);
         self.wave_loading = false;
         self.wave_refilling = false;
@@ -81,10 +95,16 @@ impl VasyanApp {
                     }
                     app.wave_error = Some("Персональная подборка недоступна");
                 } else if refill {
+                    let first_new = app.queue.len();
+                    let resume = resume_after_refill(
+                        app.wave_ended_at.take(), app.current_index, first_new,
+                    );
                     app.playback_core.append_wave_tracks(tracks.clone());
                     app.original_queue.extend(tracks.iter().cloned());
                     app.queue.extend(tracks);
-                    if let Some(cur) = app.current_index {
+                    if resume {
+                        app.play_index(first_new, cx);
+                    } else if let Some(cur) = app.current_index {
                         app.prefetch_upcoming_from(cur);
                     }
                     app.enqueue_missing_covers(cx);
@@ -197,18 +217,14 @@ impl VasyanApp {
     }
 
     pub fn prev_track(&mut self, cx: &mut Context<Self>) {
-        if self.position_ms > 3000 {
+        if self.position_ms > 3000 || self.current_index == Some(0) {
             self.finish_listening(false, true);
             self.begin_listening();
             self.seek_to(0, cx);
             return;
         }
         if let Some(i) = self.current_index {
-            if i > 0 {
-                self.play_index(i - 1, cx);
-            } else {
-                self.seek_to(0, cx);
-            }
+            self.play_index(i - 1, cx);
         }
     }
 
@@ -231,6 +247,9 @@ impl VasyanApp {
             }
         }
         self.set_playback_state(false, false);
+        if self.is_wave_active {
+            self.wave_ended_at = self.current_index;
+        }
         self.position_ms = 0;
         self.push_lan_state(true);
     }
@@ -270,6 +289,7 @@ impl VasyanApp {
             }
         }
         if let Some(cur) = self.current_index {
+            self.playback_core.sync_queue_order(&self.queue, cur);
             self.prefetch_upcoming_from(cur);
         }
         cx.notify();

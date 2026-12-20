@@ -52,7 +52,7 @@ test('retries, late start and progress cannot overwrite a completed listen acros
 });
 
 test('one account shares history between devices, excludes skips and previous results, never falls back to hits', async t => {
-  const {store,wave} = fixture(t);
+  const {store,wave,db} = fixture(t);
   assert.equal((await wave('one')).status,503);
   await store('one','pending');
   assert.equal((await wave('one')).status,503);
@@ -60,12 +60,33 @@ test('one account shares history between devices, excludes skips and previous re
   await store('one','a',{completed:true,completionRate:1,playbackSessionId:'phone'});
   await store('one','b',{skipped:true});
   await store('two','c',{completed:true,completionRate:1});
+  db.exec("UPDATE playback_history SET listened_at='2025-01-01T00:00:00.000Z'");
   for (const [user,id] of [['one','a'],['two','c']]) {
     const batch = await (await wave(user)).json();
     assert.deepEqual(batch.items.map(x=>x.id), [id]);
     assert.equal((await wave(user,{excludeIds:[id]})).status,503);
     assert.equal((await wave(user,{vibe:'discover'})).status,503);
   }
+});
+
+test('recent phone plays remain seeds but do not immediately repeat on a fresh desktop', async t => {
+  const {store, wave, db} = fixture(t);
+  await store('one','recent',{playbackSessionId:'phone', playedDurationMs:80000, completionRate:0.8});
+  await store('two','other',{completed:true,completionRate:1});
+  const contents = ['recent','new'].map(videoId=>({
+    playlistPanelVideoRenderer:{videoId,title:{simpleText:videoId}}
+  }));
+  fetch.mock.mockImplementation(async () => Response.json({
+    contents:{twoColumnWatchNextResults:{playlist:{playlist:{contents}}}}
+  }));
+  const ids = async (user, vibe) => (await (await wave(user,{vibe,excludeIds:[]})).json())
+    .items.map(t=>t.id).sort();
+  for (const vibe of ['favorite','all']) {
+    assert.deepEqual(await ids('one',vibe), ['new']);
+    assert.deepEqual(await ids('two',vibe), ['new','recent']);
+  }
+  db.exec("UPDATE playback_history SET listened_at='2025-01-01T00:00:00.000Z'");
+  assert.deepEqual(await ids('one','all'), ['new','recent']);
 });
 
 test('balance changes familiar picks and discovery excludes likes, skipped tracks and duplicates', async t => {

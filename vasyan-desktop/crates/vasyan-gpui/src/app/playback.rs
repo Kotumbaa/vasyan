@@ -303,6 +303,7 @@ impl VasyanApp {
 
 
     pub fn seek_to(&mut self, target_ms: u64, cx: &mut Context<Self>) {
+        self.wave_ended_at = None;
         let clamped_ms = target_ms.min(self.duration_ms);
         self.listening.seek(clamped_ms);
         self.position_ms = clamped_ms;

@@ -442,12 +442,11 @@ pub fn render_track_row(
         .into_any_element()
 }
 
-/// Shared virtualized track list backed by `gpui::uniform_list` and `SmoothScroll`.
 pub fn loading_tracks(rows: usize, title: Option<&str>) -> AnyElement {
     let placeholder = |w: f32, h: f32| {
         div().w(px(w)).h(px(h)).rounded_md().bg(theme::hex_alpha(0xFFFFFF, 0.065))
     };
-    div().w_full().flex().flex_col().overflow_hidden()
+    div().w_full().flex_none().flex().flex_col().overflow_hidden()
         .when_some(title, |el, text| el.child(
             div().p_5().flex().items_center().gap_5()
                 .child(placeholder(176.0, 176.0))
@@ -474,11 +473,12 @@ fn visible_rows(total: usize, first: usize, height: f32) -> Range<usize> {
     first.saturating_sub(6).min(total)..(first + count + 6).min(total)
 }
 
-// Keep the variable-height header and rows in one scroll surface. Only build
-// visible rows + overscan, even when the header wraps on a narrow window.
-pub fn track_grid(
-    app: &VasyanApp,
-    tracks: &[Track],
+// The outer surface scrolls the variable-height header and the list together.
+// Bound the uniform list to a moving window, otherwise GPUI lays out its full
+// content height inside the parent. Spacers keep the outer scroll range stable.
+pub fn virtual_track_grid(
+    item_count: usize,
+    get_tracks: fn(&VasyanApp) -> &[Track],
     scroll: &SmoothScroll,
     columns: usize,
     prefix: &'static str,
@@ -486,12 +486,29 @@ pub fn track_grid(
     cx: &Context<VasyanApp>,
 ) -> AnyElement {
     use crate::smooth_scroll::TRACK_PITCH;
-    let total = tracks.len().div_ceil(columns);
+    let total = item_count.div_ceil(columns);
     let rows = visible_rows(total, scroll.first_track_row(), scroll.handle.bounds().size.height.into());
     let header = scroll.track_list_top.clone();
     let handle = scroll.handle.clone();
-    let accent = theme::rgb_f32(app.accent_rgb, 1.0);
     let entity = cx.entity().downgrade();
+    let first_row = rows.start;
+    let list = uniform_list(
+        prefix,
+        rows.len(),
+        cx.processor(move |app, range: Range<usize>, _window, cx| {
+            let tracks = get_tracks(app);
+            let accent = theme::rgb_f32(app.accent_rgb, 1.0);
+            range.map(|row| {
+                let start = (first_row + row) * columns;
+                div().w_full().h(px(TRACK_PITCH)).pb(px(4.0)).flex_none().flex().gap_4()
+                    .children((start..start + columns).map(|idx| {
+                        div().flex_1().min_w_0().when_some(tracks.get(idx), |el, track| {
+                            el.child(render_track_row(app, track, format!("{prefix}-{idx}"), action(idx), accent, cx))
+                        })
+                    }))
+            }).collect::<Vec<_>>()
+        }),
+    ).flex_none().w_full().h(px(rows.len() as f32 * TRACK_PITCH));
     div().w_full().flex_none().flex().flex_col()
         .on_children_prepainted(move |bounds, _, cx| {
             if let Some(first) = bounds.first() {
@@ -502,15 +519,7 @@ pub fn track_grid(
             }
         })
         .child(div().flex_none().h(px(rows.start as f32 * TRACK_PITCH)))
-        .children(rows.clone().map(|row| {
-            let start = row * columns;
-            div().w_full().h(px(TRACK_PITCH)).pb(px(4.0)).flex_none().flex().gap_4()
-                .children((start..start + columns).map(|idx| {
-                    div().flex_1().min_w_0().when_some(tracks.get(idx), |el, track| {
-                        el.child(render_track_row(app, track, format!("{prefix}-{idx}"), action(idx), accent, cx))
-                    })
-                }))
-        }))
+        .when(!rows.is_empty(), |el| el.child(list))
         .child(div().flex_none().h(px((total - rows.end) as f32 * TRACK_PITCH)))
         .into_any_element()
 }

@@ -848,14 +848,14 @@ export async function buildMyWaveBatch(
       .bind(userId)
       .all<LikedTrackRow>(),
     env.DB.prepare(
-      `SELECT track_id, track_snapshot, completion_rate, completed, skipped, loop_count
+      `SELECT track_id, track_snapshot, completion_rate, completed, skipped, loop_count, listened_at
        FROM playback_history
        WHERE user_id = ? AND (played_duration_ms > 0 OR completed OR skipped OR loop_count > 0)
        ORDER BY listened_at DESC
        LIMIT 200`,
     )
       .bind(userId)
-      .all<PlaybackHistoryRow>(),
+      .all<PlaybackHistoryRow & { listened_at: string }>(),
   ]);
 
   const likedRows = likedRes.results ?? [];
@@ -890,8 +890,14 @@ export async function buildMyWaveBatch(
     totalBanditPulls += 1;
   }
 
+  // Keep recent plays as seeds, but don't immediately return the same songs
+  // to a restarted client or another device without in-memory exclusions.
+  const cooldownStart = Date.now() - 30 * 60_000;
   for (let idx = 0; idx < historyRows.length; idx++) {
     const row = historyRows[idx];
+    if (idx < 10 && Date.parse(row.listened_at) >= cooldownStart) {
+      excludeSet.add(row.track_id);
+    }
     knownIds.add(row.track_id);
     if (idx < 40) recentHistoryIds.add(row.track_id);
     const track = parseTrackSnapshot(row.track_snapshot, row.track_id);

@@ -138,6 +138,7 @@ pub struct VasyanApp {
     pub wave_loading: bool,
     pub is_wave_active: bool,
     pub wave_refilling: bool,
+    pub(super) wave_ended_at: Option<usize>,
 
     pub home_loading: bool,
     pub home_error: Option<String>,
@@ -145,6 +146,7 @@ pub struct VasyanApp {
     pub mixes: Vec<DailyMixItem>,
 
     pub search_loading: bool,
+    pub search_direct: bool,
     pub search_error: Option<String>,
     pub search_results: Vec<Track>,
     pub search_artists: Vec<ArtistSearchHit>,
@@ -385,11 +387,13 @@ impl VasyanApp {
             wave_loading: false,
             is_wave_active: false,
             wave_refilling: false,
+            wave_ended_at: None,
             home_loading: false,
             home_error: None,
             popular: Vec::new(),
             mixes: Vec::new(),
             search_loading: false,
+            search_direct: false,
             search_error: None,
             search_results: Vec::new(),
             search_artists: Vec::new(),
@@ -528,6 +532,7 @@ impl VasyanApp {
     }
 
     pub(super) fn set_playback_state(&mut self, playing: bool, buffering: bool) {
+        self.wave_ended_at = None;
         if self.is_playing != playing || self.is_buffering != buffering {
             self.is_playing = playing;
             self.is_buffering = buffering;
