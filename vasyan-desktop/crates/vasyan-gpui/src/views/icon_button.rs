@@ -12,6 +12,8 @@ use gpui::{
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum IconButtonVariant {
+    /// Подсветка самой иконки без круга при наведении и нажатии.
+    Plain { active: bool },
     /// Прозрачная в покое, подсветка 0.11 при наведении (лайки, prev/next).
     Ghost,
     /// Лёгкая подложка 0.08 в покое (закрытие очереди, лайк в NowPlaying).
@@ -113,6 +115,10 @@ impl IconButton {
         let h = app.hover_val(hk);
         let accent = theme::rgb_f32(app.accent_rgb, 1.0);
         let fg = self.icon_color.unwrap_or_else(|| match self.variant {
+            IconButtonVariant::Plain { active: true } => accent,
+            IconButtonVariant::Plain { active: false } => {
+                theme::text_primary().opacity(0.73 + 0.27 * h.clamp(0.0, 1.0))
+            }
             IconButtonVariant::SolidPrimary | IconButtonVariant::SolidAccent => theme::base_bg(),
             IconButtonVariant::Tinted => accent,
             IconButtonVariant::Ghost | IconButtonVariant::Subtle => {
@@ -156,6 +162,7 @@ impl IconButton {
         let accent = theme::rgb_f32(app.accent_rgb, 1.0);
 
         let bg = match self.variant {
+            IconButtonVariant::Plain { .. } => gpui::transparent_black(),
             IconButtonVariant::Ghost => theme::hex_alpha(0xFFFFFF, 0.11 * h + 0.08 * p),
             IconButtonVariant::Subtle => theme::hex_alpha(0xFFFFFF, 0.08 + 0.10 * h + 0.07 * p),
             IconButtonVariant::Tinted => accent.opacity(0.22 + 0.08 * h + 0.08 * p),
@@ -196,7 +203,7 @@ impl IconButton {
                 }
                 on_click(ev, window, app_cx);
             })
-            .child(
+            .when(!matches!(self.variant, IconButtonVariant::Plain { .. }), |el| el.child(
                 div()
                     .absolute()
                     .top(inset)
@@ -215,7 +222,7 @@ impl IconButton {
                         };
                         el.border_1().border_color(border_color)
                     }),
-            )
+            ))
             .child(div().relative().opacity(1.0 - 0.18 * p).child(icon_el))
             .when_some(self.indicator_dot, |el, visible| {
                 el.when(visible, |el| {
