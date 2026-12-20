@@ -200,6 +200,7 @@ impl DirectXRenderer {
     }
 
     fn pre_draw(&self) -> Result<()> {
+        let gp = crate::liquid_glass_params();
         update_buffer(
             &self.devices.device_context,
             self.globals.global_params_buffer[0].as_ref().unwrap(),
@@ -211,6 +212,9 @@ impl DirectXRenderer {
                 ],
                 grayscale_enhanced_contrast: self.font_info.grayscale_enhanced_contrast,
                 _pad: 0,
+                glass_p0: [gp.bezel_px, gp.refract_px, gp.dispersion, gp.sharp_mix],
+                glass_p1: [gp.falloff, gp.vibrancy, gp.tint_fade, gp.rim_glow],
+                glass_p2: [gp.rim_width_px, gp.noise, 0.0, 0.0],
             }],
         )?;
         unsafe {
@@ -1053,6 +1057,9 @@ struct GlobalParams {
     viewport_size: [f32; 2],
     grayscale_enhanced_contrast: f32,
     _pad: u32,
+    glass_p0: [f32; 4],
+    glass_p1: [f32; 4],
+    glass_p2: [f32; 4],
 }
 
 struct PipelineState<T> {

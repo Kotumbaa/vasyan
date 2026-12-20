@@ -763,6 +763,72 @@ pub fn solid_background(color: impl Into<Hsla>) -> Background {
     }
 }
 
+/// Runtime-tunable optical parameters for the Windows DX11 Liquid Glass shader.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LiquidGlassParams {
+    /// Width of the optical bevel from the element edge in pixels.
+    pub bezel_px: f32,
+    /// Maximum lens displacement in pixels (`+` pulls artwork inward from outside the rim).
+    pub refract_px: f32,
+    /// Relative RGB channel dispersion spread (`R = 1 + d`, `G = 1`, `B = 1 - d`).
+    pub dispersion: f32,
+    /// Maximum mix ratio of sharp refracted backdrop over the blurred interior (`0..=1`).
+    pub sharp_mix: f32,
+    /// Exponent controlling how sharply refraction falls off from the rim inward.
+    pub falloff: f32,
+    /// Saturation multiplier applied to the refracted backdrop.
+    pub vibrancy: f32,
+    /// How much the glass tint fades out inside the refracted bevel (`0..=1`).
+    pub tint_fade: f32,
+    /// Brightness of the directional specular highlight along the rim.
+    pub rim_glow: f32,
+    /// Width of the specular edge highlight in pixels.
+    pub rim_width_px: f32,
+    /// Amplitude of subtle anti-banding dither noise.
+    pub noise: f32,
+}
+
+impl Default for LiquidGlassParams {
+    fn default() -> Self {
+        Self {
+            bezel_px: 33.8,
+            refract_px: 7.9,
+            dispersion: 0.374,
+            sharp_mix: 0.47,
+            falloff: 1.60,
+            vibrancy: 1.52,
+            tint_fade: 0.52,
+            rim_glow: 0.050,
+            rim_width_px: 0.5,
+            noise: 0.0017,
+        }
+    }
+}
+
+static LIQUID_GLASS_PARAMS: parking_lot::Mutex<LiquidGlassParams> =
+    parking_lot::Mutex::new(LiquidGlassParams {
+        bezel_px: 33.8,
+        refract_px: 7.9,
+        dispersion: 0.374,
+        sharp_mix: 0.47,
+        falloff: 1.60,
+        vibrancy: 1.52,
+        tint_fade: 0.52,
+        rim_glow: 0.050,
+        rim_width_px: 0.5,
+        noise: 0.0017,
+    });
+
+/// Updates the live Liquid Glass shader parameters for subsequent rendered frames.
+pub fn set_liquid_glass_params(params: LiquidGlassParams) {
+    *LIQUID_GLASS_PARAMS.lock() = params;
+}
+
+/// Returns the current live Liquid Glass shader parameters.
+pub fn liquid_glass_params() -> LiquidGlassParams {
+    *LIQUID_GLASS_PARAMS.lock()
+}
+
 /// Creates a real-time GPU backdrop blur background tinted with `tint` and blur radius `blur_radius`.
 ///
 /// On Windows DX11, renders a frosted glass blur of everything drawn behind the element.

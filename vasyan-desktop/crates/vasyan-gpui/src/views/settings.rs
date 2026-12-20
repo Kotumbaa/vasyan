@@ -1,10 +1,12 @@
+use crate::app::navigation::GLASS_SLIDER_SPECS;
 use crate::app::VasyanApp;
 use crate::theme::{self, FONT_FAMILY};
 use crate::views::badge::StatusDot;
 use crate::views::button::GlassButton;
 use crate::views::scroll_area::smooth_scroll_container;
+use crate::views::slider::GlassSlider;
 use crate::views::surface::GlassSurface;
-use gpui::{AnyElement, Context, div, prelude::*, px};
+use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let (cache_count, cache_bytes) = app.cache_stats;
@@ -36,6 +38,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .text_color(theme::text_primary())
                         .child("Настройки"),
                 )
+                .child(render_liquid_glass_tuner_card(app, cx))
                 .child(
                     GlassSurface::settings_card(16.0).w_full().render(
                         app,
@@ -569,6 +572,131 @@ fn render_youtube_oauth_card(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyEle
                 .text_xs()
                 .text_color(theme::hex_alpha(0xFF9A9A, 0.95))
                 .child(err.clone()),
+        );
+    }
+
+    GlassSurface::settings_card(16.0)
+        .w_full()
+        .render(app, card)
+        .into_any_element()
+}
+
+fn render_liquid_glass_tuner_card(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
+    let accent = theme::rgb_f32(app.accent_rgb, 1.0);
+    let formatted_for_copy = app.format_liquid_glass_params();
+    let mut card = div()
+        .p_5()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(theme::text_primary())
+                                .child("Шейдер Liquid Glass (живая настройка)"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme::text_secondary())
+                                .child("Изменения сразу применяются ко всем стеклянным панелям и кнопкам без пересборки"),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            GlassButton::new("glass-copy-params", "Скопировать").render(
+                                app,
+                                cx,
+                                cx.listener(move |_, _, _, cx| {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                        formatted_for_copy.clone(),
+                                    ));
+                                }),
+                            ),
+                        )
+                        .child(
+                            GlassButton::new("glass-reset-params", "Сбросить").render(
+                                app,
+                                cx,
+                                cx.listener(|this, _, _, cx| {
+                                    this.reset_liquid_glass_params(cx);
+                                }),
+                            ),
+                        ),
+                ),
+        );
+
+    for (idx, (label, _field, min_v, max_v)) in GLASS_SLIDER_SPECS.iter().enumerate() {
+        let val = app.glass_slider_value(idx);
+        let ratio = ((val - *min_v) / (*max_v - *min_v).max(1e-5)).clamp(0.0, 1.0);
+        let val_text = if *max_v <= 0.1 {
+            format!("{val:.4}")
+        } else if *max_v <= 2.5 {
+            format!("{val:.2}")
+        } else {
+            format!("{val:.1}")
+        };
+        let bounds_cell = app.glass_slider_bounds[idx].clone();
+        let dragging = app.dragging_glass_slider == Some(idx);
+
+        card = card.child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .w(px(176.0))
+                        .flex_none()
+                        .text_xs()
+                        .text_color(theme::text_secondary())
+                        .child(*label),
+                )
+                .child(
+                    GlassSlider::new(
+                        SharedString::from(format!("glass-slider-{idx}")),
+                        ratio,
+                        bounds_cell,
+                    )
+                    .dragging(dragging)
+                    .thumb_size(12.0)
+                    .render(
+                        app,
+                        accent,
+                        cx,
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                            this.dragging_glass_slider = Some(idx);
+                            this.update_glass_slider_from_x(idx, ev.position.x, cx);
+                        }),
+                    ),
+                )
+                .child(
+                    div()
+                        .w(px(56.0))
+                        .flex_none()
+                        .text_right()
+                        .font_family(theme::FONT_META)
+                        .text_xs()
+                        .text_color(theme::text_primary())
+                        .child(val_text),
+                ),
         );
     }
 

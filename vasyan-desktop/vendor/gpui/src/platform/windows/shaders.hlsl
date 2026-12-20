@@ -5,6 +5,9 @@ cbuffer GlobalParams: register(b0) {
     float2 global_viewport_size;
     float grayscale_enhanced_contrast;
     uint _pad;
+    float4 glass_p0; // x: bezel_px, y: refract_px, z: dispersion, w: sharp_mix
+    float4 glass_p1; // x: falloff,  y: vibrancy,   z: tint_fade,  w: rim_glow
+    float4 glass_p2; // x: rim_width_px, y: noise, z/w: reserved
 };
 
 Texture2D<float4> t_sprite: register(t0);
@@ -1253,10 +1256,9 @@ BackdropBlurCompositeVertexOutput backdrop_blur_composite_vertex(uint vertex_id:
     return output;
 }
 
-float liquid_glass_profile(float x) {
-    // Exponential refraction profile from OverShifted/LiquidGlass:
-    // near 0 at the outer rim (strong bending), rising smoothly to 1 in the interior.
-    return saturate(1.0 - 2.3 * pow(5.2 * 2.7182818, -6.9 * x - 0.7));
+float liquid_glass_profile(float x, float falloff) {
+    float t = 1.0 - saturate(x);
+    return pow(max(t, 0.0), max(falloff, 0.25));
 }
 
 float liquid_glass_noise(float2 p) {
@@ -1269,56 +1271,55 @@ float4 backdrop_blur_composite_fragment(BackdropBlurCompositeFragmentInput input
     float dist = quad_sdf(input.position.xy, quad.bounds, quad.corner_radii);
     float edge_px = max(-dist, 0.0);
 
+    float bezel_cfg = max(glass_p0.x, 1.0);
+    float refract_px = glass_p0.y;
+    float dispersion = glass_p0.z;
+    float sharp_mix_cfg = saturate(glass_p0.w);
+    float falloff = glass_p1.x;
+    float vibrancy = glass_p1.y;
+    float tint_fade = saturate(glass_p1.z);
+    float rim_glow = glass_p1.w;
+    float rim_width = max(glass_p2.x, 0.5);
+    float noise_amp = glass_p2.y;
+
     // True SDF normal pointing outward across arbitrary pill/rounded-rect aspect ratios.
     float2 grad = float2(ddx(dist), ddy(dist));
     float grad_len = length(grad);
     float2 outward = grad_len > 1e-4 ? (grad / grad_len) : float2(0.0, 0.0);
 
-    // Adaptive optical bezel width scales cleanly from small pills (26px) to player bar (84px).
     float min_dim = min(quad.bounds.size.x, quad.bounds.size.y);
-    float bezel = clamp(min_dim * 0.34, 8.0, 26.0);
+    float bezel = min(bezel_cfg, max(min_dim * 0.5, 4.0));
     float x = saturate(edge_px / bezel);
 
-    float profile = liquid_glass_profile(x);
-    float refract_strength = pow(1.0 - profile, 1.25);
-    float max_shift_px = min(bezel * 0.78, 22.0);
-    float2 shift_uv = (outward * (refract_strength * max_shift_px)) / global_viewport_size;
+    float refract_strength = liquid_glass_profile(x, falloff);
+    float2 shift_uv = (outward * (refract_strength * refract_px)) / global_viewport_size;
 
-    // Sharp optical lens sample with visible chromatic RGB dispersion near the rim.
-    float2 uv_r = saturate(uv + shift_uv * 1.38);
-    float2 uv_g = saturate(uv + shift_uv * 1.00);
-    float2 uv_b = saturate(uv + shift_uv * 0.62);
+    // Controllable 3-channel optical chromatic aberration.
+    float2 uv_r = saturate(uv + shift_uv * (1.0 + dispersion));
+    float2 uv_g = saturate(uv + shift_uv);
+    float2 uv_b = saturate(uv + shift_uv * (1.0 - dispersion));
     float3 sharp_rgb = float3(
         t_sharp.Sample(s_sprite, uv_r).r,
         t_sharp.Sample(s_sprite, uv_g).g,
         t_sharp.Sample(s_sprite, uv_b).b
     );
 
-    // Soft blurred interior sample with lighter refraction for seamless blending.
-    float3 blurred_rgb = t_sprite.Sample(s_sprite, saturate(uv + shift_uv * 0.45)).rgb;
-    float sharp_mix = smoothstep(0.06, 0.72, refract_strength) * 0.90;
+    float3 blurred_rgb = t_sprite.Sample(s_sprite, saturate(uv + shift_uv * 0.35)).rgb;
+    float sharp_mix = smoothstep(0.08, 0.72, refract_strength) * sharp_mix_cfg;
     float3 refracted = lerp(blurred_rgb, sharp_rgb, sharp_mix);
 
-    // Preserve rich cover saturation under glass and apply subtle tint.
     float luma = dot(refracted, float3(0.2126, 0.7152, 0.0722));
-    float3 vibrant = saturate(lerp(float3(luma, luma, luma), refracted, 1.28));
-    float3 glass_rgb = lerp(vibrant, input.tint_color.rgb, input.tint_color.a);
+    float3 vibrant = saturate(lerp(float3(luma, luma, luma), refracted, vibrancy));
+    float effective_tint_a = input.tint_color.a * (1.0 - sharp_mix * tint_fade);
+    float3 glass_rgb = lerp(vibrant, input.tint_color.rgb, effective_tint_a);
 
-    // Directional diagonal rim specular + soft inner bevel highlight + subtle prismatic edge sheen.
     float rim_angle = dot(outward, normalize(float2(-0.62, -0.78)));
     float directional = pow(saturate(abs(rim_angle)), 1.6);
-    float rim_band = 1.0 - smoothstep(0.0, 2.8, edge_px);
-    float bevel_glow = (1.0 - smoothstep(0.0, 0.35, x)) * 0.08 * saturate(rim_angle * 0.5 + 0.5);
-    float prism_mask = (1.0 - smoothstep(0.0, 4.5, edge_px)) * (0.28 + 0.72 * directional);
-    float3 prism = float3(
-        smoothstep(0.0, 1.0, rim_angle * 0.5 + 0.5),
-        0.35 + 0.35 * (1.0 - abs(rim_angle)),
-        smoothstep(0.0, 1.0, -rim_angle * 0.5 + 0.5)
-    );
-    glass_rgb += rim_band * (0.13 + 0.24 * directional) + bevel_glow + prism * prism_mask * 0.16;
+    float rim_band = 1.0 - smoothstep(0.0, rim_width, edge_px);
+    float bevel_glow = (1.0 - smoothstep(0.0, 0.42, x)) * (rim_glow * 0.34) * saturate(rim_angle * 0.5 + 0.5);
+    glass_rgb += rim_band * rim_glow * (0.5 + directional) + bevel_glow;
 
-    // Tiny anti-banding dither.
-    glass_rgb = saturate(glass_rgb + liquid_glass_noise(input.position.xy * 0.37) * 0.014);
+    glass_rgb = saturate(glass_rgb + liquid_glass_noise(input.position.xy * 0.37) * noise_amp);
 
     float alpha = saturate(0.5 - dist) * quad.background.colors[0].percentage;
     return float4(glass_rgb, alpha);

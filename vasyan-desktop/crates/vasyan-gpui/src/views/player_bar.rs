@@ -14,6 +14,16 @@ use gpui::{
 
 pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -> AnyElement {
     let fullscreen = window.is_fullscreen();
+    let viewport = f32::from(window.viewport_size().width);
+    let compact = viewport < 800.0;
+    let volume_width = if compact { 52.0 } else { 86.0 };
+    let show_percentage = viewport >= 680.0;
+    // Five fixed-size buttons, four mode gaps and one gap before the slider.
+    let controls_width = 5.0 * 34.0 + 4.0 * 4.0 + 8.0 + volume_width
+        + if show_percentage { 40.0 } else { 0.0 };
+    // Reserve room for the transport controls, outer margins and padding.
+    let reserved = if compact { 256.0 } else { 328.0 };
+    let info_width = (viewport - controls_width - reserved).clamp(112.0, 280.0);
     let accent = theme::rgb_f32(app.accent_rgb, 1.0);
     let current = app.current_track().cloned();
     let duration = app.duration_ms.max(1);
@@ -36,16 +46,16 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
             app,
             div()
                 .size_full()
-                .px_4()
+                .px(px(if compact { 6.0 } else { 16.0 }))
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap_4()
+                .gap(px(if compact { 6.0 } else { 16.0 }))
                 .font_family(FONT_FAMILY)
         // Left: current track info + like
         .child(
             div()
-                .w(px(280.0))
+                .w(px(info_width))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -157,6 +167,12 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                                 )
                                 .size(34.0)
                                 .icon_size(17.0)
+                                .variant(if is_liked {
+                                    IconButtonVariant::Tinted
+                                } else {
+                                    IconButtonVariant::Subtle
+                                })
+                                .active_border(true)
                                 .icon_color(if is_liked {
                                     accent
                                 } else if like_h > 0.3 {
@@ -195,7 +211,7 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                     div()
                         .flex()
                         .items_center()
-                        .gap_3()
+                        .gap(px(if compact { 4.0 } else { 12.0 }))
                         .child(
                             IconButton::new("btn-shuffle", icons::SHUFFLE)
                                 .size(34.0)
@@ -203,8 +219,9 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                                 .variant(if app.is_shuffled {
                                     IconButtonVariant::Tinted
                                 } else {
-                                    IconButtonVariant::Ghost
+                                    IconButtonVariant::Subtle
                                 })
+                                .active_border(true)
                                 .indicator_dot(app.is_shuffled)
                                 .render(
                                     app,
@@ -218,6 +235,8 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                             IconButton::new("btn-prev", icons::PREV)
                                 .size(34.0)
                                 .icon_size(17.0)
+                                .variant(IconButtonVariant::Subtle)
+                                .active_border(true)
                                 .render(
                                     app,
                                     cx,
@@ -282,6 +301,8 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                             IconButton::new("btn-next", icons::NEXT)
                                 .size(34.0)
                                 .icon_size(17.0)
+                                .variant(IconButtonVariant::Subtle)
+                                .active_border(true)
                                 .render(
                                     app,
                                     cx,
@@ -303,8 +324,9 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                             .variant(if app.repeat_mode != RepeatMode::Off {
                                 IconButtonVariant::Tinted
                             } else {
-                                IconButtonVariant::Ghost
+                                IconButtonVariant::Subtle
                             })
+                            .active_border(true)
                             .indicator_dot(app.repeat_mode != RepeatMode::Off)
                             .render(
                                 app,
@@ -372,7 +394,7 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
         // Player modes stay with playback controls, outside the Windows caption.
         .child(
             div()
-                .w(px(296.0))
+                .w(px(controls_width))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -385,8 +407,9 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                         .variant(if app.now_playing_open {
                             IconButtonVariant::Tinted
                         } else {
-                            IconButtonVariant::Ghost
+                            IconButtonVariant::Subtle
                         })
+                        .active_border(true)
                         .indicator_dot(app.now_playing_open)
                         .render(
                             app,
@@ -403,8 +426,9 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                         .variant(if app.queue_open {
                             IconButtonVariant::Tinted
                         } else {
-                            IconButtonVariant::Ghost
+                            IconButtonVariant::Subtle
                         })
+                        .active_border(true)
                         .indicator_dot(app.queue_open)
                         .render(
                             app,
@@ -421,8 +445,9 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                         .variant(if app.mini_player_mode {
                             IconButtonVariant::Tinted
                         } else {
-                            IconButtonVariant::Ghost
+                            IconButtonVariant::Subtle
                         })
+                        .active_border(true)
                         .render(
                             app,
                             cx,
@@ -439,7 +464,8 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                     })
                     .size(34.0)
                     .icon_size(17.0)
-                    .variant(IconButtonVariant::Ghost)
+                    .variant(IconButtonVariant::Subtle)
+                    .active_border(true)
                     .render(app, cx, cx.listener(|this, _, window, cx| {
                         this.toggle_fullscreen(window, cx);
                     })),
@@ -463,9 +489,10 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                                     icons::VOLUME
                                 },
                             )
-                            .size(30.0)
+                            .size(34.0)
                             .icon_size(17.0)
-                            .variant(IconButtonVariant::Ghost)
+                            .variant(IconButtonVariant::Subtle)
+                            .active_border(true)
                             .render(
                                 app,
                                 cx,
@@ -477,7 +504,7 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                         .child(
                             GlassSlider::new("volume-bar", app.volume, vol_bounds_cell)
                                 .dragging(app.dragging_vol)
-                                .width(86.0)
+                                .width(volume_width)
                                 .thumb_size(11.0)
                                 .on_scroll_wheel(cx.listener(
                                     |this, ev: &gpui::ScrollWheelEvent, _, cx| {
@@ -494,7 +521,7 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                                     }),
                                 ),
                         )
-                        .child(
+                        .when(show_percentage, |el| el.child(
                             div()
                                 .w(px(32.0))
                                 .text_right()
@@ -506,7 +533,7 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                                     theme::text_muted()
                                 })
                                 .child(format!("{volume_pct}%")),
-                        ),
+                        )),
                 ),
         ),
         )
