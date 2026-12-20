@@ -167,12 +167,7 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                                 )
                                 .size(34.0)
                                 .icon_size(17.0)
-                                .variant(if is_liked {
-                                    IconButtonVariant::Tinted
-                                } else {
-                                    IconButtonVariant::Subtle
-                                })
-                                .active_border(true)
+                                .variant(IconButtonVariant::Plain { active: is_liked })
                                 .icon_color(if is_liked {
                                     accent
                                 } else if like_h > 0.3 {
@@ -216,12 +211,7 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                             IconButton::new("btn-shuffle", icons::SHUFFLE)
                                 .size(34.0)
                                 .icon_size(17.0)
-                                .variant(if app.is_shuffled {
-                                    IconButtonVariant::Tinted
-                                } else {
-                                    IconButtonVariant::Subtle
-                                })
-                                .active_border(true)
+                                .variant(IconButtonVariant::Plain { active: app.is_shuffled })
                                 .indicator_dot(app.is_shuffled)
                                 .render(
                                     app,
@@ -235,8 +225,7 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                             IconButton::new("btn-prev", icons::PREV)
                                 .size(34.0)
                                 .icon_size(17.0)
-                                .variant(IconButtonVariant::Subtle)
-                                .active_border(true)
+                                .variant(IconButtonVariant::Plain { active: false })
                                 .render(
                                     app,
                                     cx,
@@ -301,8 +290,7 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                             IconButton::new("btn-next", icons::NEXT)
                                 .size(34.0)
                                 .icon_size(17.0)
-                                .variant(IconButtonVariant::Subtle)
-                                .active_border(true)
+                                .variant(IconButtonVariant::Plain { active: false })
                                 .render(
                                     app,
                                     cx,
@@ -321,12 +309,7 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                             )
                             .size(34.0)
                             .icon_size(17.0)
-                            .variant(if app.repeat_mode != RepeatMode::Off {
-                                IconButtonVariant::Tinted
-                            } else {
-                                IconButtonVariant::Subtle
-                            })
-                            .active_border(true)
+                            .variant(IconButtonVariant::Plain { active: app.repeat_mode != RepeatMode::Off })
                             .indicator_dot(app.repeat_mode != RepeatMode::Off)
                             .render(
                                 app,
@@ -404,12 +387,7 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                     IconButton::new("btn-lyrics", icons::LYRICS)
                         .size(34.0)
                         .icon_size(17.0)
-                        .variant(if app.now_playing_open {
-                            IconButtonVariant::Tinted
-                        } else {
-                            IconButtonVariant::Subtle
-                        })
-                        .active_border(true)
+                        .variant(IconButtonVariant::Plain { active: app.now_playing_open })
                         .indicator_dot(app.now_playing_open)
                         .render(
                             app,
@@ -423,12 +401,7 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                     IconButton::new("btn-queue-bar", icons::QUEUE)
                         .size(34.0)
                         .icon_size(17.0)
-                        .variant(if app.queue_open {
-                            IconButtonVariant::Tinted
-                        } else {
-                            IconButtonVariant::Subtle
-                        })
-                        .active_border(true)
+                        .variant(IconButtonVariant::Plain { active: app.queue_open })
                         .indicator_dot(app.queue_open)
                         .render(
                             app,
@@ -442,12 +415,7 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                     IconButton::new("btn-mini-player", icons::MINI_PLAYER)
                         .size(34.0)
                         .icon_size(17.0)
-                        .variant(if app.mini_player_mode {
-                            IconButtonVariant::Tinted
-                        } else {
-                            IconButtonVariant::Subtle
-                        })
-                        .active_border(true)
+                        .variant(IconButtonVariant::Plain { active: app.mini_player_mode })
                         .render(
                             app,
                             cx,
@@ -464,12 +432,7 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                     })
                     .size(34.0)
                     .icon_size(17.0)
-                    .variant(if fullscreen {
-                        IconButtonVariant::Tinted
-                    } else {
-                        IconButtonVariant::Subtle
-                    })
-                    .active_border(true)
+                    .variant(IconButtonVariant::Plain { active: fullscreen })
                     .render(app, cx, cx.listener(|this, _, window, cx| {
                         this.toggle_fullscreen(window, cx);
                     })),
@@ -495,8 +458,7 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                             )
                             .size(34.0)
                             .icon_size(17.0)
-                            .variant(IconButtonVariant::Subtle)
-                            .active_border(true)
+                            .variant(IconButtonVariant::Plain { active: false })
                             .render(
                                 app,
                                 cx,
