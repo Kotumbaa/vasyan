@@ -7,7 +7,7 @@ use crate::models::{
     UserPlaylistDetailsResponse, WaveResponse,
 };
 use crate::storage;
-use crate::recording::normalize_name;
+use crate::recording::{check_duration, durations_match, normalize_name};
 use reqwest::Client;
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -801,6 +801,11 @@ impl LinerApi {
     }
 
     pub async fn resolve_stream(&self, track: &Track) -> Result<ResolvedRelayStream, String> {
+        if track.id.get(..3).is_some_and(|prefix| prefix.eq_ignore_ascii_case("sc:")) {
+            let stream = self.resolve_soundcloud_id(&track.id.to_ascii_lowercase()).await?;
+            Self::validate_relay_recording(track, &stream)?;
+            return Ok(stream);
+        }
         let primary_artist = track
             .artists
             .first()
@@ -814,15 +819,51 @@ impl LinerApi {
             url_encode(primary_artist)
         );
         let stream: ResolvedRelayStream = self.get_json(&path).await?;
+        if stream.recording_id.is_none() {
+            return self.resolve_legacy_soundcloud_match(track).await;
+        }
         Self::validate_relay_recording(track, &stream)?;
         Ok(stream)
+    }
+
+    async fn resolve_soundcloud_id(&self, id: &str) -> Result<ResolvedRelayStream, String> {
+        if !is_soundcloud_id(id) {
+            return Err("Некорректный ID SoundCloud".to_string());
+        }
+        let mut stream: ResolvedRelayStream = self
+            .get_json(&format!("/v1/stream/resolve?videoId={}", url_encode(id)))
+            .await?;
+        confirm_exact_soundcloud_id(&mut stream, id)?;
+        Ok(stream)
+    }
+
+    async fn resolve_legacy_soundcloud_match(&self, reference: &Track) -> Result<ResolvedRelayStream, String> {
+        let query = format!("{} {}", reference.artist_names(), reference.title);
+        let response: SearchResponse = self
+            .get_json(&format!(
+                "/v1/catalog/search?q={}&type=track&source=soundcloud",
+                url_encode(&query)
+            ))
+            .await?;
+        let candidates = response.items.into_iter().filter_map(|item| item.into_track());
+        for candidate in legacy_soundcloud_matches(reference, candidates).into_iter().take(3) {
+            let Ok(mut stream) = self.resolve_soundcloud_id(&candidate.id).await else {
+                continue;
+            };
+            if stream.duration_ms == 0 {
+                stream.duration_ms = candidate.duration_ms;
+            }
+            if Self::validate_relay_recording(reference, &stream).is_ok() {
+                return Ok(stream);
+            }
+        }
+        Err("Подходящая запись на SoundCloud недоступна".to_string())
     }
 
     fn validate_relay_recording(track: &Track, stream: &ResolvedRelayStream) -> Result<(), String> {
         let unverified = "SoundCloud не подтвердил соответствие записи";
         let recording_id = stream.recording_id.as_deref().ok_or(unverified)?;
-        let id = recording_id.strip_prefix("sc:").ok_or(unverified)?;
-        if stream.source != "soundcloud" || id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        if stream.source != "soundcloud" || !is_soundcloud_id(recording_id) {
             return Err(unverified.to_string());
         }
         let play_url = reqwest::Url::parse(&stream.url).map_err(|_| unverified)?;
@@ -834,10 +875,10 @@ impl LinerApi {
             if !track.id.eq_ignore_ascii_case(recording_id) {
                 return Err(unverified.to_string());
             }
-        } else if !crate::recording::durations_match(track.duration_ms, stream.duration_ms) {
+        } else if !durations_match(track.duration_ms, stream.duration_ms) {
             return Err(unverified.to_string());
         }
-        crate::recording::check_duration(track.duration_ms, stream.duration_ms)
+        check_duration(track.duration_ms, stream.duration_ms)
     }
 
     pub async fn report_track_loudness(&self, track_id: &str, loudness_db: f32) {
@@ -1055,6 +1096,51 @@ impl LinerApi {
     }
 }
 
+fn is_soundcloud_id(id: &str) -> bool {
+    id.strip_prefix("sc:").is_some_and(|digits| {
+        !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+    })
+}
+
+fn confirm_exact_soundcloud_id(stream: &mut ResolvedRelayStream, id: &str) -> Result<(), String> {
+    // Called only for a resolve request containing the explicit ID and no search text.
+    let invalid = "Релей не подтвердил точный ID SoundCloud";
+    let url = reqwest::Url::parse(&stream.url).map_err(|_| invalid)?;
+    let mut params = url.query_pairs();
+    let pinned = params.next().is_some_and(|(key, value)| key == "videoId" && value == id)
+        && params.next().is_none();
+    let expected_path = if stream.is_hls { "/v1/stream/play.m3u8" } else { "/v1/stream/play" };
+    if stream.source != "soundcloud"
+        || !pinned
+        || url.path() != expected_path
+        || stream.recording_id.as_deref().is_some_and(|reported| reported != id)
+    {
+        return Err(invalid.to_string());
+    }
+    stream.recording_id = Some(id.to_string());
+    Ok(())
+}
+
+fn legacy_soundcloud_matches(reference: &Track, candidates: impl Iterator<Item = Track>) -> Vec<Track> {
+    let title = normalize_name(&reference.title);
+    let Some(artist) = reference.artists.first().map(|artist| normalize_name(&artist.name)) else {
+        return Vec::new();
+    };
+    if title.is_empty() || artist.is_empty() {
+        return Vec::new();
+    }
+    let mut matches: Vec<_> = candidates
+        .filter(|candidate| {
+            is_soundcloud_id(&candidate.id)
+                && durations_match(reference.duration_ms, candidate.duration_ms)
+                && normalize_name(&candidate.title) == title
+                && candidate.artists.first().is_some_and(|a| normalize_name(&a.name) == artist)
+        })
+        .collect();
+    matches.sort_by_key(|candidate| reference.duration_ms.abs_diff(candidate.duration_ms));
+    matches
+}
+
 #[cfg(test)]
 mod net_tests {
     use super::*;
@@ -1081,6 +1167,37 @@ mod net_tests {
         stream.duration_ms = 165_000;
         track.id = "sc:999".to_string();
         assert!(LinerApi::validate_relay_recording(&track, &stream).is_err());
+    }
+
+    #[test]
+    fn legacy_relay_only_opens_a_matching_catalog_entry_by_id() {
+        let reference: Track = serde_json::from_value(json!({
+            "id": "CjnFzPhM72I", "title": "flash", "durationMs": 165_000,
+            "artists": [{ "name": "2hollis" }]
+        })).unwrap();
+        let candidates = [
+            ("sc:1", "heart attack", "2hollis", 165_000),
+            ("sc:2", "flash (remix)", "2hollis", 165_000),
+            ("sc:3", "flash", "2hollis", 171_000),
+            ("sc:4", "flash", "unrelated", 165_000),
+            ("sc:5", "Flash", "2hollis", 164_153),
+        ].into_iter().map(|(id, title, artist, duration)| serde_json::from_value(json!({
+            "id": id, "title": title, "artists": [{"name": artist}], "durationMs": duration
+        })).unwrap());
+        let matches = legacy_soundcloud_matches(&reference, candidates);
+        assert_eq!(matches.len(), 1);
+        let id = &matches[0].id;
+        let mut stream: ResolvedRelayStream = serde_json::from_value(json!({
+            "url": "https://worker.test/v1/stream/play.m3u8?videoId=sc%3A5&title=flash",
+            "source": "soundcloud", "isHls": true
+        })).unwrap();
+        assert!(confirm_exact_soundcloud_id(&mut stream, id).is_err());
+        stream.url = "https://worker.test/v1/stream/play.m3u8?videoId=sc%3A6".to_string();
+        assert!(confirm_exact_soundcloud_id(&mut stream, id).is_err());
+        stream.url = "https://worker.test/v1/stream/play.m3u8?videoId=sc%3A5".to_string();
+        confirm_exact_soundcloud_id(&mut stream, id).unwrap();
+        stream.duration_ms = matches[0].duration_ms;
+        assert!(LinerApi::validate_relay_recording(&reference, &stream).is_ok());
     }
 
     #[test]
