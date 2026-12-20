@@ -149,12 +149,17 @@ function matchesVariantToken(text: string, token: string): boolean {
   return normToken.length > 0 && ` ${norm} `.includes(` ${normToken} `);
 }
 
-function tokenizeNormalized(text: string): string[] {
+function normalizeForCompare(text: string): string {
   return text
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s]+/gu, " ")
-    .split(/\s+/)
-    .filter((t) => t.length >= 2);
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function tokenizeNormalized(text: string): string[] {
+  const norm = normalizeForCompare(text);
+  return norm ? norm.split(" ") : [];
 }
 
 interface ScSearchTrack {
@@ -366,6 +371,10 @@ function scoreSoundCloudCandidate(
 ): number {
   const scTitle = (item.title ?? "").toLowerCase();
   const scAuthor = (item.user?.username ?? "").toLowerCase();
+  const normScTitle = normalizeForCompare(scTitle);
+  const normScAuthor = normalizeForCompare(scAuthor);
+  const normExpectedTitle = normalizeForCompare(expectedTitle);
+  const normExpectedArtist = normalizeForCompare(expectedArtist);
   const expectedCombined = `${expectedTitle} ${expectedArtist}`.toLowerCase();
   let score = 0;
 
@@ -375,40 +384,61 @@ function scoreSoundCloudCandidate(
     }
   }
 
+  // Strong bonus for exact title match (prevents "Track 1" / "Track 6" beating "Track 7 n").
+  if (normExpectedTitle && normScTitle === normExpectedTitle) {
+    score += 45;
+  } else if (normExpectedTitle && normScTitle === `${normExpectedArtist} ${normExpectedTitle}`.trim()) {
+    score += 40;
+  }
+
   const titleTokens = tokenizeNormalized(expectedTitle);
   const scTitleTokens = new Set(tokenizeNormalized(scTitle));
+  const scCombinedTokens = new Set(tokenizeNormalized(`${scTitle} ${scAuthor}`));
   if (titleTokens.length > 0) {
     let matched = 0;
+    let missingDistinguisher = 0;
     for (const token of titleTokens) {
-      if (scTitleTokens.has(token) || scTitle.includes(token)) {
+      if (scTitleTokens.has(token)) {
         matched++;
+      } else if (token.length >= 2 && scTitle.includes(token)) {
+        matched += 0.5;
+      } else if (token.length === 1 || /^\d+$/.test(token)) {
+        missingDistinguisher++;
       }
     }
     score += Math.round((matched / titleTokens.length) * 35);
-    if (matched === 0) score -= 25;
+    score -= missingDistinguisher * 22;
+    if (matched === 0) score -= 30;
   }
 
+  if (normExpectedArtist && normScAuthor === normExpectedArtist) {
+    score += 20;
+  }
   const artistTokens = tokenizeNormalized(expectedArtist);
   if (artistTokens.length > 0) {
-    const combinedSc = `${scTitle} ${scAuthor}`;
     let matched = 0;
     for (const token of artistTokens) {
-      if (combinedSc.includes(token)) {
+      if (scCombinedTokens.has(token) || (token.length >= 2 && `${scTitle} ${scAuthor}`.includes(token))) {
         matched++;
       }
     }
     score += Math.round((matched / artistTokens.length) * 20);
+    if (matched === 0) score -= 15;
   }
 
   const scDuration = item.full_duration ?? item.duration ?? 0;
   if (expectedDurationMs > 0 && scDuration > 0) {
     const diff = Math.abs(scDuration - expectedDurationMs);
-    if (diff <= 15_000) {
+    if (diff <= 3_000) {
+      score += 35;
+    } else if (diff <= 8_000) {
       score += 25;
+    } else if (diff <= 15_000) {
+      score += 15;
     } else if (diff <= 30_000) {
-      score += 8;
+      score += 5;
     } else if (diff > 45_000) {
-      score -= 40;
+      score -= 45;
     }
   }
 
@@ -436,7 +466,7 @@ async function resolveSoundCloudOnEdge(
   try {
     const searchUrl =
       `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(cleanQuery)}` +
-      `&client_id=${encodeURIComponent(clientId)}&limit=15`;
+      `&client_id=${encodeURIComponent(clientId)}&limit=25`;
     const searchRes = await fetch(searchUrl, {
       headers: { "User-Agent": BROWSER_UA, Accept: "application/json" },
       signal: AbortSignal.timeout(SC_API_TIMEOUT_MS),

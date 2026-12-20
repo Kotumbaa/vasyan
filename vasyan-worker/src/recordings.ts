@@ -88,7 +88,7 @@ export function dedupeResults(items: SearchResult[]): SearchResult[] {
 function tokenizeQuery(text: string): string[] {
   return normalizeSearchText(text)
     .split(" ")
-    .filter((t) => t.length >= 2 || /^\d+$/.test(t));
+    .filter((t) => t.length >= 1);
 }
 
 function scoreSearchItem(item: SearchResult, query: string): number {
