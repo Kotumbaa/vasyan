@@ -28,7 +28,7 @@ export default {
     try {
       const url = new URL(request.url);
       if (method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
-        return jsonResponse({ ok: true, service: "liner-worker" }, requestId);
+        return jsonResponse({ ok: true, service: "liner-worker", playbackSnapshots: true }, requestId);
       }
 
       const user = routeNeedsAuth(method, url.pathname)

@@ -148,6 +148,7 @@ pub struct RawHttpResponse {
 
 #[derive(Clone)]
 pub struct LinerApi {
+    playback_snapshots: Arc<tokio::sync::OnceCell<bool>>,
     client: Client,
     direct_client: Client,
     prefer_direct: Arc<AtomicBool>,
@@ -196,6 +197,7 @@ impl LinerApi {
             direct_client,
             prefer_direct: Arc::new(AtomicBool::new(false)),
             base_url: base_url.trim().trim_end_matches('/').to_string(),
+            playback_snapshots: Default::default(),
             session: Arc::new(RwLock::new(initial_session)),
             refresh_lock: Arc::new(Mutex::new(())),
         }
@@ -446,6 +448,20 @@ impl LinerApi {
     }
 
     pub async fn report_playback(&self, event: &crate::listening::PlaybackEvent) -> Result<(), String> {
+        // Older workers insert a separate history row for every POST.
+        if !event.final_snapshot {
+            let supported = self.playback_snapshots.get_or_init(|| async {
+                let Ok(response) = self.client.get(format!("{}/health", self.base_url))
+                    .timeout(Duration::from_secs(4)).send().await else { return false };
+                match response.json::<serde_json::Value>().await {
+                    Ok(info) => info["playbackSnapshots"] == true,
+                    Err(_) => false,
+                }
+            }).await;
+            if !*supported {
+                return Ok(());
+            }
+        }
         let body = serde_json::to_value(event).map_err(|e| e.to_string())?;
         self.authed_request(reqwest::Method::POST, "/v1/me/playback/events", Some(&body)).await?;
         Ok(())

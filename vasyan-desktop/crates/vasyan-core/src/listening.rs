@@ -18,6 +18,8 @@ pub struct PlaybackEvent {
     loop_count: u32,
     has_seek_backward: bool,
     event_type: &'static str,
+    #[serde(skip)]
+    pub(crate) final_snapshot: bool,
 }
 
 pub struct Listening {
@@ -55,6 +57,7 @@ impl Listening {
             loop_count: 0,
             has_seek_backward: false,
             event_type: "start",
+            final_snapshot: false,
         };
         self.active = Some(event.clone());
         event
@@ -92,6 +95,7 @@ impl Listening {
     pub fn finish(&mut self, position: u64, finished: bool, repeat: bool) -> Option<PlaybackEvent> {
         self.advance(position)?;
         let mut e = self.active.take()?;
+        e.final_snapshot = true;
         e.completed = e.completion_rate >= 0.9 || (finished && e.track_duration_ms == 0);
         // A partial listen is useful history. Only an early manual change is
         // negative feedback, never a natural end or most of a short song.
@@ -114,6 +118,17 @@ impl Listening {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_server_gets_only_the_final_snapshot_even_for_partial_listens() {
+        let track = serde_json::from_str(r#"{"id":"a","title":"A"}"#).unwrap();
+        let mut log = Listening::default();
+        assert!(!log.start(track, 200_000).final_snapshot);
+        assert!(!log.progress(30_000, false).unwrap().final_snapshot);
+        let last = log.finish(40_000, false, false).unwrap();
+        assert_eq!(last.event_type, "progress");
+        assert!(last.final_snapshot);
+        assert!(serde_json::to_value(last).unwrap().get("finalSnapshot").is_none());
+    }
     #[test]
     fn only_a_short_manual_listen_is_a_skip() {
         let track: Track = serde_json::from_str(r#"{"id":"a","title":"A"}"#).unwrap();

@@ -18,11 +18,11 @@
 
 | Устройство | Сборка | Скачать |
 | --- | --- | --- |
-| **Windows** · 10/11 x64 (Rust + GPUI) | [0.2.1](https://github.com/Kotumbaa/vasyan/releases/tag/win-v0.2.1) | [**EXE**](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.2.1/vasyan-gpui.exe) · [ZIP](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.2.1/Vasyan-0.2.1-win-x64.zip) |
+| **Windows** · 10/11 x64 (Rust + GPUI) | [0.3.0](https://github.com/Kotumbaa/vasyan/releases/tag/win-v0.3.0) | [**EXE**](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.3.0/vasyan-gpui.exe) · [ZIP](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.3.0/Vasyan-0.3.0-win-x64.zip) |
 | **Android** · 8.0+ (`arm64-v8a`, Rust core) | [0.4.0](https://github.com/Kotumbaa/vasyan/releases/tag/v0.4.0) | [**APK**](https://github.com/Kotumbaa/vasyan/releases/download/v0.4.0/app-debug.apk) |
 | **Mac с Apple Silicon** · macOS 13+ (архив) | [0.2.12 beta 1](https://github.com/Kotumbaa/vasyan/releases/tag/macos-v0.2.12-beta.1) | [**DMG**](https://github.com/Kotumbaa/vasyan/releases/download/macos-v0.2.12-beta.1/Vasyan-0.2.12-arm64.dmg) · [ZIP](https://github.com/Kotumbaa/vasyan/releases/download/macos-v0.2.12-beta.1/Vasyan-0.2.12-arm64.zip) |
 
-**На Windows** в тестовой версии 0.2.1 нажмите «Регистрация», введите почту, имя пользователя и пароль Vasyan, затем выберите «Создать аккаунт». Если аккаунт уже есть на телефоне, используйте его данные для входа.
+**На Windows** закройте старую версию и замените EXE вручную. Начиная с 0.3.0 приложение проверяет обновления при запуске. Выбрать стабильный или бета-канал можно в «Настройки → Обновления». При первом запуске нажмите «Регистрация» или войдите с данными аккаунта на телефоне.
 
 **На Android** открой скачанный APK на телефоне. Встроенная проверка обновлений сама уведомит о новых релизах на GitHub (также доступна в «Медиатека → Настройки»).
 

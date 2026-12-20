@@ -1,6 +1,9 @@
 # `liner-worker` — Бэкенд (Cloudflare Workers + D1 + Workers AI)
 
-Production URL: `https://liner-worker.vasyan.workers.dev` (лимит Cloudflare Workers: `100k req/day`).
+Production URL: `https://vasyan-worker.vasyan.workers.dev` (лимит Cloudflare Workers: `100k req/day`).
+
+`GET /health` возвращает `playbackSnapshots: true`, когда Worker объединяет промежуточные события одного прослушивания в одну запись истории. По этому полю можно проверить публикацию серверных изменений для Windows 0.3.0.
+
 D1 Database: `liner-db` (`database_id = "da54d369-1579-47ef-9fce-d0110fbde605"`). Секреты: `JWT_SECRET`, `LASTFM_API_KEY`.
 
 ## Структура `liner-worker/`

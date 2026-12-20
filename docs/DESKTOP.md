@@ -1,5 +1,7 @@
 # Desktop-клиенты (`liner-desktop` и `liner-desktop-rs`)
 
+С версии 0.3.0 Windows один раз при первом прослушивании проверяет `GET /health`. Если `playbackSnapshots` отсутствует или запрос не удался, клиент отправляет только итог прослушивания. После обновления Worker перезапустите клиент для повторной проверки.
+
 ## 1. `liner-desktop` (Electron + React + Vite, бренд `vasyan`)
 
 ### Структура
