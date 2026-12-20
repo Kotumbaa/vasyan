@@ -20,6 +20,10 @@ yarn-debug.log*
 .env.*
 !.env.example
 *.pem
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+vasyan-worker/data/
 
 # Android / Gradle / IDE
 .gradle/
