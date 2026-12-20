@@ -1,7 +1,9 @@
 use crate::models::AuthSession;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::RwLock;
 use std::time::SystemTime;
@@ -200,24 +202,16 @@ pub fn save_session(session: Option<&AuthSession>) {
     }
 }
 
-fn sanitize_track_id(track_id: &str) -> String {
-    track_id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
+fn recording_cache_name(track_id: &str) -> String {
+    // Older entries have no evidence of which recording was downloaded.
+    format!("recording-v2-{:x}.bin", Sha256::digest(track_id.as_bytes()))
 }
 
 pub fn load_cached_audio(track_id: &str) -> Option<Vec<u8>> {
     if track_id.is_empty() {
         return None;
     }
-    let path = cache_dir().join(format!("{}.bin", sanitize_track_id(track_id)));
+    let path = cache_dir().join(recording_cache_name(track_id));
     let bytes = fs::read(path).ok()?;
     if bytes.is_empty() {
         None
@@ -230,7 +224,7 @@ pub fn has_cached_audio(track_id: &str) -> bool {
     if track_id.is_empty() {
         return false;
     }
-    let path = cache_dir().join(format!("{}.bin", sanitize_track_id(track_id)));
+    let path = cache_dir().join(recording_cache_name(track_id));
     fs::metadata(&path).map(|m| m.is_file() && m.len() > 0).unwrap_or(false)
 }
 
@@ -242,8 +236,11 @@ pub fn save_cached_audio(track_id: &str, bytes: &[u8], max_mb: u64) {
     if fs::create_dir_all(&dir).is_err() {
         return;
     }
-    let path = dir.join(format!("{}.bin", sanitize_track_id(track_id)));
-    if fs::write(&path, bytes).is_err() {
+    let path = dir.join(recording_cache_name(track_id));
+    let Ok(mut temp) = tempfile::NamedTempFile::new_in(&dir) else {
+        return;
+    };
+    if temp.write_all(bytes).is_err() || temp.persist(&path).is_err() {
         return;
     }
 
@@ -254,6 +251,9 @@ pub fn save_cached_audio(track_id: &str, bytes: &[u8], max_mb: u64) {
     let mut files: Vec<(PathBuf, u64, SystemTime)> = entries
         .filter_map(|e| e.ok())
         .filter_map(|e| {
+            if e.path().extension().and_then(|ext| ext.to_str()) != Some("bin") {
+                return None;
+            }
             let meta = e.metadata().ok()?;
             if !meta.is_file() {
                 return None;

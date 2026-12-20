@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::task::AbortHandle;
 use vasyan_core::api::LinerApi;
 use vasyan_core::audio::{
@@ -11,7 +11,9 @@ use vasyan_core::audio::{
 };
 use vasyan_core::logger;
 use vasyan_core::models::{ResolvedRelayStream, Track};
+use vasyan_core::recording::DURATION_MISMATCH;
 use vasyan_core::storage;
+use vasyan_core::stream_resolver::{resolve_alternate_youtube_recording, resolve_youtube_recording};
 
 pub struct PlayTrackOutcome {
     pub epoch: u64,
@@ -135,7 +137,9 @@ pub fn schedule_prefetch_upcoming(
             }
             if let Ok(stream) = res {
                 if !stream.is_hls {
-                    if let Ok(bytes) = prefetch_progressive_bytes(api.http(), &stream).await {
+                    if let Ok(bytes) =
+                        prefetch_progressive_bytes(api.http(), &stream, track.duration_ms).await
+                    {
                         if PREFETCH_GEN.load(Ordering::SeqCst) == prefetch_gen {
                             let save_id = track_id.clone();
                             let _ = tokio::task::spawn_blocking(move || {
@@ -230,7 +234,7 @@ pub async fn resolve_and_play_track(
                     track_id,
                     source_label: "CACHE".to_string(),
                     norm_gain,
-                    duration_ms: resolved_dur.max(track_dur),
+                    duration_ms: resolved_dur,
                     active_stream: Some(src),
                     measured_loudness: None,
                     startup_ms: total_ms,
@@ -278,6 +282,7 @@ pub async fn resolve_and_play_track(
         let effective_vol = effective_audio_volume(user_vol, norm_gain);
         let resolved_loudness = current_stream.loudness_db;
         let stream_source = current_stream.source.clone();
+        let recording_id = current_stream.recording_id.clone();
 
         let t_play = Instant::now();
         match prepare_and_play_fade(
@@ -318,7 +323,7 @@ pub async fn resolve_and_play_track(
                     track_id,
                     source_label,
                     norm_gain,
-                    duration_ms: resolved_dur.max(track_dur),
+                    duration_ms: resolved_dur,
                     active_stream: Some(src),
                     measured_loudness: store_db,
                     startup_ms: total_ms,
@@ -326,23 +331,35 @@ pub async fn resolve_and_play_track(
                 };
             }
             Err(e) => {
-                let cancelled = e == "Прервано переключением трека";
-                if !cancelled && stream_source == "youtube" {
+                if engine.current_epoch() == epoch {
                     shared_stream_resolver().invalidate(&track.id);
                     if !retried_yt {
                         retried_yt = true;
                         logger::log(
                             "player",
-                            format!("YouTube stream failed ({e}), retrying fresh YouTube resolve"),
+                            format!("Stream {stream_source} failed ({e}), checking YouTube"),
                         );
-                        if let Ok(fresh) =
-                            resolve_with_priority(&api, &track, &preferred_platform).await
+                        let fresh = if stream_source == "soundcloud" {
+                            retried_relay = true;
+                            tokio::time::timeout(
+                                Duration::from_secs(10),
+                                resolve_youtube_recording(&api, &track, true),
+                            )
+                            .await
+                            .unwrap_or_else(|_| Err("Истекло время проверки YouTube".to_string()))
+                        } else if let Some(rejected_id) =
+                            recording_id.as_deref().filter(|_| e.starts_with(DURATION_MISMATCH))
                         {
+                            resolve_alternate_youtube_recording(&api, &track, true, rejected_id).await
+                        } else {
+                            resolve_with_priority(&api, &track, &preferred_platform).await
+                        };
+                        if let Ok(fresh) = fresh {
                             current_stream = fresh;
                             continue;
                         }
                     }
-                    if !retried_relay {
+                    if !retried_relay && stream_source == "youtube" {
                         retried_relay = true;
                         logger::log(
                             "player",

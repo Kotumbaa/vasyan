@@ -175,6 +175,8 @@ pub struct SearchItem {
     #[serde(default)]
     pub duration_ms: u64,
     #[serde(default)]
+    pub audio_variant: Option<String>,
+    #[serde(default)]
     pub cover: Option<Cover>,
 }
 
@@ -380,6 +382,10 @@ pub struct ResolvedRelayStream {
     pub is_hls: bool,
     #[serde(default)]
     pub source: String,
+    #[serde(default)]
+    pub recording_id: Option<String>,
+    #[serde(default)]
+    pub duration_ms: u64,
     #[serde(default)]
     pub loudness_db: Option<f32>,
     #[serde(default)]

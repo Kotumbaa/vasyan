@@ -101,6 +101,7 @@ impl VasyanApp {
         self.dragging_seek = false;
         self.duration_ms = track.duration_ms;
         self.active_stream = None;
+        self.stream_source_label.clear();
         self.lyrics_request_gen = self.lyrics_request_gen.wrapping_add(1);
         self.lyrics_track_id = None;
         self.lyrics_lines.clear();
@@ -178,6 +179,8 @@ impl VasyanApp {
                     }
                     Err(e) => {
                         logger::log("gpui-player", format!("Playback error: {e}"));
+                        app.audio.stop();
+                        app.stream_source_label = "Недоступно".to_string();
                         app.set_playback_state(false, false);
                         app.push_lan_state(true);
                     }
@@ -288,6 +291,14 @@ impl VasyanApp {
 
     pub fn toggle_play_pause(&mut self, cx: &mut Context<Self>) {
         if self.current_track().is_none() {
+            return;
+        }
+        if self.active_stream.is_none() {
+            if !self.is_buffering {
+                if let Some(index) = self.current_index {
+                    self.play_index(index, cx);
+                }
+            }
             return;
         }
         if self.is_playing {

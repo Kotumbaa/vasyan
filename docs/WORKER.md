@@ -41,9 +41,9 @@ liner-worker\
 
 ## SoundCloud Stream Relay (`streamProxy.ts`) и громкость
 - Прямые запросы YouTube с IP Cloudflare дают `LOGIN_REQUIRED`, поэтому воспроизведение резолвится через `/v1/stream/{resolve,play,play.m3u8,seg}` (SoundCloud progressive/HLS).
-- Треки `sp:*` и `sc:*` всегда идут через relay.
-- Ключи кэша `STREAM_CACHE` формируются через `buildStreamCacheKey` (сохраняя префикс `sc:`), все `fetch()` к SoundCloud защищены `AbortSignal.timeout()` (`10s` API/m3u8, `15s` сегменты/аудио) и `try/catch` с `502 UPSTREAM_ERROR`; `/v1/stream/seg` отдаёт `Accept-Ranges: bytes`.
-- Поиск SoundCloud (`resolveSoundCloudOnEdge`) ранжирует до 15 кандидатов с учётом `durationMs`, токенов названия/артиста и штрафует нежелательные варианты (`slowed`, `reverb`, `nightcore`, `sped up`, `remix`, `cover`, `karaoke`, `8d`, `mashup`, `live`, `bass boosted`, `bootleg`, `pitched`).
+- Для `sc:<id>` релей запрашивает конкретную публикацию. В остальных случаях он рассматривает до 25 результатов. Автоматический подбор требует совпадения нормализованного названия с учётом версии, совпадения исполнителя в данных издателя или аккаунта и разницы длительности до 5 секунд. Среди подходящих результатов приоритет у данных издателя и подтверждённых аккаунтов исполнителя. Если подходящих полных записей нет, релей возвращает `STREAM_UNAVAILABLE`.
+- `/v1/stream/resolve` возвращает `recordingId` и `durationMs`. Ссылка воспроизведения указывает на выбранный `sc:<id>`, поэтому даже при промахе кэша релей запрашивает ту же публикацию. Ключ поискового кэша включает исходный ID, метаданные и ожидаемую длительность. Запросы к SoundCloud ограничены по времени (10 секунд для API и HLS-плейлиста, 15 секунд для сегментов и аудио).
+- `/v1/catalog/search?type=track&source=youtube` использует поиск песен YouTube Music и исключает результаты, помеченные как видео. Альтернативные ID песен остаются в выдаче для проверки клиентом.
 - `POST /v1/stream/loudness` сохраняет `loudnessDb` в D1 (`track_loudness`), а `GET /v1/stream/resolve` возвращает сохранённое значение клиентам.
 
 ## Рекомендации (`recommendations.ts`)

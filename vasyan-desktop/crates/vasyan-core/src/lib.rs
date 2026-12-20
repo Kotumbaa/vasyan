@@ -8,6 +8,7 @@ pub mod listening;
 pub mod logger;
 pub mod models;
 pub mod playback_core;
+pub mod recording;
 pub mod storage;
 pub mod stream_resolver;
 #[cfg(windows)]

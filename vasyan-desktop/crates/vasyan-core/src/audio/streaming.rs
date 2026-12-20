@@ -3,6 +3,7 @@ use super::engine::AudioEngine;
 use super::loudness::measure_bytes_loudness_db;
 use crate::logger;
 use crate::models::ResolvedRelayStream;
+use crate::recording::check_duration;
 use reqwest::Client;
 use std::sync::Arc;
 use std::time::Duration;
@@ -75,6 +76,7 @@ pub async fn play_cached_bytes_fade(
         return Err("Прервано переключением трека".to_string());
     }
     let decoded_dur = source_stream.duration_ms();
+    check_duration(fallback_duration_ms, decoded_dur)?;
     let dur = if decoded_dur > 0 {
         decoded_dur
     } else {
@@ -219,8 +221,18 @@ pub(crate) async fn download_progressive_bytes(
 pub async fn prefetch_progressive_bytes(
     client: &Client,
     stream: &ResolvedRelayStream,
-) -> Result<Vec<u8>, String> {
-    download_progressive_bytes(client, stream).await
+    expected_duration_ms: u64,
+) -> Result<Arc<Vec<u8>>, String> {
+    check_duration(expected_duration_ms, stream.duration_ms)?;
+    let bytes = Arc::new(download_progressive_bytes(client, stream).await?);
+    let open_bytes = Arc::clone(&bytes);
+    let decoded_duration = tokio::task::spawn_blocking(move || {
+        SymphoniaSource::open(open_bytes, 0).map(|source| source.duration_ms())
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока декодирования: {e}"))??;
+    check_duration(expected_duration_ms, decoded_duration)?;
+    Ok(bytes)
 }
 
 pub async fn prepare_and_play(
@@ -255,11 +267,12 @@ pub async fn prepare_and_play_fade(
     need_loudness: bool,
     fade_in_ms: u16,
 ) -> Result<(ActiveStreamSource, u64, Option<f32>, Option<Arc<Vec<u8>>>), String> {
+    check_duration(fallback_duration_ms, stream.duration_ms)?;
     logger::log(
         "stream",
         format!(
-            "Start stream epoch={epoch} is_hls={} source={} url={}",
-            stream.is_hls, stream.source, stream.url
+            "Start stream epoch={epoch} is_hls={} source={} recording={}",
+            stream.is_hls, stream.source, stream.recording_id.as_deref().unwrap_or("?")
         ),
     );
     if !stream.is_hls {
@@ -275,7 +288,7 @@ pub async fn prepare_and_play_fade(
         };
         let (measured, decoded_dur) = play_from_source_inner(
             client,
-            engine,
+            engine.clone(),
             &temp_source,
             epoch,
             0,
@@ -283,8 +296,12 @@ pub async fn prepare_and_play_fade(
             need_loudness,
             true,
             fade_in_ms,
+            fallback_duration_ms,
         )
         .await?;
+        if engine.current_epoch() != epoch {
+            return Err("Прервано переключением трека".to_string());
+        }
         let dur = if decoded_dur > 0 {
             decoded_dur
         } else {
@@ -317,26 +334,10 @@ pub async fn prepare_and_play_fade(
         Some(uri_rest[..uri_end].to_string())
     });
 
-    let init_bytes: Option<Arc<Vec<u8>>> = if let Some(map_url) = init_map_url {
-        let bytes = client
-            .get(&map_url)
-            .send()
-            .await
-            .map_err(|e| format!("Ошибка загрузки init.mp4: {e}"))?
-            .error_for_status()
-            .map_err(|e| format!("HTTP ошибка init.mp4: {e}"))?
-            .bytes()
-            .await
-            .map_err(|e| format!("Ошибка чтения init.mp4: {e}"))?
-            .to_vec();
-        Some(Arc::new(bytes))
-    } else {
-        None
-    };
-
     let mut segments: Vec<HlsSegment> = Vec::new();
     let mut cur_ms: u64 = 0;
     let mut pending_dur_ms: Option<u64> = None;
+    let mut has_segment_durations = true;
 
     for raw_line in playlist.lines() {
         let trimmed = raw_line.trim();
@@ -355,7 +356,9 @@ pub async fn prepare_and_play_fade(
         if trimmed.starts_with('#') {
             continue;
         }
-        let seg_dur = pending_dur_ms.take().unwrap_or(10_000);
+        let duration = pending_dur_ms.take();
+        has_segment_durations &= duration.is_some();
+        let seg_dur = duration.unwrap_or(10_000);
         segments.push(HlsSegment {
             url: trimmed.to_string(),
             start_ms: cur_ms,
@@ -367,6 +370,26 @@ pub async fn prepare_and_play_fade(
     if segments.is_empty() {
         return Err("HLS плейлист не содержит сегментов".to_string());
     }
+    if has_segment_durations {
+        check_duration(fallback_duration_ms, cur_ms)?;
+    }
+
+    let init_bytes: Option<Arc<Vec<u8>>> = if let Some(map_url) = init_map_url {
+        let bytes = client
+            .get(&map_url)
+            .send()
+            .await
+            .map_err(|e| format!("Ошибка загрузки init.mp4: {e}"))?
+            .error_for_status()
+            .map_err(|e| format!("HTTP ошибка init.mp4: {e}"))?
+            .bytes()
+            .await
+            .map_err(|e| format!("Ошибка чтения init.mp4: {e}"))?
+            .to_vec();
+        Some(Arc::new(bytes))
+    } else {
+        None
+    };
 
     let total_duration_ms = if cur_ms > 0 { cur_ms } else { fallback_duration_ms };
     let source = ActiveStreamSource::Hls {
@@ -385,6 +408,7 @@ pub async fn prepare_and_play_fade(
         need_loudness,
         true,
         fade_in_ms,
+        0,
     )
     .await?;
     let dur = source.duration_ms();
@@ -422,6 +446,7 @@ pub async fn play_from_source_with_autoplay(
         false,
         auto_play,
         0,
+        0,
     )
     .await?;
     Ok(())
@@ -437,6 +462,7 @@ async fn play_from_source_inner(
     need_loudness: bool,
     auto_play: bool,
     fade_in_ms: u16,
+    expected_duration_ms: u64,
 ) -> Result<(Option<f32>, u64), String> {
     match source {
         ActiveStreamSource::Progressive { bytes, .. } => {
@@ -452,6 +478,7 @@ async fn play_from_source_inner(
                 return Ok((None, 0));
             }
             let dur = source_stream.duration_ms();
+            check_duration(expected_duration_ms, dur)?;
             // Start playback first; run BS.1770 loudness analysis after audio begins.
             engine
                 .start_with_decoded_fade(
