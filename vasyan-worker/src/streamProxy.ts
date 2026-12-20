@@ -327,28 +327,79 @@ export async function resolveSoundCloudDirectUrl(
   }
 }
 
+function splitArtistCandidates(raw: string): string[] {
+  const out: string[] = [];
+  const full = normalizeSearchText(raw);
+  if (full) out.push(full);
+  for (const part of raw.split(/\s*(?:,|;|\/|&|\bfeat\.?\b|\bft\.?\b|\bwith\b)\s*/i)) {
+    const norm = normalizeSearchText(part);
+    if (norm && !out.includes(norm)) out.push(norm);
+  }
+  return out;
+}
+
+function stripBenignTitleTags(title: string): string {
+  return title
+    .replace(
+      /\s*(?:\(|\[)\s*(?:official\s+(?:audio|video|music\s+video|lyric\s+video|visualizer)|audio|lyrics?|lyric\s+video|visualizer|hq|explicit|clean|prod\.?\s+[^)\]]*)\s*(?:\)|\])\s*/gi,
+      " ",
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function matchesSoundCloudTitle(
   title: string,
   expectedTitle: string,
   expectedArtists: Set<string>,
-): boolean {
-  const withoutAudioLabel = title.replace(/\s*(?:\(official audio\)|\[official audio\])\s*$/i, "");
-  return [title, withoutAudioLabel].map(normalizeSearchText).some((candidate) =>
-    candidate === expectedTitle
-    || [...expectedArtists].some((artist) => candidate === `${artist} ${expectedTitle}`),
-  );
+): { matched: boolean; hasExplicitArtistInTitle: boolean } {
+  const stripped = stripBenignTitleTags(title);
+  const candidates = [...new Set([title, stripped].map(normalizeSearchText).filter(Boolean))];
+  for (const candidate of candidates) {
+    if (candidate === expectedTitle) {
+      return { matched: true, hasExplicitArtistInTitle: false };
+    }
+    for (const artist of expectedArtists) {
+      if (candidate === `${artist} ${expectedTitle}` || candidate === `${expectedTitle} ${artist}`) {
+        return { matched: true, hasExplicitArtistInTitle: true };
+      }
+    }
+  }
+  return { matched: false, hasExplicitArtistInTitle: false };
+}
+
+async function fetchSoundCloudSearchCollection(
+  searchQuery: string,
+  clientId: string,
+  diag: string[],
+): Promise<ScSearchTrack[]> {
+  const searchUrl =
+    `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(searchQuery)}` +
+    `&client_id=${encodeURIComponent(clientId)}&limit=25`;
+  const searchRes = await fetch(searchUrl, {
+    headers: { "User-Agent": BROWSER_UA, Accept: "application/json" },
+    signal: AbortSignal.timeout(SC_API_TIMEOUT_MS),
+  });
+  if (!searchRes.ok) {
+    diag.push(`sc:search-http=${searchRes.status}`);
+    return [];
+  }
+  const data = (await searchRes.json()) as { collection?: ScSearchTrack[] };
+  return data.collection ?? [];
 }
 
 async function resolveSoundCloudOnEdge(query: StreamQuery, diag: string[]): Promise<CachedStream | null> {
   const expectedTitle = normalizeSearchText(query.title);
-  const expectedArtists = new Set(
-    [query.primaryArtist, query.artist].map(normalizeSearchText).filter(Boolean),
-  );
+  const expectedArtists = new Set<string>();
+  for (const raw of [query.primaryArtist, query.artist]) {
+    for (const a of splitArtistCandidates(raw)) {
+      expectedArtists.add(a);
+    }
+  }
   if (!expectedTitle || expectedArtists.size === 0 || !query.durationMs) {
     diag.push("sc:missing-recording-metadata");
     return null;
   }
-  const search = [query.artist || query.primaryArtist, query.title].join(" ");
   const clientId = await getSoundCloudClientId();
   if (!clientId) {
     diag.push("sc:no-client-id");
@@ -356,34 +407,51 @@ async function resolveSoundCloudOnEdge(query: StreamQuery, diag: string[]): Prom
   }
 
   try {
-    const searchUrl =
-      `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(search)}` +
-      `&client_id=${encodeURIComponent(clientId)}&limit=25`;
-    const searchRes = await fetch(searchUrl, {
-      headers: { "User-Agent": BROWSER_UA, Accept: "application/json" },
-      signal: AbortSignal.timeout(SC_API_TIMEOUT_MS),
-    });
-    if (!searchRes.ok) {
-      diag.push(`sc:search-http=${searchRes.status}`);
-      return null;
+    const primaryQuery = [query.artist || query.primaryArtist, query.title].join(" ").trim();
+    const collection = await fetchSoundCloudSearchCollection(primaryQuery, clientId, diag);
+    const seenIds = new Set<number>();
+    const allTracks: ScSearchTrack[] = [];
+    for (const item of collection) {
+      if (typeof item.id === "number" && !seenIds.has(item.id)) {
+        seenIds.add(item.id);
+        allTracks.push(item);
+      }
     }
 
-    const data = (await searchRes.json()) as {
-      collection?: ScSearchTrack[];
-    };
+    const rankMatches = (items: ScSearchTrack[]) =>
+      items.flatMap((item) => {
+        const titleMatch = matchesSoundCloudTitle(item.title ?? "", expectedTitle, expectedArtists);
+        if (!titleMatch.matched) return [];
+        const duration = soundCloudDurationMs(item);
+        const diff = Math.abs(duration - query.durationMs);
+        if (!duration || diff > MAX_RECORDING_DURATION_DIFF_MS) return [];
+        const uploader = expectedArtists.has(normalizeSearchText(item.user?.username ?? ""));
+        const publisher = expectedArtists.has(normalizeSearchText(item.publisher_metadata?.artist ?? ""));
+        // Allow mirror/fan uploads ONLY when the title explicitly pairs both artist and track title.
+        const explicitPair = titleMatch.hasExplicitArtistInTitle;
+        if (!uploader && !publisher && !explicitPair) return [];
+        // Priority: publisher metadata / verified artist > matching uploader > explicit "Artist - Title" mirror.
+        const provenance = (uploader || publisher)
+          ? 1 + Number(uploader && !!item.user?.verified) + Number(publisher)
+          : 0;
+        return [{ item, diff, provenance }];
+      }).sort((a, b) => b.provenance - a.provenance || a.diff - b.diff);
 
-    const matches = (data.collection ?? []).flatMap((item) => {
-      if (!matchesSoundCloudTitle(item.title ?? "", expectedTitle, expectedArtists)) return [];
-      const duration = soundCloudDurationMs(item);
-      const diff = Math.abs(duration - query.durationMs);
-      if (!duration || diff > MAX_RECORDING_DURATION_DIFF_MS) return [];
-      const uploader = expectedArtists.has(normalizeSearchText(item.user?.username ?? ""));
-      const publisher = expectedArtists.has(normalizeSearchText(item.publisher_metadata?.artist ?? ""));
-      if (!uploader && !publisher) return [];
-      // Publisher data and verified artist accounts provide stronger evidence than a username alone.
-      const provenance = Number(uploader && !!item.user?.verified) + Number(publisher);
-      return [{ item, diff, provenance }];
-    }).sort((a, b) => b.provenance - a.provenance || a.diff - b.diff);
+    let matches = rankMatches(allTracks);
+
+    // For featured tracks ("A, B, C Title"), retry once with just the primary artist if nothing matched.
+    const leadArtist = query.primaryArtist || splitArtistCandidates(query.artist)[1] || "";
+    const simplifiedQuery = [leadArtist, query.title].join(" ").trim();
+    if (matches.length === 0 && leadArtist && simplifiedQuery.toLowerCase() !== primaryQuery.toLowerCase()) {
+      const extra = await fetchSoundCloudSearchCollection(simplifiedQuery, clientId, diag);
+      for (const item of extra) {
+        if (typeof item.id === "number" && !seenIds.has(item.id)) {
+          seenIds.add(item.id);
+          allTracks.push(item);
+        }
+      }
+      matches = rankMatches(allTracks);
+    }
 
     for (const { item } of matches) {
       if (!isSoundCloudTrackPlayable(item)) continue;
