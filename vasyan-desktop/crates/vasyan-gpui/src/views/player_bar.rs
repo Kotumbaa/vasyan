@@ -204,6 +204,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 } else {
                                     IconButtonVariant::Ghost
                                 })
+                                .active_border(app.is_shuffled)
                                 .indicator_dot(app.is_shuffled)
                                 .render(
                                     app,
@@ -304,6 +305,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             } else {
                                 IconButtonVariant::Ghost
                             })
+                            .active_border(app.repeat_mode != RepeatMode::Off)
                             .indicator_dot(app.repeat_mode != RepeatMode::Off)
                             .render(
                                 app,
@@ -386,6 +388,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         } else {
                             IconButtonVariant::Ghost
                         })
+                        .active_border(app.now_playing_open)
                         .indicator_dot(app.now_playing_open)
                         .render(
                             app,
@@ -404,6 +407,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         } else {
                             IconButtonVariant::Ghost
                         })
+                        .active_border(app.queue_open)
                         .indicator_dot(app.queue_open)
                         .render(
                             app,
@@ -422,6 +426,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         } else {
                             IconButtonVariant::Ghost
                         })
+                        .active_border(app.mini_player_mode)
                         .render(
                             app,
                             cx,

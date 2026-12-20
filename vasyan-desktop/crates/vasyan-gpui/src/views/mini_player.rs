@@ -115,9 +115,11 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .child(
                                     IconButton::new("mini-expand-btn", icons::EXPAND)
-                                        .size(26.0)
+                                        .size(28.0)
                                         .icon_size(14.0)
-                                        .variant(IconButtonVariant::Subtle)
+                                        .variant(IconButtonVariant::Tinted)
+                                        .active_border(true)
+                                        .icon_color(theme::text_primary())
                                         .render(
                                             app,
                                             cx,
@@ -128,9 +130,11 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 )
                                 .child(
                                     IconButton::new("mini-close-btn", icons::WIN_CLOSE)
-                                        .size(26.0)
+                                        .size(28.0)
                                         .icon_size(14.0)
-                                        .variant(IconButtonVariant::Ghost)
+                                        .variant(IconButtonVariant::Tinted)
+                                        .active_border(true)
+                                        .icon_color(theme::text_primary())
                                         .render(
                                             app,
                                             cx,
@@ -218,8 +222,14 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                                 icons::HEART_LINE
                                             },
                                         )
-                                        .size(30.0)
+                                        .size(32.0)
                                         .icon_size(15.0)
+                                        .variant(if is_liked {
+                                            IconButtonVariant::Tinted
+                                        } else {
+                                            IconButtonVariant::Subtle
+                                        })
+                                        .active_border(is_liked)
                                         .icon_color(if is_liked {
                                             accent
                                         } else if like_h > 0.3 {
@@ -254,8 +264,11 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 .gap_1()
                                 .child(
                                     IconButton::new("mini-prev", icons::PREV)
-                                        .size(32.0)
+                                        .size(34.0)
                                         .icon_size(16.0)
+                                        .variant(IconButtonVariant::Tinted)
+                                        .active_border(true)
+                                        .icon_color(theme::text_primary())
                                         .render(
                                             app,
                                             cx,
@@ -304,8 +317,11 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 })
                                 .child(
                                     IconButton::new("mini-next", icons::NEXT)
-                                        .size(32.0)
+                                        .size(34.0)
                                         .icon_size(16.0)
+                                        .variant(IconButtonVariant::Tinted)
+                                        .active_border(true)
+                                        .icon_color(theme::text_primary())
                                         .render(
                                             app,
                                             cx,

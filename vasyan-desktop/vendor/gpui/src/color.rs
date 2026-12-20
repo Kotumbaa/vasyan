@@ -791,32 +791,32 @@ pub struct LiquidGlassParams {
 impl Default for LiquidGlassParams {
     fn default() -> Self {
         Self {
-            bezel_px: 22.0,
-            refract_px: 11.0,
-            dispersion: 0.18,
-            sharp_mix: 0.56,
-            falloff: 2.0,
-            vibrancy: 1.28,
-            tint_fade: 0.38,
-            rim_glow: 0.16,
-            rim_width_px: 2.0,
-            noise: 0.014,
+            bezel_px: 33.8,
+            refract_px: 7.9,
+            dispersion: 0.374,
+            sharp_mix: 0.47,
+            falloff: 1.60,
+            vibrancy: 1.52,
+            tint_fade: 0.52,
+            rim_glow: 0.050,
+            rim_width_px: 0.5,
+            noise: 0.0017,
         }
     }
 }
 
 static LIQUID_GLASS_PARAMS: parking_lot::Mutex<LiquidGlassParams> =
     parking_lot::Mutex::new(LiquidGlassParams {
-        bezel_px: 22.0,
-        refract_px: 11.0,
-        dispersion: 0.18,
-        sharp_mix: 0.56,
-        falloff: 2.0,
-        vibrancy: 1.28,
-        tint_fade: 0.38,
-        rim_glow: 0.16,
-        rim_width_px: 2.0,
-        noise: 0.014,
+        bezel_px: 33.8,
+        refract_px: 7.9,
+        dispersion: 0.374,
+        sharp_mix: 0.47,
+        falloff: 1.60,
+        vibrancy: 1.52,
+        tint_fade: 0.52,
+        rim_glow: 0.050,
+        rim_width_px: 0.5,
+        noise: 0.0017,
     });
 
 /// Updates the live Liquid Glass shader parameters for subsequent rendered frames.
