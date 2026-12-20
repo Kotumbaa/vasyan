@@ -159,8 +159,24 @@ pub struct LinerApi {
 }
 
 impl LinerApi {
+    pub fn resolve_default_base_url() -> String {
+        if let Ok(raw) = std::env::var("VASYAN_API_BASE_URL") {
+            let trimmed = raw.trim().trim_end_matches('/');
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        if let Some(raw) = option_env!("VASYAN_API_BASE_URL") {
+            let trimmed = raw.trim().trim_end_matches('/');
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        DEFAULT_API_BASE_URL.to_string()
+    }
+
     pub fn new(initial_session: Option<AuthSession>) -> Self {
-        Self::with_base_url(DEFAULT_API_BASE_URL.to_string(), initial_session)
+        Self::with_base_url(Self::resolve_default_base_url(), initial_session)
     }
 
     pub fn with_base_url(base_url: String, initial_session: Option<AuthSession>) -> Self {
