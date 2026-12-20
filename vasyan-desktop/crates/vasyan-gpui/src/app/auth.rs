@@ -22,6 +22,10 @@ pub(super) fn settings_writer() -> tokio::sync::watch::Sender<Option<AppSettings
 impl VasyanApp {
     pub(crate) fn save_settings(&self) {
         let settings = AppSettings {
+            #[cfg(windows)]
+            update_channel: self.updates.channel,
+            #[cfg(windows)]
+            dismissed_version: self.updates.dismissed_version.clone(),
             volume: self.volume,
             wave_vibe: self.wave_vibe.clone(),
             wave_exploration: self.wave_exploration,

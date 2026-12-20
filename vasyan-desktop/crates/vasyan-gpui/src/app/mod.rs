@@ -7,6 +7,8 @@ pub mod navigation;
 mod playback;
 mod queue;
 mod search;
+#[cfg(windows)]
+pub(crate) mod updates;
 
 use crate::input::SimpleInput;
 use crate::motion::{self, HoverMap, Spring1D};
@@ -105,6 +107,8 @@ pub struct DetailPageEntry {
 }
 
 pub struct VasyanApp {
+    #[cfg(windows)]
+    pub(crate) updates: updates::Updates,
     pub api: LinerApi,
     settings_writer: tokio::sync::watch::Sender<Option<storage::AppSettings>>,
     account_generation: u64,
@@ -359,6 +363,8 @@ impl VasyanApp {
         let initial_nonzero_vol = if initial_vol > 0.02 { initial_vol } else { 0.5 };
 
         let mut app = Self {
+            #[cfg(windows)]
+            updates: updates::Updates::new(&settings),
             api,
             audio,
             focus_handle,
@@ -575,6 +581,10 @@ impl VasyanApp {
     }
 
     fn has_active_animations(&self) -> bool {
+        #[cfg(windows)]
+        if self.updates.spring.is_active() {
+            return true;
+        }
         let d_acc = (self.accent_rgb[0] - self.target_accent_rgb[0]).abs()
             + (self.accent_rgb[1] - self.target_accent_rgb[1]).abs()
             + (self.accent_rgb[2] - self.target_accent_rgb[2]).abs();
@@ -658,6 +668,10 @@ impl VasyanApp {
         }
 
         // Critically damped overlay springs
+        #[cfg(windows)]
+        if self.updates.spring.is_active() {
+            self.updates.spring.step(dt, self.reduced_motion);
+        }
         if self.queue_spring.is_active() {
             self.queue_spring.step(dt, self.reduced_motion);
         }
@@ -919,8 +933,16 @@ impl Render for VasyanApp {
             }
         }
 
+        #[cfg(windows)]
+        let update_panel = crate::views::updates::panel(self, window, cx);
+        #[cfg(not(windows))]
+        let update_panel: Option<AnyElement> = None;
         if !self.logged_in {
-            return login::render(self, window, cx);
+            let login = login::render(self, window, cx);
+            return match update_panel {
+                Some(panel) => div().size_full().relative().child(login).child(panel).into_any_element(),
+                None => login,
+            };
         }
 
         let viewport_size = window.viewport_size();
@@ -1142,6 +1164,7 @@ impl Render for VasyanApp {
                             ),
                     ),
             )
+            .children(update_panel)
             .when_some(self.context_menu.as_ref(), |el, menu| {
                 el.child(context_menu::render(self, menu, window, cx))
             })

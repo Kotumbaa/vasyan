@@ -11,6 +11,10 @@ use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let (cache_count, cache_bytes) = app.cache_stats;
     let cache_mb = cache_bytes as f64 / (1024.0 * 1024.0);
+    #[cfg(windows)]
+    let update_card = Some(super::updates::settings(app, cx));
+    #[cfg(not(windows))]
+    let update_card: Option<AnyElement> = None;
 
     smooth_scroll_container(
         "settings-scroll",
@@ -38,6 +42,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .text_color(theme::text_primary())
                         .child("Настройки"),
                 )
+                .children(update_card)
                 .child(render_liquid_glass_tuner_card(app, cx))
                 .child(
                     GlassSurface::settings_card(16.0).w_full().render(

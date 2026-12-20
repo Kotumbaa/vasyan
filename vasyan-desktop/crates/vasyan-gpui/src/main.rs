@@ -76,7 +76,10 @@ fn main() {
         };
 
         cx.open_window(options, |window, cx| {
-            cx.new(|cx| app::VasyanApp::new(window, cx))
+            let view = cx.new(|cx| app::VasyanApp::new(window, cx));
+            #[cfg(windows)]
+            view.update(cx, |app, cx| app.check_updates(false, cx));
+            view
         })
         .expect("failed to open vasyan-gpui window");
 

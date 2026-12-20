@@ -41,6 +41,12 @@ fn default_smooth_transition() -> bool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
+    #[cfg(windows)]
+    #[serde(default)]
+    pub update_channel: crate::updater::UpdateChannel,
+    #[cfg(windows)]
+    #[serde(default)]
+    pub dismissed_version: Option<String>,
     #[serde(default = "default_volume")]
     pub volume: f32,
     #[serde(default = "default_vibe")]
@@ -58,6 +64,10 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            #[cfg(windows)]
+            update_channel: Default::default(),
+            #[cfg(windows)]
+            dismissed_version: None,
             volume: default_volume(),
             wave_vibe: default_vibe(),
             wave_exploration: 0.5,

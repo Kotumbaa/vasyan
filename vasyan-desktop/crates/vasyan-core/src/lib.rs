@@ -10,4 +10,6 @@ pub mod models;
 pub mod playback_core;
 pub mod storage;
 pub mod stream_resolver;
+#[cfg(windows)]
+pub mod updater;
 pub mod youtube_auth;

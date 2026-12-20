@@ -23,3 +23,5 @@ pub mod sidebar;
 pub mod slider;
 pub mod surface;
 pub mod titlebar;
+#[cfg(windows)]
+pub mod updates;
