@@ -383,7 +383,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
         // Right: lyrics, queue, mini-player, volume
         .child(
             div()
-                .w(px(276.0))
+                .w(px(300.0))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -464,7 +464,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                     icons::VOLUME
                                 },
                             )
-                            .size(30.0)
+                            .size(34.0)
                             .icon_size(17.0)
                             .variant(IconButtonVariant::Subtle)
                             .active_border(true)

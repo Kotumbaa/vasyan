@@ -171,6 +171,7 @@ impl IconButton {
             .id(self.id)
             .w(px(self.size))
             .h(px(self.size))
+            .flex_none()
             .rounded_full()
             .relative()
             .cursor_pointer()
