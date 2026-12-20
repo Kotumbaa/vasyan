@@ -7,12 +7,15 @@ import {
   readOptionalString,
 } from "./http";
 import type { Cover, RequestContext, SearchResult, SubRouterHandler } from "./types";
+import { normalizeSearchText } from "./recordings";
 
 interface CachedStream {
   url: string;
   mimeType: string;
   userAgent: string;
-  source: "youtube" | "soundcloud";
+  source: "soundcloud";
+  recordingId: string;
+  durationMs: number;
   isHls: boolean;
   expiresAtMs: number;
 }
@@ -24,14 +27,13 @@ const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const SC_API_TIMEOUT_MS = 10_000;
 const SC_STREAM_TIMEOUT_MS = 15_000;
+const MAX_RECORDING_DURATION_DIFF_MS = 5_000;
 
-function buildStreamCacheKey(
-  scTrackId: string | null,
-  videoId: string | null,
-  artist: string,
-  title: string,
-): string {
-  return `${scTrackId ? `sc:${scTrackId}` : (videoId ?? "")}|${artist}|${title}`.toLowerCase();
+function buildStreamCacheKey(query: StreamQuery): string {
+  if (query.scTrackId) return `sc:${query.scTrackId}`;
+  return JSON.stringify([
+    query.rawVideoId, query.title, query.artist, query.primaryArtist, query.durationMs,
+  ]);
 }
 
 function normalizeVideoId(raw: string): string | null {
@@ -117,51 +119,6 @@ function isPlayableTranscoding(t: ScTranscoding): boolean {
   return false;
 }
 
-const UNWANTED_VARIANT_TOKENS = [
-  "slowed",
-  "reverb",
-  "nightcore",
-  "sped up",
-  "speed up",
-  "remix",
-  "cover",
-  "karaoke",
-  "8d",
-  "mashup",
-  "instrumental",
-  "live",
-  "bass boosted",
-  "bootleg",
-  "pitched",
-];
-
-function matchesVariantToken(text: string, token: string): boolean {
-  const norm = text
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  const normToken = token
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  return normToken.length > 0 && ` ${norm} `.includes(` ${normToken} `);
-}
-
-function normalizeForCompare(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function tokenizeNormalized(text: string): string[] {
-  const norm = normalizeForCompare(text);
-  return norm ? norm.split(" ") : [];
-}
-
 interface ScSearchTrack {
   id?: number;
   kind?: string;
@@ -174,9 +131,16 @@ interface ScSearchTrack {
   user?: {
     id?: number;
     username?: string;
+    verified?: boolean;
     avatar_url?: string | null;
   };
+  publisher_metadata?: { artist?: string };
   media?: { transcodings?: ScTranscoding[] };
+}
+
+function soundCloudDurationMs(item: ScSearchTrack): number {
+  const duration = item.full_duration || item.duration || 0;
+  return Number.isFinite(duration) && duration > 0 ? Math.round(duration) : 0;
 }
 
 function upgradeSoundCloudArtwork(url: string | null | undefined): Cover | null {
@@ -213,7 +177,7 @@ function mapSoundCloudTrackToSearchResult(item: ScSearchTrack): SearchResult | n
     typeof item.user?.id === "number" && Number.isFinite(item.user.id)
       ? `sc:user:${item.user.id}`
       : "unknown";
-  const durationMs = Math.max(0, Math.round(item.full_duration ?? item.duration ?? 0));
+  const durationMs = soundCloudDurationMs(item);
   const cover =
     upgradeSoundCloudArtwork(item.artwork_url) ??
     upgradeSoundCloudArtwork(item.user?.avatar_url);
@@ -363,100 +327,28 @@ export async function resolveSoundCloudDirectUrl(
   }
 }
 
-function scoreSoundCloudCandidate(
-  item: ScSearchTrack,
+function matchesSoundCloudTitle(
+  title: string,
   expectedTitle: string,
-  expectedArtist: string,
-  expectedDurationMs: number,
-): number {
-  const scTitle = (item.title ?? "").toLowerCase();
-  const scAuthor = (item.user?.username ?? "").toLowerCase();
-  const normScTitle = normalizeForCompare(scTitle);
-  const normScAuthor = normalizeForCompare(scAuthor);
-  const normExpectedTitle = normalizeForCompare(expectedTitle);
-  const normExpectedArtist = normalizeForCompare(expectedArtist);
-  const expectedCombined = `${expectedTitle} ${expectedArtist}`.toLowerCase();
-  let score = 0;
-
-  for (const variant of UNWANTED_VARIANT_TOKENS) {
-    if (matchesVariantToken(scTitle, variant) && !matchesVariantToken(expectedCombined, variant)) {
-      score -= 100;
-    }
-  }
-
-  // Strong bonus for exact title match (prevents "Track 1" / "Track 6" beating "Track 7 n").
-  if (normExpectedTitle && normScTitle === normExpectedTitle) {
-    score += 45;
-  } else if (normExpectedTitle && normScTitle === `${normExpectedArtist} ${normExpectedTitle}`.trim()) {
-    score += 40;
-  }
-
-  const titleTokens = tokenizeNormalized(expectedTitle);
-  const scTitleTokens = new Set(tokenizeNormalized(scTitle));
-  const scCombinedTokens = new Set(tokenizeNormalized(`${scTitle} ${scAuthor}`));
-  if (titleTokens.length > 0) {
-    let matched = 0;
-    let missingDistinguisher = 0;
-    for (const token of titleTokens) {
-      if (scTitleTokens.has(token)) {
-        matched++;
-      } else if (token.length >= 2 && scTitle.includes(token)) {
-        matched += 0.5;
-      } else if (token.length === 1 || /^\d+$/.test(token)) {
-        missingDistinguisher++;
-      }
-    }
-    score += Math.round((matched / titleTokens.length) * 35);
-    score -= missingDistinguisher * 22;
-    if (matched === 0) score -= 30;
-  }
-
-  if (normExpectedArtist && normScAuthor === normExpectedArtist) {
-    score += 20;
-  }
-  const artistTokens = tokenizeNormalized(expectedArtist);
-  if (artistTokens.length > 0) {
-    let matched = 0;
-    for (const token of artistTokens) {
-      if (scCombinedTokens.has(token) || (token.length >= 2 && `${scTitle} ${scAuthor}`.includes(token))) {
-        matched++;
-      }
-    }
-    score += Math.round((matched / artistTokens.length) * 20);
-    if (matched === 0) score -= 15;
-  }
-
-  const scDuration = item.full_duration ?? item.duration ?? 0;
-  if (expectedDurationMs > 0 && scDuration > 0) {
-    const diff = Math.abs(scDuration - expectedDurationMs);
-    if (diff <= 3_000) {
-      score += 35;
-    } else if (diff <= 8_000) {
-      score += 25;
-    } else if (diff <= 15_000) {
-      score += 15;
-    } else if (diff <= 30_000) {
-      score += 5;
-    } else if (diff > 45_000) {
-      score -= 45;
-    }
-  }
-
-  return score;
+  expectedArtists: Set<string>,
+): boolean {
+  const withoutAudioLabel = title.replace(/\s*(?:\(official audio\)|\[official audio\])\s*$/i, "");
+  return [title, withoutAudioLabel].map(normalizeSearchText).some((candidate) =>
+    candidate === expectedTitle
+    || [...expectedArtists].some((artist) => candidate === `${artist} ${expectedTitle}`),
+  );
 }
 
-async function resolveSoundCloudOnEdge(
-  query: string,
-  diag: string[],
-  expectedTitle = "",
-  expectedArtist = "",
-  expectedDurationMs = 0,
-): Promise<CachedStream | null> {
-  const cleanQuery = query.trim();
-  if (!cleanQuery) {
-    diag.push("sc:empty-query");
+async function resolveSoundCloudOnEdge(query: StreamQuery, diag: string[]): Promise<CachedStream | null> {
+  const expectedTitle = normalizeSearchText(query.title);
+  const expectedArtists = new Set(
+    [query.primaryArtist, query.artist].map(normalizeSearchText).filter(Boolean),
+  );
+  if (!expectedTitle || expectedArtists.size === 0 || !query.durationMs) {
+    diag.push("sc:missing-recording-metadata");
     return null;
   }
+  const search = [query.artist || query.primaryArtist, query.title].join(" ");
   const clientId = await getSoundCloudClientId();
   if (!clientId) {
     diag.push("sc:no-client-id");
@@ -465,7 +357,7 @@ async function resolveSoundCloudOnEdge(
 
   try {
     const searchUrl =
-      `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(cleanQuery)}` +
+      `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(search)}` +
       `&client_id=${encodeURIComponent(clientId)}&limit=25`;
     const searchRes = await fetch(searchUrl, {
       headers: { "User-Agent": BROWSER_UA, Accept: "application/json" },
@@ -480,43 +372,25 @@ async function resolveSoundCloudOnEdge(
       collection?: ScSearchTrack[];
     };
 
-    const tracks = data.collection ?? [];
-    if (tracks.length === 0) {
-      diag.push("sc:0-results");
-      return null;
-    }
+    const matches = (data.collection ?? []).flatMap((item) => {
+      if (!matchesSoundCloudTitle(item.title ?? "", expectedTitle, expectedArtists)) return [];
+      const duration = soundCloudDurationMs(item);
+      const diff = Math.abs(duration - query.durationMs);
+      if (!duration || diff > MAX_RECORDING_DURATION_DIFF_MS) return [];
+      const uploader = expectedArtists.has(normalizeSearchText(item.user?.username ?? ""));
+      const publisher = expectedArtists.has(normalizeSearchText(item.publisher_metadata?.artist ?? ""));
+      if (!uploader && !publisher) return [];
+      // Publisher data and verified artist accounts provide stronger evidence than a username alone.
+      const provenance = Number(uploader && !!item.user?.verified) + Number(publisher);
+      return [{ item, diff, provenance }];
+    }).sort((a, b) => b.provenance - a.provenance || a.diff - b.diff);
 
-    const playableTracks = tracks
-      .filter((item) => {
-        if (item.policy === "BLOCK" || item.policy === "SNIP") return false;
-        if (item.streamable === false) return false;
-        if (
-          item.duration &&
-          item.full_duration &&
-          item.duration < item.full_duration - 5_000
-        ) {
-          return false;
-        }
-        return true;
-      })
-      .map((item, idx) => ({
-        item,
-        score: scoreSoundCloudCandidate(
-          item,
-          expectedTitle || cleanQuery,
-          expectedArtist,
-          expectedDurationMs,
-        ),
-        idx,
-      }))
-      .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx))
-      .map((entry) => entry.item);
-
-    for (const item of playableTracks) {
-      const resolved = await resolvePlayableTranscodings(item.media?.transcodings, clientId);
+    for (const { item } of matches) {
+      if (!isSoundCloudTrackPlayable(item)) continue;
+      const resolved = await resolvePlayableTranscodings(item, clientId).catch(() => null);
       if (resolved) return resolved;
     }
-    diag.push(`sc:no-playable-in-${tracks.length}`);
+    diag.push(matches.length ? "sc:matching-recording-unavailable" : "sc:no-matching-recording");
   } catch (e) {
     diag.push(`sc:err=${e instanceof Error ? e.message : String(e)}`);
     return null;
@@ -525,10 +399,11 @@ async function resolveSoundCloudOnEdge(
 }
 
 async function resolvePlayableTranscodings(
-  transcodings: ScTranscoding[] | undefined,
+  item: ScSearchTrack,
   clientId: string,
 ): Promise<CachedStream | null> {
-  const candidates = (transcodings ?? [])
+  if (typeof item.id !== "number" || !Number.isSafeInteger(item.id) || item.id <= 0) return null;
+  const candidates = (item.media?.transcodings ?? [])
     .filter(isPlayableTranscoding)
     .sort((a, b) => rankTranscoding(a) - rankTranscoding(b));
 
@@ -556,6 +431,8 @@ async function resolvePlayableTranscodings(
       mimeType,
       userAgent: BROWSER_UA,
       source: "soundcloud",
+      recordingId: `sc:${item.id}`,
+      durationMs: soundCloudDurationMs(item),
       isHls,
       expiresAtMs: Date.now() + 15 * 60 * 1000,
     };
@@ -563,14 +440,18 @@ async function resolvePlayableTranscodings(
   return null;
 }
 
+type StreamQuery = ReturnType<typeof parseStreamQueryParams>;
+
 function parseStreamQueryParams(url: URL) {
   const rawVideoId = url.searchParams.get("videoId") ?? "";
   const title = url.searchParams.get("title") ?? "";
   const artist = url.searchParams.get("artist") ?? "";
-  const durationMs = Math.max(0, Number(url.searchParams.get("durationMs") ?? "0") || 0);
+  const primaryArtist = url.searchParams.get("primaryArtist") ?? "";
+  const duration = Number(url.searchParams.get("durationMs"));
+  const durationMs = Number.isSafeInteger(duration) && duration > 0 ? duration : 0;
   const scTrackId = normalizeSoundCloudTrackId(rawVideoId);
   const videoId = normalizeVideoId(rawVideoId);
-  return { rawVideoId, title, artist, durationMs, scTrackId, videoId };
+  return { rawVideoId, title, artist, primaryArtist, durationMs, scTrackId, videoId };
 }
 
 async function resolveSoundCloudTrackById(
@@ -594,13 +475,11 @@ async function resolveSoundCloudTrackById(
       diag.push(`sc:track-http=${res.status}`);
       return null;
     }
-    const item = (await res.json()) as {
-      policy?: string;
-      streamable?: boolean;
-      media?: { transcodings?: ScTranscoding[] };
-    };
-    const resolved = await resolvePlayableTranscodings(item.media?.transcodings, clientId);
-    if (resolved) return resolved;
+    const item = (await res.json()) as ScSearchTrack;
+    if (String(item.id) === scTrackId && isSoundCloudTrackPlayable(item)) {
+      const resolved = await resolvePlayableTranscodings(item, clientId);
+      if (resolved) return resolved;
+    }
     diag.push("sc:id-no-playable");
   } catch (e) {
     diag.push(`sc:id-err=${e instanceof Error ? e.message : String(e)}`);
@@ -609,39 +488,35 @@ async function resolveSoundCloudTrackById(
 }
 
 async function resolveStreamForRelay(
-  rawId: string,
-  title: string,
-  artist: string,
+  query: StreamQuery,
   diag: string[],
-  durationMs = 0,
 ): Promise<CachedStream | null> {
-  const scTrackId = normalizeSoundCloudTrackId(rawId);
-  const videoId = normalizeVideoId(rawId);
-  const cacheKey = buildStreamCacheKey(scTrackId, videoId, artist, title);
+  const cacheKey = buildStreamCacheKey(query);
   const cached = STREAM_CACHE.get(cacheKey);
   if (cached && cached.expiresAtMs > Date.now()) {
     return cached;
   }
 
-  let resolved: CachedStream | null = null;
-  if (scTrackId) {
-    resolved = await resolveSoundCloudTrackById(scTrackId, diag);
-    // For explicit SoundCloud track IDs (`sc:<id>`), never silently substitute a different upload.
-  } else {
-    const query = [artist, title].filter(Boolean).join(" ").trim();
-    if (query) {
-      resolved = await resolveSoundCloudOnEdge(query, diag, title, artist, durationMs);
-    }
-  }
+  const resolved = query.scTrackId
+    ? await resolveSoundCloudTrackById(query.scTrackId, diag)
+    : await resolveSoundCloudOnEdge(query, diag);
 
   if (resolved) {
-    if (STREAM_CACHE.size > 250) {
+    // Both the resolver and the pinned playback URL can reuse the same upstream stream.
+    STREAM_CACHE.set(cacheKey, resolved);
+    STREAM_CACHE.set(resolved.recordingId, resolved);
+    while (STREAM_CACHE.size > 250) {
       const firstKey = STREAM_CACHE.keys().next().value;
       if (firstKey) STREAM_CACHE.delete(firstKey);
     }
-    STREAM_CACHE.set(cacheKey, resolved);
   }
   return resolved;
+}
+
+function invalidateStream(stream: CachedStream): void {
+  for (const [key, value] of STREAM_CACHE) {
+    if (value.recordingId === stream.recordingId) STREAM_CACHE.delete(key);
+  }
 }
 
 function rewriteHlsPlaylist(playlistText: string, workerOrigin: string): string {
@@ -732,8 +607,8 @@ export const handleStreamProxyRequest: SubRouterHandler = async (
 
   // 2. Metadata resolution endpoint: tells Android whether relay stream is HLS or progressive
   if (method === "GET" && path === "/v1/stream/resolve") {
-    const { rawVideoId, title, artist, durationMs, scTrackId, videoId } =
-      parseStreamQueryParams(ctx.url);
+    const query = parseStreamQueryParams(ctx.url);
+    const { rawVideoId, title, scTrackId, videoId } = query;
 
     if (!videoId && !scTrackId && !title.trim()) {
       return errorResponse(400, "Missing videoId or title.", ctx.requestId, "BAD_REQUEST");
@@ -742,7 +617,7 @@ export const handleStreamProxyRequest: SubRouterHandler = async (
     const diag: string[] = [];
     const loudnessKey = scTrackId ? `sc:${scTrackId}` : (videoId ?? rawVideoId.trim());
     const [stream, loudnessRow] = await Promise.all([
-      resolveStreamForRelay(rawVideoId, title, artist, diag, durationMs),
+      resolveStreamForRelay(query, diag),
       loudnessKey
         ? ctx.env.DB.prepare(
             "SELECT loudness_db FROM track_loudness WHERE track_id = ? LIMIT 1",
@@ -762,12 +637,7 @@ export const handleStreamProxyRequest: SubRouterHandler = async (
     }
 
     const playPath = stream.isHls ? "/v1/stream/play.m3u8" : "/v1/stream/play";
-    const params = new URLSearchParams();
-    if (scTrackId) params.set("videoId", `sc:${scTrackId}`);
-    else if (videoId) params.set("videoId", videoId);
-    if (title) params.set("title", title);
-    if (artist) params.set("artist", artist);
-    if (durationMs > 0) params.set("durationMs", String(Math.round(durationMs)));
+    const params = new URLSearchParams({ videoId: stream.recordingId });
 
     const cachedLoudness =
       loudnessRow && typeof loudnessRow.loudness_db === "number" && Number.isFinite(loudnessRow.loudness_db)
@@ -780,6 +650,8 @@ export const handleStreamProxyRequest: SubRouterHandler = async (
         mimeType: stream.mimeType,
         source: stream.source,
         isHls: stream.isHls,
+        recordingId: stream.recordingId,
+        durationMs: stream.durationMs,
         ...(cachedLoudness !== undefined ? { loudnessDb: cachedLoudness } : {}),
       },
       ctx.requestId,
@@ -821,15 +693,15 @@ export const handleStreamProxyRequest: SubRouterHandler = async (
     (method === "GET" || method === "HEAD") &&
     (path === "/v1/stream/play" || path === "/v1/stream/play.m3u8")
   ) {
-    const { rawVideoId, title, artist, durationMs, scTrackId, videoId } =
-      parseStreamQueryParams(ctx.url);
+    const query = parseStreamQueryParams(ctx.url);
+    const { title, scTrackId, videoId } = query;
 
     if (!videoId && !scTrackId && !title.trim()) {
       return errorResponse(400, "Missing videoId or title.", ctx.requestId, "BAD_REQUEST");
     }
 
     const diag: string[] = [];
-    const stream = await resolveStreamForRelay(rawVideoId, title, artist, diag, durationMs);
+    const stream = await resolveStreamForRelay(query, diag);
     if (!stream) {
       return errorResponse(
         502,
@@ -847,11 +719,11 @@ export const handleStreamProxyRequest: SubRouterHandler = async (
           signal: AbortSignal.timeout(SC_API_TIMEOUT_MS),
         });
       } catch {
-        STREAM_CACHE.delete(buildStreamCacheKey(scTrackId, videoId, artist, title));
+        invalidateStream(stream);
         return errorResponse(502, "Upstream HLS playlist fetch failed.", ctx.requestId, "UPSTREAM_ERROR");
       }
       if (!m3u8Res.ok) {
-        STREAM_CACHE.delete(buildStreamCacheKey(scTrackId, videoId, artist, title));
+        invalidateStream(stream);
         return errorResponse(502, `HLS playlist HTTP ${m3u8Res.status}`, ctx.requestId, "UPSTREAM_ERROR");
       }
       const playlistText = await m3u8Res.text();
@@ -877,11 +749,11 @@ export const handleStreamProxyRequest: SubRouterHandler = async (
         signal: AbortSignal.timeout(SC_STREAM_TIMEOUT_MS),
       });
     } catch {
-      STREAM_CACHE.delete(buildStreamCacheKey(scTrackId, videoId, artist, title));
+      invalidateStream(stream);
       return errorResponse(502, "Upstream audio fetch failed.", ctx.requestId, "UPSTREAM_ERROR");
     }
     if (!upstreamRes.ok && upstreamRes.status !== 206) {
-      STREAM_CACHE.delete(buildStreamCacheKey(scTrackId, videoId, artist, title));
+      invalidateStream(stream);
       return errorResponse(
         502,
         `Upstream audio returned HTTP ${upstreamRes.status}.`,

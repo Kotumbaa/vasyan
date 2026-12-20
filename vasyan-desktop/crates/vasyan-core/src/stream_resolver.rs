@@ -2,7 +2,8 @@ use crate::api::LinerApi;
 use crate::innertube;
 use crate::logger;
 use crate::models::{ResolvedRelayStream, Track};
-use std::collections::VecDeque;
+use crate::recording::{check_duration, durations_match, normalize_name};
+use std::collections::{HashSet, VecDeque};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -46,8 +47,7 @@ struct CacheState {
     prefer_relay_until: Option<Instant>,
 }
 
-/// Unified cross-platform stream resolver with LRU URL cache, platform priority,
-/// `sp:*` YouTube Music matching (penalizing remixes/covers), and fast YT-vs-Relay racing.
+/// Cross-platform stream resolver with recording checks, an LRU URL cache and platform priority.
 #[derive(Default)]
 pub struct StreamResolver {
     state: Mutex<CacheState>,
@@ -122,7 +122,10 @@ impl StreamResolver {
         verify_stream: bool,
     ) -> Result<ResolvedRelayStream, String> {
         if let Some(cached) = self.get_cached(&track.id) {
-            return Ok(cached);
+            if check_duration(track.duration_ms, cached.duration_ms).is_ok() {
+                return Ok(cached);
+            }
+            self.invalidate(&track.id);
         }
 
         let resolved = self
@@ -155,7 +158,7 @@ impl StreamResolver {
                         "resolver",
                         format!("SC relay failed for {} ({relay_err}), trying YT Music", track.id),
                     );
-                    return resolve_via_youtube_music_search(api, track, verify_stream)
+                    return resolve_via_youtube_music_search(api, track, verify_stream, None)
                         .await
                         .map_err(|_| relay_err);
                 }
@@ -173,7 +176,7 @@ impl StreamResolver {
                             "resolver",
                             format!("Preferred SC failed for {} ({relay_err}), trying YT Music", track.id),
                         );
-                        return resolve_via_youtube_music_search(api, track, verify_stream)
+                        return resolve_via_youtube_music_search(api, track, verify_stream, None)
                             .await
                             .map_err(|_| relay_err);
                     }
@@ -186,7 +189,7 @@ impl StreamResolver {
             };
             match tokio::time::timeout(
                 timeout_dur,
-                resolve_via_youtube_music_search(api, track, verify_stream),
+                resolve_via_youtube_music_search(api, track, verify_stream, None),
             )
             .await
             {
@@ -217,12 +220,7 @@ impl StreamResolver {
                             "resolver",
                             format!("Preferred SC failed for {} ({relay_err}), trying YT", track.id),
                         );
-                        innertube::resolve_youtube_audio_with_options(
-                            api.http(),
-                            &track.id,
-                            verify_stream,
-                        )
-                        .await
+                        resolve_youtube_recording(api, track, verify_stream).await
                     }
                 }
             }
@@ -234,11 +232,7 @@ impl StreamResolver {
                 };
                 match tokio::time::timeout(
                     yt_timeout,
-                    innertube::resolve_youtube_audio_with_options(
-                        api.http(),
-                        &track.id,
-                        verify_stream,
-                    ),
+                    resolve_youtube_recording(api, track, verify_stream),
                 )
                 .await
                 {
@@ -264,20 +258,11 @@ impl StreamResolver {
                     if let Ok(s) = api.resolve_stream(track).await {
                         return Ok(s);
                     }
-                    return innertube::resolve_youtube_audio_with_options(
-                        api.http(),
-                        &track.id,
-                        verify_stream,
-                    )
-                    .await;
+                    return resolve_youtube_recording(api, track, verify_stream).await;
                 }
 
                 // 600ms head-start for direct YT; if slower, hedge with Worker relay in parallel.
-                let yt_fut = innertube::resolve_youtube_audio_with_options(
-                    api.http(),
-                    &track.id,
-                    verify_stream,
-                );
+                let yt_fut = resolve_youtube_recording(api, track, verify_stream);
                 tokio::pin!(yt_fut);
 
                 match tokio::time::timeout(RACE_HEAD_START, &mut yt_fut).await {
@@ -321,88 +306,112 @@ impl StreamResolver {
     }
 }
 
-fn normalize_for_variant_match(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push(' ');
-    let mut prev_space = true;
-    for ch in text.chars().flat_map(|c| c.to_lowercase()) {
-        if ch.is_alphanumeric() {
-            out.push(ch);
-            prev_space = false;
-        } else if !prev_space {
-            out.push(' ');
-            prev_space = true;
-        }
+fn youtube_recording_candidates(
+    track: &Track,
+    candidates: Vec<Track>,
+    excluded_id: Option<&str>,
+) -> Vec<Track> {
+    let title = normalize_name(&track.title);
+    let artist = track
+        .artists
+        .first()
+        .map_or_else(String::new, |a| normalize_name(&a.name));
+    if title.is_empty() || artist.is_empty() || track.duration_ms == 0 {
+        return Vec::new();
     }
-    if !prev_space {
-        out.push(' ');
-    }
-    out
-}
 
-fn contains_variant_tag(padded_normalized: &str, tag: &str) -> bool {
-    let needle = format!(" {tag} ");
-    padded_normalized.contains(&needle)
-}
-
-/// Picks the best YouTube Music candidate for an `sp:*` / `sc:*` track by penalizing
-/// unwanted remix/cover/slowed/live variants (matched on word boundaries) and preferring closest duration.
-pub fn pick_best_youtube_match(track: &Track, candidates: Vec<Track>) -> Option<Track> {
-    let orig_norm = normalize_for_variant_match(&track.title);
-    let unwanted = [
-        "remix",
-        "cover",
-        "slowed",
-        "reverb",
-        "sped up",
-        "nightcore",
-        "8d",
-        "live",
-        "instrumental",
-        "karaoke",
-    ];
-    candidates
+    let album_name = track.album.as_ref().map(|album| normalize_name(&album.title));
+    let mut seen = HashSet::new();
+    let mut matched: Vec<_> = candidates
         .into_iter()
-        .filter(|c| c.id.len() == 11 && !c.id.starts_with("sp:") && !c.id.starts_with("sc:"))
-        .min_by_key(|c| {
-            let cand_norm = normalize_for_variant_match(&c.title);
-            let penalty: u64 = unwanted
-                .iter()
-                .filter(|&&tag| {
-                    contains_variant_tag(&cand_norm, tag) && !contains_variant_tag(&orig_norm, tag)
-                })
-                .count() as u64
-                * 120_000;
-            let diff = if track.duration_ms > 0 && c.duration_ms > 0 {
-                track.duration_ms.abs_diff(c.duration_ms)
-            } else {
-                30_000
+        .filter(|candidate| {
+            let Ok(id) = innertube::normalize_video_id(&candidate.id) else {
+                return false;
             };
-            penalty + diff
+            Some(id) != excluded_id
+                && durations_match(track.duration_ms, candidate.duration_ms)
+                && normalize_name(&candidate.title) == title
+                && candidate
+                    .artists
+                    .first()
+                    .is_some_and(|a| normalize_name(&a.name) == artist)
+                && seen.insert(id.to_string())
         })
+        .collect();
+    matched.sort_by_key(|candidate| {
+        let same_album = candidate.album.as_ref().is_some_and(|album| {
+            track.album.as_ref().is_some_and(|reference| reference.id == album.id)
+                || album_name
+                    .as_ref()
+                    .is_some_and(|name| !name.is_empty() && *name == normalize_name(&album.title))
+        });
+        (!same_album, track.duration_ms.abs_diff(candidate.duration_ms))
+    });
+    matched
+}
+
+pub async fn resolve_youtube_recording(
+    api: &LinerApi,
+    track: &Track,
+    verify_stream: bool,
+) -> Result<ResolvedRelayStream, String> {
+    let Ok(video_id) = innertube::normalize_video_id(&track.id) else {
+        return resolve_via_youtube_music_search(api, track, verify_stream, None).await;
+    };
+    let stream =
+        innertube::resolve_youtube_audio_with_options(api.http(), video_id, verify_stream).await?;
+    if let Err(error) = check_duration(track.duration_ms, stream.duration_ms) {
+        logger::log("resolver", format!("Rejected YouTube {video_id}: {error}"));
+        return resolve_alternate_youtube_recording(api, track, verify_stream, video_id).await;
+    }
+    Ok(stream)
+}
+
+pub async fn resolve_alternate_youtube_recording(
+    api: &LinerApi,
+    track: &Track,
+    verify_stream: bool,
+    rejected_id: &str,
+) -> Result<ResolvedRelayStream, String> {
+    tokio::time::timeout(
+        Duration::from_secs(if verify_stream { 10 } else { 4 }),
+        resolve_via_youtube_music_search(api, track, verify_stream, Some(rejected_id)),
+    )
+    .await
+    .map_err(|_| "Истекло время поиска альбомной записи".to_string())?
 }
 
 async fn resolve_via_youtube_music_search(
     api: &LinerApi,
     track: &Track,
     verify_stream: bool,
+    excluded_id: Option<&str>,
 ) -> Result<ResolvedRelayStream, String> {
+    if track.duration_ms == 0 || track.artists.is_empty() || track.title.trim().is_empty() {
+        return Err("Не хватает метаданных для поиска записи YouTube Music".to_string());
+    }
     let artist = track.artist_names();
     let query = format!("{artist} {}", track.title).trim().to_string();
-    if query.is_empty() {
-        return Err("Empty query for YouTube Music match".to_string());
+    let candidates = api.search_youtube_recordings(&query).await?;
+    for candidate in youtube_recording_candidates(track, candidates, excluded_id)
+        .into_iter()
+        .take(3)
+    {
+        match innertube::resolve_youtube_audio_with_options(api.http(), &candidate.id, verify_stream).await {
+            Ok(stream) => match check_duration(track.duration_ms, stream.duration_ms) {
+                Ok(()) => {
+                    logger::log("resolver", format!("Matched {} -> YT {}", track.id, candidate.id));
+                    return Ok(stream);
+                }
+                Err(error) => logger::log(
+                    "resolver",
+                    format!("Rejected YouTube {}: {error}", candidate.id),
+                ),
+            },
+            Err(error) => logger::log("resolver", format!("YouTube {} unavailable: {error}", candidate.id)),
+        }
     }
-    let candidates = api.search_tracks(&query).await?;
-    let best = pick_best_youtube_match(track, candidates)
-        .ok_or_else(|| "No YouTube Music match found".to_string())?;
-    logger::log(
-        "resolver",
-        format!(
-            "Matched {} ({}) -> YT {} ({})",
-            track.id, track.title, best.id, best.title
-        ),
-    );
-    innertube::resolve_youtube_audio_with_options(api.http(), &best.id, verify_stream).await
+    Err("Подходящая запись на YouTube Music недоступна".to_string())
 }
 
 #[cfg(test)]
@@ -433,8 +442,9 @@ mod tests {
             mk_track("ccccccccccc", "My Song", 182_000),
             mk_track("ddddddddddd", "My Song", 240_000),
         ];
-        let best = pick_best_youtube_match(&orig, candidates).unwrap();
-        assert_eq!(best.id, "ccccccccccc");
+        let matches = youtube_recording_candidates(&orig, candidates, None);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].id, "ccccccccccc");
     }
 
     #[test]
@@ -444,6 +454,8 @@ mod tests {
             url: "https://example.com/audio.mp4".to_string(),
             is_hls: false,
             source: "youtube".to_string(),
+            recording_id: Some("vid12345678".to_string()),
+            duration_ms: 179_000,
             loudness_db: Some(-7.0),
             content_length: Some(12345),
             user_agent: None,
@@ -458,29 +470,23 @@ mod tests {
     }
 
     #[test]
-    fn variant_matching_respects_word_boundaries() {
-        for title in ["Alive", "Oliver", "Discover", "Delivery", "Recovery"] {
-            let norm = normalize_for_variant_match(title);
-            assert!(
-                !contains_variant_tag(&norm, "live"),
-                "{title} must not match 'live'"
-            );
-            assert!(
-                !contains_variant_tag(&norm, "cover"),
-                "{title} must not match 'cover'"
-            );
-        }
-        assert!(contains_variant_tag(
-            &normalize_for_variant_match("Song (Live at Wembley)"),
-            "live"
-        ));
-        assert!(contains_variant_tag(
-            &normalize_for_variant_match("Song - Acoustic Cover"),
-            "cover"
-        ));
-        assert!(contains_variant_tag(
-            &normalize_for_variant_match("Song [Sped Up]"),
-            "sped up"
-        ));
+    fn music_search_checks_recording_identity_and_skips_rejected_video() {
+        let track = mk_track("aaaaaaaaaaa", "Night , Blooming Jasmine .", 179_000);
+        let mut cover = mk_track("bbbbbbbbbbb", "Night, Blooming Jasmine", 179_000);
+        cover.artists[0].name = "Another artist".to_string();
+        let candidates = vec![
+            track.clone(),
+            cover,
+            mk_track("ccccccccccc", "Another song", 179_000),
+            mk_track("ddddddddddd", "Night, Blooming Jasmine", 234_000),
+            mk_track("eeeeeeeeeee", "Night, Blooming Jasmine (Remix)", 179_000),
+            mk_track("fffffffffff", "Night, Blooming Jasmine", 0),
+            mk_track("17KKWcvAc3w", "Night, Blooming Jasmine", 179_500),
+        ];
+        let matches = youtube_recording_candidates(&track, candidates, Some(&track.id));
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].id, "17KKWcvAc3w");
+        assert!(check_duration(track.duration_ms, 234_638).is_err());
+        assert!(check_duration(track.duration_ms, 178_500).is_ok());
     }
 }

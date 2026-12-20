@@ -86,7 +86,7 @@ const PROFILES: &[InnertubeProfile<'static>] = &[
     },
 ];
 
-fn normalize_video_id(raw: &str) -> Result<&str, String> {
+pub(crate) fn normalize_video_id(raw: &str) -> Result<&str, String> {
     let trimmed = raw.strip_prefix("yt:").unwrap_or(raw);
     if trimmed.len() == 11
         && trimmed
@@ -485,7 +485,14 @@ async fn try_profile(
         .as_array()
         .ok_or_else(|| "no adaptiveFormats".to_string())?;
 
-    let mut mp4_candidates: Vec<(i64, u64, String, Option<u64>)> = Vec::new();
+    let response_id = payload["videoDetails"]["videoId"].as_str();
+    if response_id.is_some_and(|id| id != video_id) {
+        return Err("YouTube вернул запись с другим идентификатором".to_string());
+    }
+    let video_duration = read_u64(&payload["videoDetails"]["lengthSeconds"])
+        .and_then(|seconds| seconds.checked_mul(1000))
+        .unwrap_or(0);
+    let mut mp4_candidates = Vec::new();
     for fmt in formats {
         let mime = fmt["mimeType"].as_str().unwrap_or("");
         if !mime.starts_with("audio/mp4") {
@@ -504,7 +511,10 @@ async fn try_profile(
             .as_u64()
             .or_else(|| fmt["contentLength"].as_str().and_then(|s| s.parse::<u64>().ok()))
             .or_else(|| parse_clen_from_url(url));
-        mp4_candidates.push((itag, bitrate, url.to_string(), content_length));
+        let duration_ms = read_u64(&fmt["approxDurationMs"])
+            .filter(|&ms| ms > 0)
+            .unwrap_or(video_duration);
+        mp4_candidates.push((itag, bitrate, url, content_length, duration_ms));
     }
 
     if mp4_candidates.is_empty() {
@@ -512,34 +522,39 @@ async fn try_profile(
     }
 
     let preferred_itags = [141_i64, 140, 139];
-    let (chosen_url, chosen_clen) = preferred_itags
+    let (_, _, chosen_url, chosen_clen, duration_ms) = preferred_itags
         .iter()
         .find_map(|&wanted| {
             mp4_candidates
                 .iter()
-                .find(|(itag, _, _, _)| *itag == wanted)
-                .map(|(_, _, u, clen)| (u.clone(), *clen))
+                .find(|(itag, ..)| *itag == wanted)
+                .copied()
         })
         .or_else(|| {
             mp4_candidates
                 .into_iter()
-                .max_by_key(|(_, br, _, _)| *br)
-                .map(|(_, _, u, clen)| (u, clen))
+                .max_by_key(|(_, br, ..)| *br)
         })
         .ok_or_else(|| "empty candidate list".to_string())?;
 
     if verify_stream {
-        assert_stream_reachable(client, &chosen_url, chosen_clen, profile.user_agent).await?;
+        assert_stream_reachable(client, chosen_url, chosen_clen, profile.user_agent).await?;
     }
 
     Ok(ResolvedRelayStream {
-        url: chosen_url,
+        url: chosen_url.to_string(),
         is_hls: false,
         source: "youtube".to_string(),
+        recording_id: Some(video_id.to_string()),
+        duration_ms,
         loudness_db,
         content_length: chosen_clen,
         user_agent: Some(profile.user_agent.to_string()),
     })
+}
+
+fn read_u64(value: &Value) -> Option<u64> {
+    value.as_u64().or_else(|| value.as_str()?.parse().ok())
 }
 
 #[cfg(test)]

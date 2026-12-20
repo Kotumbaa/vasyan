@@ -39,6 +39,37 @@ test('YouTube never substitutes an unrelated selected entry', async t => {
   items.push({ playlistPanelVideoRenderer: { videoId: 'aaaaaaaaaaa', title: { simpleText: 'actual' } } });
   assert.equal((await search('https://youtu.be/aaaaaaaaaaa')).data.items[0].id, 'aaaaaaaaaaa');
 });
+test('playback search keeps alternate audio IDs and drops music videos', async t => {
+  const row = (videoId, musicVideoType) => ({
+    musicResponsiveListItemRenderer: {
+      title: { simpleText: 'Night , Blooming Jasmine .' },
+      navigationEndpoint: {
+        watchEndpoint: {
+          videoId,
+          watchEndpointMusicSupportedConfigs: { watchEndpointMusicConfig: { musicVideoType } },
+        },
+      },
+    },
+  });
+  const rows = [
+    row('B41VJ_6uRKE', 'MUSIC_VIDEO_TYPE_OMV'),
+    row('aaaaaaaaaaa', 'MUSIC_VIDEO_TYPE_ATV'),
+    row('bbbbbbbbbbb', 'MUSIC_VIDEO_TYPE_ATV'),
+  ];
+  const sections = [{ musicShelfRenderer: { contents: rows } }];
+  const tab = { tabRenderer: { content: { sectionListRenderer: { contents: sections } } } };
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    assert.equal(new URL(url).hostname, 'music.youtube.com');
+    assert.match(JSON.parse(opts.body).params, /^EgWKAQIIAW/);
+    return Response.json({ contents: { tabbedSearchResultsRenderer: { tabs: [tab] } } });
+  });
+  const result = await request(handleCatalogRequest, '/v1/catalog/search', {
+    q: 'fakemink Night , Blooming Jasmine .', type: 'track', source: 'youtube',
+  });
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.data.items.map((item) => item.id), ['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+  assert.equal(fetch.mock.callCount(), 1);
+});
 test('three days SoundCloud URL resolves exactly or reports unavailable', async t => {
   const q = 'https://soundcloud.com/arches-632262993/three-days-prod-b4nditskiy-mp3';
   const record = { id: 2133245550, kind: 'track', title: 'three days', user: { username: 'yarche' },

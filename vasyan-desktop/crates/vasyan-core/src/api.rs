@@ -7,6 +7,7 @@ use crate::models::{
     UserPlaylistDetailsResponse, WaveResponse,
 };
 use crate::storage;
+use crate::recording::normalize_name;
 use reqwest::Client;
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -539,6 +540,22 @@ impl LinerApi {
         Ok(self.search_catalog(query).await?.tracks)
     }
 
+    pub(crate) async fn search_youtube_recordings(&self, query: &str) -> Result<Vec<Track>, String> {
+        let response: SearchResponse = self
+            .get_json(&format!(
+                "/v1/catalog/search?q={}&type=track&source=youtube",
+                url_encode(query)
+            ))
+            .await?;
+        // The Worker filters known clips and returns alternative song IDs before catalog deduplication.
+        Ok(response
+            .items
+            .into_iter()
+            .filter(|item| item.audio_variant.as_deref() != Some("youtube-video"))
+            .filter_map(|item| item.into_track())
+            .collect())
+    }
+
     pub async fn get_artist(&self, artist_id: &str) -> Result<ArtistDetails, String> {
         self.get_json(&format!("/v1/catalog/artists/{}", url_encode(artist_id)))
             .await
@@ -784,14 +801,43 @@ impl LinerApi {
     }
 
     pub async fn resolve_stream(&self, track: &Track) -> Result<ResolvedRelayStream, String> {
+        let primary_artist = track
+            .artists
+            .first()
+            .map_or("", |artist| artist.name.as_str());
         let path = format!(
-            "/v1/stream/resolve?videoId={}&title={}&artist={}&durationMs={}",
+            "/v1/stream/resolve?videoId={}&title={}&artist={}&durationMs={}&primaryArtist={}",
             url_encode(&track.id),
             url_encode(&track.title),
             url_encode(&track.artist_names()),
-            track.duration_ms
+            track.duration_ms,
+            url_encode(primary_artist)
         );
-        self.get_json(&path).await
+        let stream: ResolvedRelayStream = self.get_json(&path).await?;
+        Self::validate_relay_recording(track, &stream)?;
+        Ok(stream)
+    }
+
+    fn validate_relay_recording(track: &Track, stream: &ResolvedRelayStream) -> Result<(), String> {
+        let unverified = "SoundCloud не подтвердил соответствие записи";
+        let recording_id = stream.recording_id.as_deref().ok_or(unverified)?;
+        let id = recording_id.strip_prefix("sc:").ok_or(unverified)?;
+        if stream.source != "soundcloud" || id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(unverified.to_string());
+        }
+        let play_url = reqwest::Url::parse(&stream.url).map_err(|_| unverified)?;
+        let pinned = play_url.query_pairs().find(|(key, _)| key == "videoId");
+        if !pinned.is_some_and(|(_, id)| id == recording_id) {
+            return Err(unverified.to_string());
+        }
+        if track.id.to_ascii_lowercase().starts_with("sc:") {
+            if !track.id.eq_ignore_ascii_case(recording_id) {
+                return Err(unverified.to_string());
+            }
+        } else if !crate::recording::durations_match(track.duration_ms, stream.duration_ms) {
+            return Err(unverified.to_string());
+        }
+        crate::recording::check_duration(track.duration_ms, stream.duration_ms)
     }
 
     pub async fn report_track_loudness(&self, track_id: &str, loudness_db: f32) {
@@ -1014,6 +1060,30 @@ mod net_tests {
     use super::*;
 
     #[test]
+    fn relay_plays_only_a_pinned_and_verified_recording() {
+        let mut track: Track = serde_json::from_value(json!({
+            "id": "CjnFzPhM72I", "title": "flash", "durationMs": 165_000
+        }))
+        .unwrap();
+        let mut stream: ResolvedRelayStream = serde_json::from_value(json!({
+            "url": "https://worker.test/v1/stream/play.m3u8?videoId=CjnFzPhM72I&title=flash",
+            "source": "soundcloud", "isHls": true
+        }))
+        .unwrap();
+        assert!(LinerApi::validate_relay_recording(&track, &stream).is_err());
+        stream.recording_id = Some("sc:123".to_string());
+        stream.duration_ms = 166_000;
+        assert!(LinerApi::validate_relay_recording(&track, &stream).is_err());
+        stream.url = "https://worker.test/v1/stream/play.m3u8?videoId=sc%3A123".to_string();
+        assert!(LinerApi::validate_relay_recording(&track, &stream).is_ok());
+        stream.duration_ms = 234_000;
+        assert!(LinerApi::validate_relay_recording(&track, &stream).is_err());
+        stream.duration_ms = 165_000;
+        track.id = "sc:999".to_string();
+        assert!(LinerApi::validate_relay_recording(&track, &stream).is_err());
+    }
+
+    #[test]
     fn classifies_dns_tls_timeout_proxy_and_offline() {
         assert_eq!(
             classify_error_text(true, "operation timed out"),
@@ -1071,23 +1141,13 @@ mod net_tests {
     }
 }
 
-fn normalize_album_key(s: &str) -> String {
-    s.chars()
-        .flat_map(|c| c.to_lowercase())
-        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 fn pick_matching_album_id(
     albums: &[crate::models::AlbumSearchHit],
     wanted_title: &str,
     wanted_artist: &str,
 ) -> Option<String> {
-    let norm_title = normalize_album_key(wanted_title);
-    let norm_artist = normalize_album_key(wanted_artist);
+    let norm_title = normalize_name(wanted_title);
+    let norm_artist = normalize_name(wanted_artist);
     let artist_tokens: Vec<&str> = norm_artist
         .split_whitespace()
         .filter(|t| !t.is_empty() && *t != "неизвестный" && *t != "артист")
@@ -1097,7 +1157,7 @@ fn pick_matching_album_id(
         if artist_tokens.is_empty() {
             return true;
         }
-        let cand_artist = normalize_album_key(&a.artist_names());
+        let cand_artist = normalize_name(&a.artist_names());
         let cand_tokens: Vec<&str> = cand_artist.split_whitespace().collect();
         artist_tokens.iter().any(|t| cand_tokens.contains(t))
     };
@@ -1105,13 +1165,13 @@ fn pick_matching_album_id(
     // 1. Exact title + matching artist.
     if let Some(hit) = albums
         .iter()
-        .find(|a| !norm_title.is_empty() && normalize_album_key(&a.title) == norm_title && artist_matches(a))
+        .find(|a| !norm_title.is_empty() && normalize_name(&a.title) == norm_title && artist_matches(a))
     {
         return Some(hit.id.clone());
     }
     // 2. Title contains + matching artist (never fall back blindly to an unrelated artist like Beethoven Op. 68).
     if let Some(hit) = albums.iter().find(|a| {
-        let ct = normalize_album_key(&a.title);
+        let ct = normalize_name(&a.title);
         !norm_title.is_empty() && ct.contains(&norm_title) && artist_matches(a)
     }) {
         return Some(hit.id.clone());
@@ -1120,7 +1180,7 @@ fn pick_matching_album_id(
     if artist_tokens.is_empty() {
         return albums
             .iter()
-            .find(|a| normalize_album_key(&a.title) == norm_title)
+            .find(|a| normalize_name(&a.title) == norm_title)
             .map(|a| a.id.clone());
     }
     None

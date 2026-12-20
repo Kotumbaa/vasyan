@@ -21,7 +21,7 @@ const VARIANT_MARKERS = [
   "flip",
 ];
 
-function normalizeSearchText(text: string): string {
+export function normalizeSearchText(text: string): string {
   return text
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s]+/gu, " ")

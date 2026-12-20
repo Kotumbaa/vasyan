@@ -272,28 +272,39 @@ function columnText(
   return asRecord(asRecord(column?.[rendererKey])?.text);
 }
 
-function watchVideoId(value: unknown): string | undefined {
-  const videoId = asRecord(asRecord(value)?.watchEndpoint)?.videoId;
-  return typeof videoId === "string" ? videoId : undefined;
-}
-
-function resolveVideoId(
+function trackWatchEndpoints(
   renderer: JsonRecord,
   titleRun: JsonRecord | undefined,
-): string | undefined {
-  const playlistVideoId = asRecord(renderer.playlistItemData)?.videoId;
-  if (typeof playlistVideoId === "string") return playlistVideoId;
+): JsonRecord[] {
   const overlay = asRecord(
     asRecord(asRecord(renderer.overlay)?.musicItemThumbnailOverlayRenderer)
       ?.content,
   );
   const playButton = asRecord(overlay?.musicPlayButtonRenderer);
-  return (
-    watchVideoId(titleRun?.navigationEndpoint) ??
-    watchVideoId(playButton?.playNavigationEndpoint) ??
-    watchVideoId(renderer.onTap) ??
-    watchVideoId(renderer.navigationEndpoint)
-  );
+  return [
+    titleRun?.navigationEndpoint,
+    playButton?.playNavigationEndpoint,
+    renderer.onTap,
+    renderer.navigationEndpoint,
+  ].flatMap((value) => {
+    const watch = asRecord(asRecord(value)?.watchEndpoint);
+    return watch && typeof watch.videoId === "string" ? [watch] : [];
+  });
+}
+
+function youtubeAudioVariant(watch: JsonRecord): string | undefined {
+  const configs = asRecord(watch.watchEndpointMusicSupportedConfigs);
+  const type = asRecord(configs?.watchEndpointMusicConfig)?.musicVideoType;
+  switch (type) {
+    case "MUSIC_VIDEO_TYPE_ATV":
+      return "youtube-audio";
+    case "MUSIC_VIDEO_TYPE_OMV":
+    case "MUSIC_VIDEO_TYPE_UGC":
+    case "MUSIC_VIDEO_TYPE_LIVE":
+      return "youtube-video";
+    default:
+      return undefined;
+  }
 }
 
 function fallbackArtistsFromRuns(runs: JsonRecord[]): TrackArtist[] {
@@ -356,8 +367,14 @@ function mapInnertubeTrack(
     0,
   );
   const title = getText(titleColumn) ?? getText(renderer.title);
-  const id = resolveVideoId(renderer, getRuns(titleColumn)[0]);
-  if (!id || !title) return null;
+  const endpoints = trackWatchEndpoints(renderer, getRuns(titleColumn)[0]);
+  const playlistId = asRecord(renderer.playlistItemData)?.videoId;
+  const id = typeof playlistId === "string" ? playlistId : endpoints[0]?.videoId;
+  if (typeof id !== "string" || !id || !title) return null;
+  const audioVariant = endpoints
+    .filter((watch) => watch.videoId === id)
+    .map(youtubeAudioVariant)
+    .find((kind) => kind !== undefined);
 
   const flexRuns = asArray(renderer.flexColumns).flatMap((_, index) =>
     getRuns(
@@ -404,6 +421,7 @@ function mapInnertubeTrack(
     durationMs: durationFromRuns([...flexRuns, ...fixedRuns]),
     cover: coverFromThumbnail(renderer.thumbnail) ?? videoThumbnailCover(id),
     explicit: hasExplicitBadge(renderer),
+    audioVariant,
     type: "track",
   };
 }
@@ -509,6 +527,7 @@ function mapCardShelf(raw: unknown): SearchResult | null {
       durationMs: durationFromRuns(subtitleRuns),
       cover: cover ?? videoThumbnailCover(watch.videoId),
       explicit: hasExplicitBadge(card),
+      audioVariant: youtubeAudioVariant(watch),
     };
   }
 
@@ -967,6 +986,23 @@ async function handleCatalogSearch(reqCtx: RequestContext): Promise<Response> {
   if (source === "soundcloud") {
     const items = dedupeResults(await searchSoundCloudCatalog(query, 20));
     return jsonResponse<SearchResponse>({ items }, reqCtx.requestId);
+  }
+
+  if (source === "youtube" && type === "track") {
+    try {
+      // Keep alternate audio IDs available even if their catalog metadata is identical.
+      const items = (await searchRaw(query, "track")).filter(
+        (item) => item.type === "track" && item.audioVariant !== "youtube-video",
+      );
+      return jsonResponse<SearchResponse>({ items }, reqCtx.requestId);
+    } catch (err) {
+      return errorResponse(
+        502,
+        err instanceof Error ? err.message : "YouTube Music search failed.",
+        reqCtx.requestId,
+        "UPSTREAM_ERROR",
+      );
+    }
   }
 
   if (source === "spotify") {

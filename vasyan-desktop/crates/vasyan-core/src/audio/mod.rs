@@ -125,8 +125,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_streaming_symphonia_wav_and_loudness() {
+    #[tokio::test]
+    async fn test_streaming_symphonia_wav_and_loudness() {
         let sample_rate = 44_100_u32;
         let channels = 2_u16;
         let frames = sample_rate as usize * 2;
@@ -171,6 +171,17 @@ mod tests {
         assert_eq!(src.sample_rate(), sample_rate);
         assert_eq!(src.channels(), channels);
         assert_eq!(src.duration_ms(), 2000);
+        let engine = AudioEngine::new();
+        let rejected = play_cached_bytes(
+            engine.clone(),
+            wav_arc.as_ref().clone(),
+            engine.next_epoch(),
+            0.0,
+            57_000,
+            false,
+        )
+        .await;
+        assert!(rejected.unwrap_err().starts_with(crate::recording::DURATION_MISMATCH));
         let streamed_count = src.count();
         assert_eq!(streamed_count, total_samples);
 
