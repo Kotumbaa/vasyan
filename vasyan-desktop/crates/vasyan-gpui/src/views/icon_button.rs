@@ -205,7 +205,14 @@ impl IconButton {
                     .rounded_full()
                     .bg(bg)
                     .when(self.active_border, |el| {
-                        el.border_1().border_color(accent.opacity(0.45 + 0.20 * h))
+                        let border_color = match self.variant {
+                            IconButtonVariant::Tinted => accent.opacity(0.45 + 0.20 * h),
+                            IconButtonVariant::SolidPrimary | IconButtonVariant::SolidAccent => {
+                                theme::hex_alpha(0xFFFFFF, 0.35 + 0.20 * h)
+                            }
+                            _ => theme::hex_alpha(0xFFFFFF, 0.14 + 0.14 * h),
+                        };
+                        el.border_1().border_color(border_color)
                     }),
             )
             .child(div().relative().opacity(1.0 - 0.18 * p).child(icon_el))

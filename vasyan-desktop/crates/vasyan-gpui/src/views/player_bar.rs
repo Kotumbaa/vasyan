@@ -156,6 +156,12 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 )
                                 .size(34.0)
                                 .icon_size(17.0)
+                                .variant(if is_liked {
+                                    IconButtonVariant::Tinted
+                                } else {
+                                    IconButtonVariant::Subtle
+                                })
+                                .active_border(true)
                                 .icon_color(if is_liked {
                                     accent
                                 } else if like_h > 0.3 {
@@ -202,9 +208,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                 .variant(if app.is_shuffled {
                                     IconButtonVariant::Tinted
                                 } else {
-                                    IconButtonVariant::Ghost
+                                    IconButtonVariant::Subtle
                                 })
-                                .active_border(app.is_shuffled)
+                                .active_border(true)
                                 .indicator_dot(app.is_shuffled)
                                 .render(
                                     app,
@@ -218,6 +224,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             IconButton::new("btn-prev", icons::PREV)
                                 .size(34.0)
                                 .icon_size(17.0)
+                                .variant(IconButtonVariant::Subtle)
+                                .active_border(true)
                                 .render(
                                     app,
                                     cx,
@@ -282,6 +290,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             IconButton::new("btn-next", icons::NEXT)
                                 .size(34.0)
                                 .icon_size(17.0)
+                                .variant(IconButtonVariant::Subtle)
+                                .active_border(true)
                                 .render(
                                     app,
                                     cx,
@@ -303,9 +313,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             .variant(if app.repeat_mode != RepeatMode::Off {
                                 IconButtonVariant::Tinted
                             } else {
-                                IconButtonVariant::Ghost
+                                IconButtonVariant::Subtle
                             })
-                            .active_border(app.repeat_mode != RepeatMode::Off)
+                            .active_border(true)
                             .indicator_dot(app.repeat_mode != RepeatMode::Off)
                             .render(
                                 app,
@@ -386,9 +396,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .variant(if app.now_playing_open {
                             IconButtonVariant::Tinted
                         } else {
-                            IconButtonVariant::Ghost
+                            IconButtonVariant::Subtle
                         })
-                        .active_border(app.now_playing_open)
+                        .active_border(true)
                         .indicator_dot(app.now_playing_open)
                         .render(
                             app,
@@ -405,9 +415,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .variant(if app.queue_open {
                             IconButtonVariant::Tinted
                         } else {
-                            IconButtonVariant::Ghost
+                            IconButtonVariant::Subtle
                         })
-                        .active_border(app.queue_open)
+                        .active_border(true)
                         .indicator_dot(app.queue_open)
                         .render(
                             app,
@@ -424,9 +434,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .variant(if app.mini_player_mode {
                             IconButtonVariant::Tinted
                         } else {
-                            IconButtonVariant::Ghost
+                            IconButtonVariant::Subtle
                         })
-                        .active_border(app.mini_player_mode)
+                        .active_border(true)
                         .render(
                             app,
                             cx,
@@ -456,7 +466,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             )
                             .size(30.0)
                             .icon_size(17.0)
-                            .variant(IconButtonVariant::Ghost)
+                            .variant(IconButtonVariant::Subtle)
+                            .active_border(true)
                             .render(
                                 app,
                                 cx,
