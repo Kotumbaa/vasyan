@@ -35,7 +35,83 @@ pub(crate) fn volume_delta_from_wheel(delta: ScrollDelta) -> f32 {
     }
 }
 
-impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
+pub(crate) const GLASS_SLIDER_SPECS: [(&str, &str, f32, f32); 10] = [
+    ("Ширина фаски (px)", "bezel_px", 4.0, 44.0),
+    ("Преломление (px)", "refract_px", -32.0, 32.0),
+    ("RGB-дисперсия", "dispersion", 0.0, 1.2),
+    ("Резкость края", "sharp_mix", 0.0, 1.0),
+    ("Крутизна спада", "falloff", 0.5, 5.0),
+    ("Насыщенность", "vibrancy", 0.8, 2.0),
+    ("Снятие тинта в фаске", "tint_fade", 0.0, 1.0),
+    ("Яркость блика", "rim_glow", 0.0, 0.6),
+    ("Толщина блика (px)", "rim_width_px", 0.5, 6.0),
+    ("Шум (анти-бандинг)", "noise", 0.0, 0.06),
+];
+
+impl VasyanApp {
+    pub fn glass_slider_value(&self, idx: usize) -> f32 {
+        let p = self.glass_params;
+        match idx {
+            0 => p.bezel_px,
+            1 => p.refract_px,
+            2 => p.dispersion,
+            3 => p.sharp_mix,
+            4 => p.falloff,
+            5 => p.vibrancy,
+            6 => p.tint_fade,
+            7 => p.rim_glow,
+            8 => p.rim_width_px,
+            9 => p.noise,
+            _ => 0.0,
+        }
+    }
+
+    pub fn update_glass_slider_from_x(&mut self, idx: usize, x_px: Pixels, cx: &mut Context<Self>) {
+        if idx >= GLASS_SLIDER_SPECS.len() {
+            return;
+        }
+        let Some(bounds) = self.glass_slider_bounds[idx].get() else {
+            return;
+        };
+        let ratio = slider_ratio_from_x(
+            f32::from(x_px),
+            f32::from(bounds.left()),
+            f32::from(bounds.size.width),
+        );
+        let (_, _, min_v, max_v) = GLASS_SLIDER_SPECS[idx];
+        let val = min_v + (max_v - min_v) * ratio;
+        match idx {
+            0 => self.glass_params.bezel_px = val,
+            1 => self.glass_params.refract_px = val,
+            2 => self.glass_params.dispersion = val,
+            3 => self.glass_params.sharp_mix = val,
+            4 => self.glass_params.falloff = val,
+            5 => self.glass_params.vibrancy = val,
+            6 => self.glass_params.tint_fade = val,
+            7 => self.glass_params.rim_glow = val,
+            8 => self.glass_params.rim_width_px = val,
+            9 => self.glass_params.noise = val,
+            _ => {}
+        }
+        gpui::set_liquid_glass_params(self.glass_params);
+        cx.notify();
+    }
+
+    pub fn reset_liquid_glass_params(&mut self, cx: &mut Context<Self>) {
+        self.glass_params = gpui::LiquidGlassParams::default();
+        gpui::set_liquid_glass_params(self.glass_params);
+        cx.notify();
+    }
+
+    pub fn format_liquid_glass_params(&self) -> String {
+        let p = self.glass_params;
+        format!(
+            "bezel_px={:.1}, refract_px={:.1}, dispersion={:.3}, sharp_mix={:.2}, falloff={:.2}, vibrancy={:.2}, tint_fade={:.2}, rim_glow={:.3}, rim_width_px={:.1}, noise={:.4}",
+            p.bezel_px, p.refract_px, p.dispersion, p.sharp_mix, p.falloff, p.vibrancy, p.tint_fade, p.rim_glow, p.rim_width_px, p.noise
+        )
+    }
+
+    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
         if self.page != page || !self.detail_stack.is_empty() {
             self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
         }
@@ -278,6 +354,9 @@ impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self
             self.save_settings();
             changed = true;
         }
+        if self.dragging_glass_slider.take().is_some() {
+            changed = true;
+        }
         if changed {
             cx.notify();
         }
@@ -289,7 +368,7 @@ impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.dragging_seek && !self.dragging_vol {
+        if !self.dragging_seek && !self.dragging_vol && self.dragging_glass_slider.is_none() {
             self.update_seek_hover_from_x(ev.position.x, ev.position.y, cx);
             return;
         }
@@ -302,6 +381,9 @@ impl VasyanApp {    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self
         }
         if self.dragging_vol {
             self.update_vol_from_x(ev.position.x, cx);
+        }
+        if let Some(idx) = self.dragging_glass_slider {
+            self.update_glass_slider_from_x(idx, ev.position.x, cx);
         }
     }
 
