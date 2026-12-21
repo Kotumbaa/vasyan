@@ -9,7 +9,8 @@ use tokio::sync::Mutex;
 const VISITOR_SESSION_TTL: Duration = Duration::from_secs(5 * 3600 + 1800);
 const VISITOR_FAILURE_COOLDOWN: Duration = Duration::from_secs(60);
 const VISITOR_FETCH_TIMEOUT: Duration = Duration::from_secs(4);
-const INNERTUBE_TIMEOUT: Duration = Duration::from_secs(12);
+const INNERTUBE_TIMEOUT: Duration = Duration::from_secs(8);
+const INNERTUBE_CONNECT_RACE_TIMEOUT: Duration = Duration::from_secs(4);
 const TVHTML5_UNPLAYABLE_COOLDOWN: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Default)]
@@ -21,6 +22,25 @@ struct VisitorState {
 
 static VISITOR_STATE: OnceLock<Mutex<VisitorState>> = OnceLock::new();
 static TVHTML5_COOLDOWN_UNTIL: OnceLock<std::sync::Mutex<Option<Instant>>> = OnceLock::new();
+static YT_IPV4_CLIENT: OnceLock<Client> = OnceLock::new();
+static PREFER_YT_IPV4: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn yt_ipv4_client() -> &'static Client {
+    YT_IPV4_CLIENT.get_or_init(|| {
+        #[allow(unused_mut)]
+        let mut builder = Client::builder()
+            .no_proxy()
+            .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
+            .connect_timeout(Duration::from_secs(3))
+            .timeout(INNERTUBE_TIMEOUT)
+            .tcp_keepalive(Duration::from_secs(30));
+        #[cfg(target_os = "windows")]
+        {
+            builder = builder.use_native_tls();
+        }
+        builder.build().expect("Failed to build YouTube IPv4 HTTP client")
+    })
+}
 
 fn is_tvhtml5_cooled_down() -> bool {
     let lock = TVHTML5_COOLDOWN_UNTIL.get_or_init(|| std::sync::Mutex::new(None));
@@ -450,30 +470,66 @@ async fn try_profile(
         },
     });
 
-    let mut req = client
-        .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-        .timeout(INNERTUBE_TIMEOUT)
-        .header("Origin", "https://www.youtube.com")
-        .header("X-Origin", "https://www.youtube.com")
-        .header("X-YouTube-Client-Name", profile.client_id_header)
-        .header("X-YouTube-Client-Version", profile.client_version)
-        .header("User-Agent", profile.user_agent);
-    if let Some(vd) = visitor_data {
-        req = req.header("X-Goog-Visitor-Id", vd);
-    }
-    if let Some(token) = auth_bearer {
-        req = req
-            .header("Authorization", format!("Bearer {token}"))
-            .header("Referer", "https://www.youtube.com/tv");
-    }
+    let send_once = |target_client: &Client| {
+        let mut req = target_client
+            .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+            .timeout(INNERTUBE_TIMEOUT)
+            .header("Origin", "https://www.youtube.com")
+            .header("X-Origin", "https://www.youtube.com")
+            .header("X-YouTube-Client-Name", profile.client_id_header)
+            .header("X-YouTube-Client-Version", profile.client_version)
+            .header("User-Agent", profile.user_agent);
+        if let Some(vd) = visitor_data {
+            req = req.header("X-Goog-Visitor-Id", vd);
+        }
+        if let Some(token) = auth_bearer {
+            req = req
+                .header("Authorization", format!("Bearer {token}"))
+                .header("Referer", "https://www.youtube.com/tv");
+        }
+        req.json(&body).send()
+    };
 
-    let res = req
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("network: {}", format_reqwest_err(&e)))?
-        .error_for_status()
-        .map_err(|e| format!("http: {e}"))?;
+    let prefer_v4 = PREFER_YT_IPV4.load(std::sync::atomic::Ordering::Relaxed);
+    let (primary, secondary) = if prefer_v4 {
+        (yt_ipv4_client(), client)
+    } else {
+        (client, yt_ipv4_client())
+    };
+
+    let primary_res = tokio::time::timeout(INNERTUBE_CONNECT_RACE_TIMEOUT, send_once(primary)).await;
+    let res = match primary_res {
+        Ok(Ok(ok)) => ok,
+        primary_fail => {
+            let primary_err = match primary_fail {
+                Ok(Err(e)) => format_reqwest_err(&e),
+                Err(_) => "operation timed out".to_string(),
+                Ok(Ok(_)) => unreachable!(),
+            };
+            let is_connect_or_timeout = primary_err.to_ascii_lowercase().contains("connect")
+                || primary_err.to_ascii_lowercase().contains("timed out")
+                || primary_err.to_ascii_lowercase().contains("reset")
+                || primary_err.to_ascii_lowercase().contains("handshake");
+            if !is_connect_or_timeout {
+                return Err(format!("network: {primary_err}"));
+            }
+            logger::log(
+                "yt",
+                format!(
+                    "Primary YT transport failed ({primary_err}); retrying via {}",
+                    if prefer_v4 { "default" } else { "IPv4 direct" }
+                ),
+            );
+            match send_once(secondary).await {
+                Ok(ok) => {
+                    PREFER_YT_IPV4.store(!prefer_v4, std::sync::atomic::Ordering::Relaxed);
+                    ok
+                }
+                Err(e) => return Err(format!("network: {}", format_reqwest_err(&e))),
+            }
+        }
+    };
+    let res = res.error_for_status().map_err(|e| format!("http: {e}"))?;
 
     let payload: Value = res.json().await.map_err(|e| format!("json: {e}"))?;
 
