@@ -89,6 +89,9 @@ pub fn app_data_dir() -> PathBuf {
             return dir.join("vasyan-rs");
         }
     }
+    #[cfg(target_os = "macos")]
+    let base = std::env::home_dir().expect("macOS home directory").join("Library/Application Support");
+    #[cfg(not(target_os = "macos"))]
     let base = std::env::var("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
@@ -101,6 +104,9 @@ fn cache_dir() -> PathBuf {
             return dir.join("vasyan-rs").join("cache");
         }
     }
+    #[cfg(target_os = "macos")]
+    let base = std::env::home_dir().expect("macOS home directory").join("Library/Caches");
+    #[cfg(not(target_os = "macos"))]
     let base = std::env::var("LOCALAPPDATA")
         .or_else(|_| std::env::var("APPDATA"))
         .map(PathBuf::from)
@@ -206,8 +212,9 @@ pub fn save_session(session: Option<&AuthSession>) {
 }
 
 fn recording_cache_name(track_id: &str) -> String {
-    // Older entries have no evidence of which recording was downloaded.
-    format!("recording-v2-{:x}.bin", Sha256::digest(track_id.as_bytes()))
+    // Older YouTube entries may contain an unverified SoundCloud substitution.
+    let version = if crate::innertube::normalize_video_id(track_id).is_ok() { 3 } else { 2 };
+    format!("recording-v{version}-{:x}.bin", Sha256::digest(track_id.as_bytes()))
 }
 
 pub fn load_cached_audio(track_id: &str) -> Option<Vec<u8>> {

@@ -495,21 +495,15 @@ async fn resolve_via_youtube_music_search(
     let artist = track.artist_names();
     let query = format!("{artist} {}", track.title).trim().to_string();
     let candidates = api.search_youtube_recordings(&query).await?;
-    for candidate in youtube_recording_candidates(track, candidates, excluded_id)
-        .into_iter()
-        .take(3)
-    {
+    let matches = youtube_recording_candidates(track, candidates, excluded_id);
+    logger::log("resolver", format!("Verified YouTube catalog candidates: {}", matches.len()));
+    for candidate in matches.into_iter().take(3) {
         match innertube::resolve_youtube_audio_with_options(api.http(), &candidate.id, verify_stream).await {
-            Ok(stream) => match check_duration(track.duration_ms, stream.duration_ms) {
-                Ok(()) => {
-                    logger::log("resolver", format!("Matched {} -> YT {}", track.id, candidate.id));
-                    return Ok(stream);
-                }
-                Err(error) => logger::log(
-                    "resolver",
-                    format!("Rejected YouTube {}: {error}", candidate.id),
-                ),
-            },
+            Ok(stream) if durations_match(track.duration_ms, stream.duration_ms) => {
+                logger::log("resolver", format!("Matched {} -> YT {}", track.id, candidate.id));
+                return Ok(stream);
+            }
+            Ok(_) => logger::log("resolver", "Rejected alternate: duration missing or mismatched"),
             Err(error) => logger::log("resolver", format!("YouTube {} unavailable: {error}", candidate.id)),
         }
     }

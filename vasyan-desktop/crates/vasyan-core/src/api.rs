@@ -128,17 +128,7 @@ pub fn friendly_register_network_error(err: &reqwest::Error) -> String {
 }
 
 fn format_net_err(prefix: &str, err: &reqwest::Error) -> String {
-    let mut details = Vec::new();
-    let mut src = err.source();
-    while let Some(s) = src {
-        details.push(s.to_string());
-        src = s.source();
-    }
-    if details.is_empty() {
-        format!("{prefix}: {err}")
-    } else {
-        format!("{prefix}: {err} ({})", details.join(" -> "))
-    }
+    format!("{prefix}: {:?}", classify_reqwest_error(err))
 }
 
 #[derive(Debug, Clone)]
@@ -152,8 +142,6 @@ pub struct RawHttpResponse {
 pub struct LinerApi {
     playback_snapshots: Arc<tokio::sync::OnceCell<bool>>,
     client: Client,
-    direct_client: Client,
-    prefer_direct: Arc<AtomicBool>,
     base_url: Arc<std::sync::RwLock<String>>,
     server_proxy_all: Arc<AtomicBool>,
     session: Arc<RwLock<Option<AuthSession>>>,
@@ -267,25 +255,8 @@ impl LinerApi {
             .build()
             .expect("Failed to build HTTP client");
 
-        #[allow(unused_mut)]
-        let mut direct_builder = Client::builder()
-            .user_agent("vasyan-core/0.1.0")
-            .no_proxy()
-            .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
-            .connect_timeout(HTTP_CONNECT_TIMEOUT)
-            .timeout(HTTP_REQUEST_TIMEOUT)
-            .tcp_keepalive(Duration::from_secs(30));
-        #[cfg(target_os = "windows")]
-        {
-            direct_builder = direct_builder.use_native_tls();
-        }
-        let direct_client = direct_builder
-            .build()
-            .expect("Failed to build direct HTTP client");
         Self {
             client,
-            direct_client,
-            prefer_direct: Arc::new(AtomicBool::new(false)),
             base_url: Arc::new(std::sync::RwLock::new(
                 base_url.trim().trim_end_matches('/').to_string(),
             )),
@@ -296,8 +267,7 @@ impl LinerApi {
         }
     }
 
-    /// Executes an arbitrary HTTP request through the shared resilient `reqwest` + `rustls`
-    /// transport (including automatic direct-IPv4 fallback when a system proxy fails).
+    /// Uses the same system proxy policy as playback.
     pub async fn execute_raw(
         &self,
         method: &str,
@@ -347,67 +317,12 @@ impl LinerApi {
     where
         F: Fn(&Client) -> reqwest::RequestBuilder,
     {
-        for attempt in 0..2 {
-            if attempt > 0 {
+        // A transient failure must never change the route of subsequent media requests.
+        match build(&self.client).send().await {
+            Ok(response) => Ok(response),
+            Err(_) => {
                 tokio::time::sleep(Duration::from_millis(350)).await;
-            }
-            let use_direct = self.prefer_direct.load(Ordering::Relaxed);
-            let (primary, fallback) = if use_direct {
-                (&self.direct_client, &self.client)
-            } else {
-                (&self.client, &self.direct_client)
-            };
-            match build(primary).send().await {
-                Ok(res) => return Ok(res),
-                Err(primary_err) => match build(fallback).send().await {
-                    Ok(res) => {
-                        self.prefer_direct.store(!use_direct, Ordering::Relaxed);
-                        return Ok(res);
-                    }
-                    Err(_) => {
-                        if attempt == 1 {
-                            return Err(primary_err);
-                        }
-                    }
-                },
-            }
-        }
-        unreachable!()
-    }
-
-    /// Sends a non-idempotent request (like registration) at most once over the network.
-    /// Falls back to `direct_client` ONLY when the local proxy refused connection before
-    /// any bytes left the device; never retries on timeout/TLS/read errors to avoid duplicates.
-    pub(crate) async fn send_once_safe_proxy<F>(
-        &self,
-        build: F,
-    ) -> Result<reqwest::Response, reqwest::Error>
-    where
-        F: Fn(&Client) -> reqwest::RequestBuilder,
-    {
-        let use_direct = self.prefer_direct.load(Ordering::Relaxed);
-        let primary = if use_direct {
-            &self.direct_client
-        } else {
-            &self.client
-        };
-        match build(primary).send().await {
-            Ok(res) => Ok(res),
-            Err(err) => {
-                if !use_direct
-                    && err.is_connect()
-                    && classify_reqwest_error(&err) == NetErrorKind::Proxy
-                {
-                    match build(&self.direct_client).send().await {
-                        Ok(res) => {
-                            self.prefer_direct.store(true, Ordering::Relaxed);
-                            Ok(res)
-                        }
-                        Err(direct_err) => Err(direct_err),
-                    }
-                } else {
-                    Err(err)
-                }
+                build(&self.client).send().await
             }
         }
     }
@@ -420,11 +335,7 @@ impl LinerApi {
     }
 
     pub fn http(&self) -> &Client {
-        if self.prefer_direct.load(Ordering::Relaxed) {
-            &self.direct_client
-        } else {
-            &self.client
-        }
+        &self.client
     }
 
     pub async fn logout(&self) {
@@ -912,6 +823,11 @@ impl LinerApi {
             Self::validate_relay_recording(track, &stream)?;
             return Ok(stream);
         }
+        // For a YouTube original, an opaque relay ID and a similar duration alone
+        // cannot distinguish a remix. Match catalog metadata before opening an exact SC ID.
+        if crate::innertube::normalize_video_id(&track.id).is_ok() {
+            return self.resolve_catalog_soundcloud_match(track).await;
+        }
         let primary_artist = track
             .artists
             .first()
@@ -931,7 +847,7 @@ impl LinerApi {
             let relay_error = format!("HTTP {status}: {body}");
             if status == reqwest::StatusCode::BAD_GATEWAY && is_legacy_soundcloud_search_miss(&body) {
                 return self
-                    .resolve_legacy_soundcloud_match(track)
+                    .resolve_catalog_soundcloud_match(track)
                     .await
                     .map_err(|error| format!("{relay_error} ({error})"));
             }
@@ -943,7 +859,7 @@ impl LinerApi {
             .await
             .map_err(|e| format!("Ошибка JSON ({path}): {e}"))?;
         if stream.recording_id.is_none() {
-            return self.resolve_legacy_soundcloud_match(track).await;
+            return self.resolve_catalog_soundcloud_match(track).await;
         }
         Self::validate_relay_recording(track, &stream)?;
         Ok(stream)
@@ -960,7 +876,7 @@ impl LinerApi {
         Ok(stream)
     }
 
-    async fn resolve_legacy_soundcloud_match(&self, reference: &Track) -> Result<ResolvedRelayStream, String> {
+    async fn resolve_catalog_soundcloud_match(&self, reference: &Track) -> Result<ResolvedRelayStream, String> {
         if reference.duration_ms == 0 || reference.artists.is_empty() || reference.title.trim().is_empty() {
             return Err("Не хватает метаданных для поиска записи SoundCloud".to_string());
         }
@@ -972,7 +888,7 @@ impl LinerApi {
             ))
             .await?;
         let candidates = response.items.into_iter().filter_map(|item| item.into_track());
-        for candidate in legacy_soundcloud_matches(reference, candidates).into_iter().take(3) {
+        for candidate in catalog_soundcloud_matches(reference, candidates).into_iter().take(3) {
             let Ok(mut stream) = self.resolve_soundcloud_id(&candidate.id).await else {
                 continue;
             };
@@ -1257,7 +1173,7 @@ fn is_legacy_soundcloud_search_miss(body: &str) -> bool {
         })
 }
 
-fn legacy_soundcloud_matches(reference: &Track, candidates: impl Iterator<Item = Track>) -> Vec<Track> {
+fn catalog_soundcloud_matches(reference: &Track, candidates: impl Iterator<Item = Track>) -> Vec<Track> {
     let title = normalize_name(&reference.title);
     let Some(artist) = reference.artists.first().map(|artist| normalize_name(&artist.name)) else {
         return Vec::new();
@@ -1282,21 +1198,48 @@ mod net_tests {
     use super::*;
 
     #[tokio::test]
+    async fn failed_proxy_never_retries_directly_or_changes_the_media_client() {
+        // A direct fallback would connect to the listening origin instead of failing.
+        let origin = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", origin.local_addr().unwrap());
+        let mut api = LinerApi::with_base_url(url.clone(), None);
+        api.client = Client::builder()
+            .proxy(reqwest::Proxy::all(format!("http://{}", proxy.local_addr().unwrap())).unwrap())
+            .timeout(Duration::from_secs(1))
+            .build().unwrap();
+        drop(proxy);
+        assert!(api.send_resilient(|c| c.get(&url)).await.is_err());
+        assert!(api.http().get(&url).send().await.is_err());
+        origin.set_nonblocking(true).unwrap();
+        assert_eq!(origin.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+    }
+
+    #[tokio::test]
+    async fn youtube_fallback_skips_a_same_length_remix_and_pins_the_original() {
+        check_catalog_fallback("albumTrack1", false).await;
+    }
+
+    #[tokio::test]
     async fn legacy_worker_502_retries_with_a_verified_catalog_id() {
+        check_catalog_fallback("sp:albumTrack1", true).await;
+    }
+
+    async fn check_catalog_fallback(track_id: &str, legacy: bool) {
         use std::io::{BufRead, BufReader, Write};
         use std::net::TcpListener;
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base_url = format!("http://{}", listener.local_addr().unwrap());
-        let api = LinerApi::with_base_url(base_url.clone(), None);
-        api.prefer_direct.store(true, Ordering::Relaxed);
+        let mut api = LinerApi::with_base_url(base_url.clone(), None);
+        api.client = Client::builder().no_proxy().build().unwrap();
         let responses = [
-            ("/v1/stream/resolve?videoId=albumTrack1&", "502 Bad Gateway", json!({
+            ("/v1/stream/resolve?videoId=sp%3AalbumTrack1&", "502 Bad Gateway", json!({
                 "code": "STREAM_UNAVAILABLE",
                 "message": "Unable to resolve relay stream (sc:no-playable-in-15)."
             })),
             ("/v1/catalog/search?", "200 OK", json!({ "items": [
-                { "type": "track", "id": "sc:10", "title": "Other song", "artists": [{ "name": "Artist" }], "durationMs": 165_000 },
+                { "type": "track", "id": "sc:10", "title": "Song (Remix)", "artists": [{ "name": "Artist" }], "durationMs": 165_000 },
                 { "type": "track", "id": "sc:11", "title": "Song", "artists": [{ "name": "Artist" }], "durationMs": 165_000 }
             ] })),
             ("/v1/stream/resolve?videoId=sc%3A11 ", "200 OK", json!({
@@ -1306,7 +1249,7 @@ mod net_tests {
             })),
         ];
         let server = std::thread::spawn(move || {
-            for (path, status, body) in responses {
+            for (path, status, body) in responses.into_iter().skip(usize::from(!legacy)) {
                 let (mut client, _) = listener.accept().unwrap();
                 client.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
                 let mut reader = BufReader::new(&client);
@@ -1324,7 +1267,7 @@ mod net_tests {
             }
         });
         let reference: Track = serde_json::from_value(json!({
-            "id": "albumTrack1", "title": "Song", "durationMs": 165_000,
+            "id": track_id, "title": "Song", "durationMs": 165_000,
             "artists": [{ "name": "Artist" }]
         })).unwrap();
         let stream = tokio::time::timeout(Duration::from_secs(5), api.resolve_stream(&reference))
@@ -1381,7 +1324,7 @@ mod net_tests {
         ].into_iter().map(|(id, title, artist, duration)| serde_json::from_value(json!({
             "id": id, "title": title, "artists": [{"name": artist}], "durationMs": duration
         })).unwrap());
-        let matches = legacy_soundcloud_matches(&reference, candidates);
+        let matches = catalog_soundcloud_matches(&reference, candidates);
         assert_eq!(matches.len(), 1);
         let id = &matches[0].id;
         let mut stream: ResolvedRelayStream = serde_json::from_value(json!({

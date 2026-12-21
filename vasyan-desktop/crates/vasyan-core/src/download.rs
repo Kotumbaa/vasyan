@@ -57,13 +57,13 @@ async fn fetch_bytes_with_retry(client: &Client, url: &str) -> Result<Vec<u8>, S
                 if resp.status().is_success() {
                     match resp.bytes().await {
                         Ok(bytes) => return Ok(bytes.to_vec()),
-                        Err(e) => last_err = format!("Read body failed: {e}"),
+                        Err(e) => last_err = format!("Read body failed: {}", e.without_url()),
                     }
                 } else {
                     last_err = format!("HTTP {}", resp.status());
                 }
             }
-            Err(e) => last_err = format!("Request failed: {e}"),
+            Err(e) => last_err = format!("Request failed: {}", e.without_url()),
         }
         if attempt + 1 < MAX_RETRIES {
             tokio::time::sleep(std::time::Duration::from_millis(300 * (attempt as u64 + 1))).await;

@@ -478,7 +478,7 @@ impl VasyanApp {
             playlist_tracks_scroll: SmoothScroll::new(),
             queue_scroll: SmoothScroll::new(),
             settings_scroll: SmoothScroll::new(),
-            reduced_motion: motion::system_reduced_motion(),
+            reduced_motion: window.prefers_reduced_motion() || motion::system_reduced_motion(),
             ticker_wake: Arc::new(tokio::sync::Notify::new()),
             queue_spring: Spring1D::critically_damped(0.0, 0.26),
             context_menu_spring: Spring1D::critically_damped(0.0, 0.16),
@@ -1080,8 +1080,8 @@ impl Render for VasyanApp {
             .relative()
             .bg(linear_gradient(
                 145.0,
-                linear_color_stop(backdrop, 0.0),
-                linear_color_stop(theme::base_bg(), grad_stop),
+                linear_color_stop(backdrop.opacity(theme::WINDOW_ALPHA), 0.0),
+                linear_color_stop(theme::base_bg().opacity(theme::WINDOW_ALPHA), grad_stop),
             ))
             .font_family(FONT_FAMILY)
             // Soft blurred ambient cover layer behind entire workspace

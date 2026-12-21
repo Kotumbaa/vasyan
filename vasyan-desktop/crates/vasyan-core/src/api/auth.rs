@@ -77,10 +77,8 @@ impl LinerApi {
     ) -> Result<AuthSession, String> {
         let payload = registration(&email, &password, &username)?;
         let url = format!("{}/v1/auth/register", self.base_url());
-        // A timeout may happen after the account was created. Never resubmit automatically
-        // (only fall back from a dead local proxy before any bytes leave the device).
-        let response = self
-            .send_once_safe_proxy(|c| c.post(&url).json(&payload))
+        // A timeout may happen after the account was created. Never resubmit automatically.
+        let response = self.http().post(&url).json(&payload).send()
             .await
             .map_err(|e| friendly_register_network_error(&e))?;
         self.accept_session(response).await

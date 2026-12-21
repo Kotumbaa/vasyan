@@ -1747,7 +1747,17 @@ impl Window {
         self.platform_window.show_window_menu(position)
     }
 
-    /// Tells the compositor to take control of window movement (Wayland and X11)
+    /// Change the window level between normal and floating on AppKit.
+    pub fn set_floating(&self, floating: bool) {
+        self.platform_window.set_floating(floating)
+    }
+
+    /// Whether AppKit requests reduced motion for this user.
+    pub fn prefers_reduced_motion(&self) -> bool {
+        self.platform_window.prefers_reduced_motion()
+    }
+
+    /// Tells the compositor to take control of window movement (macOS, Wayland and X11)
     ///
     /// Events may not be received during a move operation.
     pub fn start_window_move(&self) {

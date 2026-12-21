@@ -10,7 +10,6 @@ const VISITOR_SESSION_TTL: Duration = Duration::from_secs(5 * 3600 + 1800);
 const VISITOR_FAILURE_COOLDOWN: Duration = Duration::from_secs(60);
 const VISITOR_FETCH_TIMEOUT: Duration = Duration::from_secs(4);
 const INNERTUBE_TIMEOUT: Duration = Duration::from_secs(8);
-const INNERTUBE_CONNECT_RACE_TIMEOUT: Duration = Duration::from_secs(4);
 // TVHTML5 (OAuth) temporarily disabled: YouTube returns UNPLAYABLE ("The page needs to be reloaded.").
 // const TVHTML5_UNPLAYABLE_COOLDOWN: Duration = Duration::from_secs(30 * 60);
 
@@ -23,8 +22,6 @@ struct VisitorState {
 
 static VISITOR_STATE: OnceLock<Mutex<VisitorState>> = OnceLock::new();
 // static TVHTML5_COOLDOWN_UNTIL: OnceLock<std::sync::Mutex<Option<Instant>>> = OnceLock::new();
-static YT_IPV4_CLIENT: OnceLock<Client> = OnceLock::new();
-static PREFER_YT_IPV4: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PREFERRED_PROFILE_IDX: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 static VISITOR_HEALTHY: std::sync::atomic::AtomicBool =
@@ -106,22 +103,6 @@ fn ordered_profile_indices(preferred: usize, len: usize) -> Vec<usize> {
     order
 }
 
-fn yt_ipv4_client() -> &'static Client {
-    YT_IPV4_CLIENT.get_or_init(|| {
-        #[allow(unused_mut)]
-        let mut builder = Client::builder()
-            .no_proxy()
-            .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
-            .connect_timeout(Duration::from_secs(3))
-            .timeout(INNERTUBE_TIMEOUT)
-            .tcp_keepalive(Duration::from_secs(30));
-        #[cfg(target_os = "windows")]
-        {
-            builder = builder.use_native_tls();
-        }
-        builder.build().expect("Failed to build YouTube IPv4 HTTP client")
-    })
-}
 
 // fn is_tvhtml5_cooled_down() -> bool {
 //     let lock = TVHTML5_COOLDOWN_UNTIL.get_or_init(|| std::sync::Mutex::new(None));
@@ -492,11 +473,14 @@ async fn get_visitor_data(client: &Client) -> Option<String> {
         .send()
         .await;
 
+    if let Ok(response) = &fetched {
+        log_route("visitor", response);
+    }
     match fetched {
         Ok(res) if res.status().is_success() => match res.text().await {
             Ok(body) => {
                 if let Some(vd) = extract_visitor_data(&body) {
-                    logger::log("yt", format!("Fetched visitorData ({}..)", &vd[..vd.len().min(16)]));
+                    logger::log("yt", "Fetched visitorData");
                     state.value = Some(vd.clone());
                     state.expires_at = Some(Instant::now() + VISITOR_SESSION_TTL);
                     state.failed_at = None;
@@ -517,13 +501,19 @@ async fn get_visitor_data(client: &Client) -> Option<String> {
 }
 
 fn format_reqwest_err(err: &reqwest::Error) -> String {
-    let mut parts = vec![err.to_string()];
-    let mut cur: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(err);
-    while let Some(src) = cur {
-        parts.push(src.to_string());
-        cur = src.source();
-    }
-    parts.join(": ")
+    format!("{:?}", crate::api::classify_reqwest_error(err))
+}
+
+// Report only the local transport observation, never addresses, credentials or signed URLs.
+// A non-loopback peer can also be a remote proxy or an OS-level tunnel.
+pub(crate) fn log_route(stage: &'static str, response: &reqwest::Response) {
+    let peer = match response.remote_addr() {
+        Some(addr) if addr.ip().is_loopback() => "loopback",
+        Some(_) => "non-loopback",
+        None => "unknown",
+    };
+    let status = response.status().as_u16();
+    logger::log("route", format!("stage={stage} policy=system peer={peer} status={status}"));
 }
 
 pub(crate) fn parse_clen_from_url(url: &str) -> Option<u64> {
@@ -598,6 +588,7 @@ async fn assert_stream_reachable(
             .await
         {
             Ok(res) => {
+                log_route("googlevideo-probe", &res);
                 let status = res.status();
                 if status.is_success() {
                     return Ok(());
@@ -605,7 +596,9 @@ async fn assert_stream_reachable(
                 return Err(format!("stream url rejected with {}", status.as_u16()));
             }
             Err(e) => {
-                last_err = format!("stream probe network: {}", format_reqwest_err(&e));
+                let kind = format_reqwest_err(&e);
+                logger::log("route", format!("stage=googlevideo-probe policy=system error={kind}"));
+                last_err = format!("stream probe network: {kind}");
             }
         }
     }
@@ -647,68 +640,32 @@ async fn try_profile(
         },
     });
 
-    let send_once = |target_client: &Client| {
-        let mut req = target_client
-            .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-            .timeout(INNERTUBE_TIMEOUT)
-            .header("Origin", "https://www.youtube.com")
-            .header("X-Origin", "https://www.youtube.com")
-            .header("X-YouTube-Client-Name", profile.client_id_header)
-            .header("X-YouTube-Client-Version", profile.client_version)
-            .header("User-Agent", profile.user_agent);
-        if let Some(vd) = visitor_data {
-            req = req.header("X-Goog-Visitor-Id", vd);
-        }
-        if let Some(token) = auth_bearer {
-            req = req
-                .header("Authorization", format!("Bearer {token}"))
-                .header("Referer", "https://www.youtube.com/tv");
-        }
-        req.json(&body).send()
-    };
+    let mut req = client
+        .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+        .timeout(INNERTUBE_TIMEOUT)
+        .header("Origin", "https://www.youtube.com")
+        .header("X-Origin", "https://www.youtube.com")
+        .header("X-YouTube-Client-Name", profile.client_id_header)
+        .header("X-YouTube-Client-Version", profile.client_version)
+        .header("User-Agent", profile.user_agent);
+    if let Some(vd) = visitor_data {
+        req = req.header("X-Goog-Visitor-Id", vd);
+    }
+    if let Some(token) = auth_bearer {
+        req = req
+            .header("Authorization", format!("Bearer {token}"))
+            .header("Referer", "https://www.youtube.com/tv");
+    }
 
-    let prefer_v4 = PREFER_YT_IPV4.load(std::sync::atomic::Ordering::Relaxed);
-    let (primary, secondary) = if prefer_v4 {
-        (yt_ipv4_client(), client)
-    } else {
-        (client, yt_ipv4_client())
-    };
-
-    let primary_res = tokio::time::timeout(INNERTUBE_CONNECT_RACE_TIMEOUT, send_once(primary)).await;
-    let res = match primary_res {
-        Ok(Ok(ok)) => ok,
-        primary_fail => {
-            let primary_err = match primary_fail {
-                Ok(Err(e)) => format_reqwest_err(&e),
-                Err(_) => "operation timed out".to_string(),
-                Ok(Ok(_)) => unreachable!(),
-            };
-            let is_connect_or_timeout = primary_err.to_ascii_lowercase().contains("connect")
-                || primary_err.to_ascii_lowercase().contains("timed out")
-                || primary_err.to_ascii_lowercase().contains("reset")
-                || primary_err.to_ascii_lowercase().contains("handshake");
-            if !is_connect_or_timeout {
-                return Err(format!("network: {primary_err}"));
-            }
-            logger::log(
-                "yt",
-                format!(
-                    "Primary YT transport failed ({primary_err}); retrying via {}",
-                    if prefer_v4 { "default" } else { "IPv4 direct" }
-                ),
-            );
-            match send_once(secondary).await {
-                Ok(ok) => {
-                    PREFER_YT_IPV4.store(!prefer_v4, std::sync::atomic::Ordering::Relaxed);
-                    ok
-                }
-                Err(e) => return Err(format!("network: {}", format_reqwest_err(&e))),
-            }
-        }
-    };
-    let res = res.error_for_status().map_err(|e| format!("http: {e}"))?;
-
-    let payload: Value = res.json().await.map_err(|e| format!("json: {e}"))?;
+    // Keep visitorData, player, probes and downloads on the caller's shared client.
+    let res = req.json(&body).send().await.map_err(|e| {
+        let kind = format_reqwest_err(&e);
+        logger::log("route", format!("stage=innertube policy=system error={kind}"));
+        format!("network: {kind}")
+    })?;
+    log_route("innertube", &res);
+    let res = res.error_for_status().map_err(|e| format!("http: {}", e.without_url()))?;
+    let payload: Value = res.json().await.map_err(|e| format!("json: {}", e.without_url()))?;
 
     let status = payload["playabilityStatus"]["status"].as_str().unwrap_or("");
     if status != "OK" {
@@ -805,6 +762,19 @@ fn read_u64(value: &Value) -> Option<u64> {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[tokio::test]
+    async fn route_diagnostics_exclude_signed_url_and_user_data() {
+        let response = reqwest::Client::new()
+            .get("invalid-scheme://private.example/path?token=private-test-value")
+            .send()
+            .await
+            .unwrap_err();
+        let message = format_reqwest_err(&response);
+        assert!(!message.contains("private"));
+        assert!(!message.contains("://"));
+        assert!(!message.contains("token"));
+    }
 
     #[test]
     fn ordered_profile_indices_puts_sticky_winner_first() {
