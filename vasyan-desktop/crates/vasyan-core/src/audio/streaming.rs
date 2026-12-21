@@ -283,7 +283,7 @@ pub async fn prepare_and_play(
 
 pub type LiveBytesReceiver = tokio::sync::oneshot::Receiver<Arc<Vec<u8>>>;
 
-const PROGRESSIVE_FIRST_START_BYTES: usize = 256 * 1024;
+const PROGRESSIVE_FIRST_START_BYTES: usize = 64 * 1024;
 const PROGRESSIVE_CHUNK_SIZE: u64 = 1024 * 1024;
 
 /// Spawns sequential keep-alive download for a `googlevideo` stream into a `ProgressiveBuffer`.
@@ -320,18 +320,47 @@ async fn start_progressive_live_download(
             }
             let end = (start + PROGRESSIVE_CHUNK_SIZE).min(total) - 1;
             let chunk_url = crate::innertube::url_with_range(&url, start, end);
-            let mut req = client.get(&chunk_url).timeout(Duration::from_secs(15));
-            if let Some(ref ua) = user_agent {
-                req = req.header("User-Agent", ua.as_str());
-            }
 
-            let mut resp = match req.send().await {
-                Ok(r) => r,
-                Err(e) => {
-                    let err = format!("Ошибка загрузки чанка {start}-{end}: {e}");
-                    buf_task.fail(err.clone());
+            let mut resp_opt = None;
+            let mut last_send_err = String::new();
+            for attempt in 0..2 {
+                if attempt > 0 {
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                }
+                if engine.current_epoch() != epoch {
+                    buf_task.cancel();
                     if let Some(tx) = ready_tx.take() {
-                        let _ = tx.send(Err(err));
+                        let _ = tx.send(Err("Прервано переключением трека".to_string()));
+                    }
+                    return;
+                }
+                let mut req = client.get(&chunk_url).timeout(Duration::from_secs(15));
+                if let Some(ref ua) = user_agent {
+                    req = req.header("User-Agent", ua.as_str());
+                }
+                match req.send().await {
+                    Ok(r) => {
+                        resp_opt = Some(r);
+                        break;
+                    }
+                    Err(e) => {
+                        last_send_err = format!("Ошибка загрузки чанка {start}-{end}: {e}");
+                        logger::log(
+                            "stream",
+                            format!(
+                                "Live chunk {start}-{end} send failed (attempt {}): {e}",
+                                attempt + 1
+                            ),
+                        );
+                    }
+                }
+            }
+            let mut resp = match resp_opt {
+                Some(r) => r,
+                None => {
+                    buf_task.fail(last_send_err.clone());
+                    if let Some(tx) = ready_tx.take() {
+                        let _ = tx.send(Err(last_send_err));
                     }
                     return;
                 }

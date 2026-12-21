@@ -166,6 +166,10 @@ mod desktop {
                 .unwrap_or(false)
         }
 
+        pub fn is_finished(&self) -> bool {
+            self.state.lock().map(|g| g.finished).unwrap_or(false)
+        }
+
         pub fn complete_bytes(&self) -> Option<Arc<Vec<u8>>> {
             let guard = self.state.lock().ok()?;
             if guard.finished && guard.error.is_none() && !guard.cancelled {
@@ -179,11 +183,16 @@ mod desktop {
     pub struct ProgressiveReader {
         buf: Arc<ProgressiveBuffer>,
         pos: u64,
+        seekable: bool,
     }
 
     impl ProgressiveReader {
-        pub fn new(buf: Arc<ProgressiveBuffer>) -> Self {
-            Self { buf, pos: 0 }
+        pub fn new(buf: Arc<ProgressiveBuffer>, seekable: bool) -> Self {
+            Self {
+                buf,
+                pos: 0,
+                seekable,
+            }
         }
     }
 
@@ -240,7 +249,7 @@ mod desktop {
 
     impl MediaSource for ProgressiveReader {
         fn is_seekable(&self) -> bool {
-            true
+            self.seekable
         }
 
         fn byte_len(&self) -> Option<u64> {
@@ -366,8 +375,17 @@ impl SymphoniaSource {
     pub fn open_progressive(buf: Arc<ProgressiveBuffer>, skip_ms: u64) -> Result<Self, String> {
         let len = buf.total_len() as usize;
         let is_mp4 = buf.is_mp4();
+        // When starting live from offset 0 before EOF, mark the stream unseekable so
+        // symphonia-format-isomp4 stops scanning atoms right after moov/sidx instead of
+        // blocking until the entire file finishes downloading. Seeks/finished streams keep full seeking.
+        let seekable = skip_ms > 0 || buf.is_finished();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-            Self::open_media_inner(Box::new(ProgressiveReader::new(buf)), is_mp4, len, skip_ms)
+            Self::open_media_inner(
+                Box::new(ProgressiveReader::new(buf, seekable)),
+                is_mp4,
+                len,
+                skip_ms,
+            )
         }));
         Self::unwrap_open_panic(result)
     }
@@ -603,7 +621,7 @@ mod tests {
             buf_writer.finish();
         });
 
-        let mut reader = ProgressiveReader::new(std::sync::Arc::clone(&buf));
+        let mut reader = ProgressiveReader::new(std::sync::Arc::clone(&buf), true);
         let mut out = Vec::new();
         reader.read_to_end(&mut out).expect("read_to_end");
         assert_eq!(&out, b"helloworld");
@@ -620,7 +638,7 @@ mod tests {
     fn progressive_reader_propagates_failure() {
         let buf = ProgressiveBuffer::new(10);
         buf.append(b"abc");
-        let mut reader = ProgressiveReader::new(std::sync::Arc::clone(&buf));
+        let mut reader = ProgressiveReader::new(std::sync::Arc::clone(&buf), true);
         let mut first = [0u8; 3];
         reader.read_exact(&mut first).expect("first chunk");
         assert_eq!(&first, b"abc");
