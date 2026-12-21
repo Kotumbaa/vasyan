@@ -178,7 +178,10 @@ impl VasyanApp {
                         app.push_lan_state(true);
                     }
                     Err(e) => {
-                        logger::log("gpui-player", format!("Playback error: {e}"));
+                        logger::log(
+                            "gpui-player",
+                            format!("Playback error for {}: {e}", outcome.track_id),
+                        );
                         app.audio.stop();
                         app.stream_source_label = "Недоступно".to_string();
                         app.set_playback_state(false, false);

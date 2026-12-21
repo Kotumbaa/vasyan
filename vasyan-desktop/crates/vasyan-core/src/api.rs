@@ -388,6 +388,21 @@ impl LinerApi {
         path: &str,
         body: Option<&serde_json::Value>,
     ) -> Result<reqwest::Response, String> {
+        let res = self.send_authenticated(method, path, body).await?;
+        if !res.status().is_success() {
+            let status = res.status();
+            let text = res.text().await.unwrap_or_default();
+            return Err(format!("HTTP {status}: {text}"));
+        }
+        Ok(res)
+    }
+
+    async fn send_authenticated(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<reqwest::Response, String> {
         let token = self
             .session
             .read()
@@ -419,12 +434,6 @@ impl LinerApi {
                     .await
                     .map_err(|e| format_net_err("Ошибка сети", &e))?;
             }
-        }
-
-        if !res.status().is_success() {
-            let status = res.status();
-            let text = res.text().await.unwrap_or_default();
-            return Err(format!("HTTP {status}: {text}"));
         }
 
         Ok(res)
@@ -818,7 +827,24 @@ impl LinerApi {
             track.duration_ms,
             url_encode(primary_artist)
         );
-        let stream: ResolvedRelayStream = self.get_json(&path).await?;
+        let res = self.send_authenticated(reqwest::Method::GET, &path, None).await?;
+        if !res.status().is_success() {
+            let status = res.status();
+            let body = res.text().await.unwrap_or_default();
+            let relay_error = format!("HTTP {status}: {body}");
+            if status == reqwest::StatusCode::BAD_GATEWAY && is_legacy_soundcloud_search_miss(&body) {
+                return self
+                    .resolve_legacy_soundcloud_match(track)
+                    .await
+                    .map_err(|error| format!("{relay_error} ({error})"));
+            }
+            return Err(relay_error);
+        }
+
+        let stream: ResolvedRelayStream = res
+            .json()
+            .await
+            .map_err(|e| format!("Ошибка JSON ({path}): {e}"))?;
         if stream.recording_id.is_none() {
             return self.resolve_legacy_soundcloud_match(track).await;
         }
@@ -838,6 +864,9 @@ impl LinerApi {
     }
 
     async fn resolve_legacy_soundcloud_match(&self, reference: &Track) -> Result<ResolvedRelayStream, String> {
+        if reference.duration_ms == 0 || reference.artists.is_empty() || reference.title.trim().is_empty() {
+            return Err("Не хватает метаданных для поиска записи SoundCloud".to_string());
+        }
         let query = format!("{} {}", reference.artist_names(), reference.title);
         let response: SearchResponse = self
             .get_json(&format!(
@@ -1121,6 +1150,16 @@ fn confirm_exact_soundcloud_id(stream: &mut ResolvedRelayStream, id: &str) -> Re
     Ok(())
 }
 
+fn is_legacy_soundcloud_search_miss(body: &str) -> bool {
+    let Ok(payload) = serde_json::from_str::<serde_json::Value>(body) else {
+        return false;
+    };
+    payload["code"] == "STREAM_UNAVAILABLE"
+        && payload["message"].as_str().is_some_and(|message| {
+            message.contains("(sc:0-results)") || message.contains("(sc:no-playable-in-")
+        })
+}
+
 fn legacy_soundcloud_matches(reference: &Track, candidates: impl Iterator<Item = Track>) -> Vec<Track> {
     let title = normalize_name(&reference.title);
     let Some(artist) = reference.artists.first().map(|artist| normalize_name(&artist.name)) else {
@@ -1144,6 +1183,67 @@ fn legacy_soundcloud_matches(reference: &Track, candidates: impl Iterator<Item =
 #[cfg(test)]
 mod net_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn legacy_worker_502_retries_with_a_verified_catalog_id() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let api = LinerApi::with_base_url(base_url.clone(), None);
+        api.prefer_direct.store(true, Ordering::Relaxed);
+        let responses = [
+            ("/v1/stream/resolve?videoId=albumTrack1&", "502 Bad Gateway", json!({
+                "code": "STREAM_UNAVAILABLE",
+                "message": "Unable to resolve relay stream (sc:no-playable-in-15)."
+            })),
+            ("/v1/catalog/search?", "200 OK", json!({ "items": [
+                { "type": "track", "id": "sc:10", "title": "Other song", "artists": [{ "name": "Artist" }], "durationMs": 165_000 },
+                { "type": "track", "id": "sc:11", "title": "Song", "artists": [{ "name": "Artist" }], "durationMs": 165_000 }
+            ] })),
+            ("/v1/stream/resolve?videoId=sc%3A11 ", "200 OK", json!({
+                "url": format!("{base_url}/v1/stream/play.m3u8?videoId=sc%3A11"),
+                "source": "soundcloud",
+                "isHls": true
+            })),
+        ];
+        let server = std::thread::spawn(move || {
+            for (path, status, body) in responses {
+                let (mut client, _) = listener.accept().unwrap();
+                client.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut reader = BufReader::new(&client);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert!(line.starts_with(&format!("GET {path}")), "{line}");
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let body = body.to_string();
+                write!(client, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        let reference: Track = serde_json::from_value(json!({
+            "id": "albumTrack1", "title": "Song", "durationMs": 165_000,
+            "artists": [{ "name": "Artist" }]
+        })).unwrap();
+        let stream = tokio::time::timeout(Duration::from_secs(5), api.resolve_stream(&reference))
+            .await.unwrap().unwrap();
+        assert_eq!(stream.recording_id.as_deref(), Some("sc:11"));
+        assert_eq!(stream.duration_ms, 165_000);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn modern_worker_rejection_does_not_repeat_soundcloud_search() {
+        assert!(!is_legacy_soundcloud_search_miss(
+            r#"{"code":"STREAM_UNAVAILABLE","message":"Unable to resolve relay stream (sc:matching-recording-unavailable)."}"#,
+        ));
+        assert!(!is_legacy_soundcloud_search_miss("Bad Gateway"));
+    }
 
     #[test]
     fn relay_plays_only_a_pinned_and_verified_recording() {
