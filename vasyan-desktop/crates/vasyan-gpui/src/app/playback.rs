@@ -343,22 +343,63 @@ impl VasyanApp {
             let api = self.api.clone();
             let engine = self.audio.clone();
             let effective_vol = effective_audio_volume(self.volume, self.current_norm_gain);
+            let track_opt = self.current_track().cloned();
+            let preferred_platform = self.preferred_platform.clone();
+            let cache_max_mb = self.cache_max_mb;
+            let is_live = matches!(src, ActiveStreamSource::ProgressiveLive { .. });
             cx.spawn(async move |this, cx| {
-                let res = runtime::run_tokio(async move {
-                    play_from_source_with_autoplay(
+                let outcome = runtime::run_tokio(async move {
+                    let first = play_from_source_with_autoplay(
                         api.http().clone(),
-                        engine,
+                        engine.clone(),
                         &src,
                         epoch,
                         clamped_ms,
                         effective_vol,
                         was_playing,
                     )
-                    .await
+                    .await;
+                    match first {
+                        Ok(()) => (Ok(()), None),
+                        Err(err) if is_live && err.contains("403") => {
+                            if let Some(track) = track_opt {
+                                logger::log(
+                                    "seek",
+                                    format!(
+                                        "Seek to {clamped_ms}ms hit 403 on live buffer; recovering stream"
+                                    ),
+                                );
+                                match playback::recover_and_seek(
+                                    api,
+                                    engine,
+                                    track,
+                                    epoch,
+                                    clamped_ms,
+                                    effective_vol,
+                                    was_playing,
+                                    preferred_platform,
+                                    cache_max_mb,
+                                )
+                                .await
+                                {
+                                    Ok(replacement) => (Ok(()), Some(replacement)),
+                                    Err(rec_err) => (Err(rec_err), None),
+                                }
+                            } else {
+                                (Err(err), None)
+                            }
+                        }
+                        Err(err) => (Err(err), None),
+                    }
                 })
                 .await;
+                let (res, replacement) = outcome;
                 let _ = this.update(cx, |app, cx| {
                     if app.audio.current_epoch() == epoch {
+                        if let Some((new_src, new_label)) = replacement {
+                            app.active_stream = Some(new_src);
+                            app.stream_source_label = new_label;
+                        }
                         if let Err(ref err) = res {
                             logger::log(
                                 "seek",
@@ -366,7 +407,9 @@ impl VasyanApp {
                             );
                         }
                         // Pause/resume may have changed while the seek was being decoded.
-                        let playing = app.is_playing && res.is_ok();
+                        // On error, preserve current playing state instead of falsely showing paused
+                        // while the previous sink continues playing.
+                        let playing = app.is_playing;
                         if res.is_ok() && playing != was_playing {
                             if playing {
                                 app.audio.resume();

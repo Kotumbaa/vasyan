@@ -14,11 +14,13 @@ pub use engine::AudioEngine;
 pub use loudness::{effective_audio_volume, measure_bytes_loudness_db, normalization_gain};
 #[cfg(feature = "desktop-audio")]
 pub use streaming::{
-    play_cached_bytes, play_cached_bytes_fade, play_from_source, play_from_source_with_autoplay,
+    download_progressive_bytes as download_bytes_for_recovery, play_cached_bytes,
+    play_cached_bytes_fade, play_from_source, play_from_source_with_autoplay,
     prefetch_progressive_bytes, prepare_and_play, prepare_and_play_fade,
     prepare_and_play_fade_stream, ActiveStreamSource, HlsSegment, LiveBytesReceiver,
 };
 #[cfg(all(test, feature = "desktop-audio"))]
+#[allow(unused_imports)]
 pub(crate) use streaming::download_progressive_bytes;
 
 #[cfg(all(test, feature = "desktop-audio"))]

@@ -522,6 +522,82 @@ fn shared_stream_resolver() -> &'static vasyan_core::stream_resolver::StreamReso
     RESOLVER.get_or_init(vasyan_core::stream_resolver::StreamResolver::new)
 }
 
+pub async fn recover_and_seek(
+    api: LinerApi,
+    engine: AudioEngine,
+    track: Track,
+    epoch: u64,
+    target_ms: u64,
+    effective_vol: f32,
+    auto_play: bool,
+    preferred_platform: String,
+    cache_max_mb: u64,
+) -> Result<(ActiveStreamSource, String), String> {
+    shared_stream_resolver().invalidate(&track.id);
+    let stream = match resolve_youtube_recording_with_probe(&api, &track, true, false).await {
+        Ok(s) => s,
+        Err(_) => resolve_with_priority(&api, &track, &preferred_platform).await?,
+    };
+    if engine.current_epoch() != epoch {
+        return Err("Прервано переключением трека".to_string());
+    }
+    let source_label = if stream.source == "soundcloud" {
+        "SC".to_string()
+    } else {
+        "YT".to_string()
+    };
+    if stream.is_hls {
+        let (src, _, _, _) = prepare_and_play_fade_stream(
+            api.http().clone(),
+            engine.clone(),
+            stream,
+            epoch,
+            effective_vol,
+            track.duration_ms,
+            false,
+            0,
+        )
+        .await
+        .map(|(s, d, l, b, _)| (s, d, l, b))?;
+        vasyan_core::audio::play_from_source_with_autoplay(
+            api.http().clone(),
+            engine,
+            &src,
+            epoch,
+            target_ms,
+            effective_vol,
+            auto_play,
+        )
+        .await?;
+        return Ok((src, source_label));
+    }
+    let bytes = Arc::new(
+        vasyan_core::audio::download_bytes_for_recovery(api.http(), &stream).await?,
+    );
+    if engine.current_epoch() != epoch {
+        return Err("Прервано переключением трека".to_string());
+    }
+    let src = ActiveStreamSource::Progressive {
+        bytes: Arc::clone(&bytes),
+        duration_ms: stream.duration_ms.max(track.duration_ms),
+    };
+    vasyan_core::audio::play_from_source_with_autoplay(
+        api.http().clone(),
+        engine,
+        &src,
+        epoch,
+        target_ms,
+        effective_vol,
+        auto_play,
+    )
+    .await?;
+    let save_id = track.id.clone();
+    tokio::task::spawn_blocking(move || {
+        storage::save_cached_audio(&save_id, &bytes, cache_max_mb);
+    });
+    Ok((src, source_label))
+}
+
 async fn resolve_with_priority(
     api: &LinerApi,
     track: &Track,

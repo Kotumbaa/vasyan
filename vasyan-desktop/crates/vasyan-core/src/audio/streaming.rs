@@ -180,7 +180,7 @@ async fn fetch_chunk_with_retry(
     Err(last_err)
 }
 
-pub(crate) async fn download_progressive_bytes(
+pub async fn download_progressive_bytes(
     client: &Client,
     stream: &ResolvedRelayStream,
 ) -> Result<Vec<u8>, String> {
@@ -380,7 +380,7 @@ async fn start_progressive_live_download(
                         format!("Live progressive hit HTTP 403 at offset {start}; invalidating visitorData"),
                     );
                     crate::innertube::invalidate_visitor_data();
-                    crate::innertube::deprioritize_preferred_profile();
+                    crate::innertube::deprioritize_profile_for_url(&url);
                 }
                 buf_task.fail(err.clone());
                 if let Some(tx) = ready_tx.take() {

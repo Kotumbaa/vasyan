@@ -29,7 +29,13 @@ static PREFERRED_PROFILE_IDX: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 static VISITOR_HEALTHY: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+static VISITOR_GEN: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 const PROFILE_HEDGE_DELAY: Duration = Duration::from_millis(700);
+
+pub fn visitor_generation() -> u64 {
+    VISITOR_GEN.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 pub fn is_visitor_healthy() -> bool {
     VISITOR_HEALTHY.load(std::sync::atomic::Ordering::Relaxed)
@@ -62,6 +68,30 @@ pub fn deprioritize_preferred_profile() {
             PROFILES.get(next).map(|p| p.client_name).unwrap_or("?")
         ),
     );
+}
+
+/// Switches sticky YT profile only if `failed_url` belongs to the currently preferred profile,
+/// preventing stale cached URLs from flipping away from a healthy sticky winner.
+pub fn deprioritize_profile_for_url(failed_url: &str) {
+    let cur = PREFERRED_PROFILE_IDX.load(std::sync::atomic::Ordering::Relaxed);
+    let Some(profile) = PROFILES.get(cur) else {
+        return;
+    };
+    let needle = format!("c={}", profile.client_name);
+    let matches_cur = failed_url
+        .split(['?', '&'])
+        .any(|part| part == needle);
+    if matches_cur {
+        deprioritize_preferred_profile();
+    } else {
+        logger::log(
+            "yt",
+            format!(
+                "Kept sticky YT profile {} (403 came from a stale non-preferred URL)",
+                profile.client_name
+            ),
+        );
+    }
 }
 
 fn ordered_profile_indices(preferred: usize, len: usize) -> Vec<usize> {
@@ -401,6 +431,7 @@ fn extract_visitor_data(text: &str) -> Option<String> {
 
 pub fn invalidate_visitor_data() {
     VISITOR_HEALTHY.store(false, std::sync::atomic::Ordering::Relaxed);
+    VISITOR_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if let Some(mutex) = VISITOR_STATE.get() {
         if let Ok(mut state) = mutex.try_lock() {
             state.value = None;

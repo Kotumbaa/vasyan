@@ -39,6 +39,7 @@ struct CachedEntry {
     track_id: String,
     stream: ResolvedRelayStream,
     expires_at: Instant,
+    visitor_gen: u64,
 }
 
 #[derive(Default)]
@@ -64,6 +65,11 @@ impl StreamResolver {
         let pos = guard.entries.iter().position(|e| e.track_id == track_id)?;
         let entry = guard.entries.remove(pos)?;
         if entry.expires_at > now + CACHE_EXPIRY_MARGIN {
+            if entry.stream.source == "youtube"
+                && entry.visitor_gen != innertube::visitor_generation()
+            {
+                return None;
+            }
             let stream = entry.stream.clone();
             guard.entries.push_back(entry);
             Some(stream)
@@ -82,6 +88,7 @@ impl StreamResolver {
                 track_id: track_id.to_string(),
                 stream,
                 expires_at: Instant::now() + ttl,
+                visitor_gen: innertube::visitor_generation(),
             });
         }
     }
