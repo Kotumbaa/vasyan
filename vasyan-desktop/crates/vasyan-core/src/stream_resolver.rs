@@ -160,7 +160,7 @@ impl StreamResolver {
                     );
                     return resolve_via_youtube_music_search(api, track, verify_stream, None)
                         .await
-                        .map_err(|_| relay_err);
+                        .map_err(|yt_err| source_errors(yt_err, relay_err));
                 }
             }
         }
@@ -178,7 +178,7 @@ impl StreamResolver {
                         );
                         return resolve_via_youtube_music_search(api, track, verify_stream, None)
                             .await
-                            .map_err(|_| relay_err);
+                            .map_err(|yt_err| source_errors(yt_err, relay_err));
                     }
                 }
             }
@@ -187,7 +187,7 @@ impl StreamResolver {
             } else {
                 Duration::from_secs(4)
             };
-            match tokio::time::timeout(
+            let yt_err = match tokio::time::timeout(
                 timeout_dur,
                 resolve_via_youtube_music_search(api, track, verify_stream, None),
             )
@@ -199,15 +199,20 @@ impl StreamResolver {
                         "resolver",
                         format!("YT Music match failed for {} ({e}), falling back to relay", track.id),
                     );
+                    e
                 }
                 Err(_) => {
                     logger::log(
                         "resolver",
                         format!("YT Music match timed out for {}, falling back to relay", track.id),
                     );
+                    "Истекло время проверки YouTube Music".to_string()
                 }
-            }
-            return api.resolve_stream(track).await;
+            };
+            return api
+                .resolve_stream(track)
+                .await
+                .map_err(|relay_err| source_errors(yt_err, relay_err));
         }
 
         // Standard YouTube video ID.
@@ -220,7 +225,9 @@ impl StreamResolver {
                             "resolver",
                             format!("Preferred SC failed for {} ({relay_err}), trying YT", track.id),
                         );
-                        resolve_youtube_recording(api, track, verify_stream).await
+                        resolve_youtube_recording(api, track, verify_stream)
+                            .await
+                            .map_err(|yt_err| source_errors(yt_err, relay_err))
                     }
                 }
             }
@@ -242,23 +249,29 @@ impl StreamResolver {
                             "resolver",
                             format!("Preferred YT failed for {} ({e}), falling back to relay", track.id),
                         );
-                        api.resolve_stream(track).await
+                        api.resolve_stream(track)
+                            .await
+                            .map_err(|relay_err| source_errors(e, relay_err))
                     }
                     Err(_) => {
                         logger::log(
                             "resolver",
                             format!("Preferred YT timed out for {}, falling back to relay", track.id),
                         );
-                        api.resolve_stream(track).await
+                        api.resolve_stream(track).await.map_err(|relay_err| {
+                            source_errors("Истекло время проверки YouTube".to_string(), relay_err)
+                        })
                     }
                 }
             }
             PlatformPriority::Auto => {
                 if self.is_prefer_relay_active() {
-                    if let Ok(s) = api.resolve_stream(track).await {
-                        return Ok(s);
-                    }
-                    return resolve_youtube_recording(api, track, verify_stream).await;
+                    return match api.resolve_stream(track).await {
+                        Ok(s) => Ok(s),
+                        Err(relay_err) => resolve_youtube_recording(api, track, verify_stream)
+                            .await
+                            .map_err(|yt_err| source_errors(yt_err, relay_err)),
+                    };
                 }
 
                 // 600ms head-start for direct YT; if slower, hedge with Worker relay in parallel.
@@ -276,7 +289,9 @@ impl StreamResolver {
                         {
                             self.mark_prefer_relay();
                         }
-                        api.resolve_stream(track).await
+                        api.resolve_stream(track)
+                            .await
+                            .map_err(|relay_err| source_errors(err, relay_err))
                     }
                     Err(_) => {
                         let relay_fut = api.resolve_stream(track);
@@ -284,10 +299,7 @@ impl StreamResolver {
                         tokio::select! {
                             yt_res = &mut yt_fut => match yt_res {
                                 Ok(yt) => Ok(yt),
-                                Err(_) => {
-                                    self.mark_prefer_relay();
-                                    relay_fut.await
-                                }
+                                Err(yt_err) => relay_fut.await.map_err(|relay_err| source_errors(yt_err, relay_err)),
                             },
                             relay_res = &mut relay_fut => match relay_res {
                                 Ok(r) => {
@@ -295,7 +307,7 @@ impl StreamResolver {
                                     Ok(r)
                                 }
                                 Err(relay_err) => {
-                                    yt_fut.await.map_err(|_| relay_err)
+                                    yt_fut.await.map_err(|yt_err| source_errors(yt_err, relay_err))
                                 }
                             }
                         }
@@ -304,6 +316,10 @@ impl StreamResolver {
             }
         }
     }
+}
+
+fn source_errors(youtube: String, soundcloud: String) -> String {
+    format!("YouTube ({youtube}), SoundCloud ({soundcloud})")
 }
 
 fn youtube_recording_candidates(
@@ -358,13 +374,31 @@ pub async fn resolve_youtube_recording(
     let Ok(video_id) = innertube::normalize_video_id(&track.id) else {
         return resolve_via_youtube_music_search(api, track, verify_stream, None).await;
     };
-    let stream =
-        innertube::resolve_youtube_audio_with_options(api.http(), video_id, verify_stream).await?;
-    if let Err(error) = check_duration(track.duration_ms, stream.duration_ms) {
-        logger::log("resolver", format!("Rejected YouTube {video_id}: {error}"));
-        return resolve_alternate_youtube_recording(api, track, verify_stream, video_id).await;
-    }
-    Ok(stream)
+    let direct =
+        innertube::resolve_youtube_audio_with_options(api.http(), video_id, verify_stream).await;
+    let error = match direct {
+        Ok(stream) => match check_duration(track.duration_ms, stream.duration_ms) {
+            Ok(()) => return Ok(stream),
+            Err(error) => error,
+        },
+        Err(error) if youtube_publication_unavailable(&error) => error,
+        Err(error) => return Err(error),
+    };
+
+    logger::log("resolver", format!("Rejected YouTube {video_id}: {error}"));
+    resolve_alternate_youtube_recording(api, track, verify_stream, video_id)
+        .await
+        .map_err(|alternate_err| format!("{error} ({alternate_err})"))
+}
+
+fn youtube_publication_unavailable(error: &str) -> bool {
+    error.split("playability=").skip(1).any(|message| {
+        let reason = message.split(';').next().unwrap_or(message);
+        matches!(
+            reason.trim_end_matches([')', '.']),
+            "The uploader has not made this video available in your country" | "This video is not available"
+        )
+    })
 }
 
 pub async fn resolve_alternate_youtube_recording(
@@ -431,6 +465,17 @@ mod tests {
             duration_ms,
             cover: None,
         }
+    }
+
+    #[test]
+    fn youtube_fallback_searches_for_another_publication_after_a_regional_denial() {
+        assert!(youtube_publication_unavailable(
+            "YouTube Innertube failed (IOS: playability=The uploader has not made this video available in your country)",
+        ));
+        assert!(youtube_publication_unavailable("playability=This video is not available"));
+        assert!(!youtube_publication_unavailable("playability=Sign in to confirm your age"));
+        assert!(!youtube_publication_unavailable("playability=This video is not available in Restricted Mode"));
+        assert!(!youtube_publication_unavailable("network: connection timed out"));
     }
 
     #[test]
