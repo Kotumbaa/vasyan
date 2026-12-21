@@ -23,6 +23,7 @@ ENV DB_PATH=/data/liner-db.sqlite
 
 COPY --from=build /app/dist/worker.mjs ./dist/worker.mjs
 COPY railway/server.mjs ./railway/server.mjs
+COPY railway/d1-http.mjs ./railway/d1-http.mjs
 COPY schema.sql ./schema.sql
 
 RUN mkdir -p /data

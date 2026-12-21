@@ -5,6 +5,7 @@ import { dirname, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import worker from "../dist/worker.mjs";
+import { createHttpD1Client } from "./d1-http.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(__dirname, "..");
@@ -14,15 +15,29 @@ const HOST = process.env.HOST || "0.0.0.0";
 const DB_PATH = process.env.DB_PATH || resolve(rootDir, "data", "liner-db.sqlite");
 const SCHEMA_PATH = process.env.SCHEMA_PATH || resolve(rootDir, "schema.sql");
 
-if (DB_PATH !== ":memory:") {
-  mkdirSync(dirname(DB_PATH), { recursive: true });
+const CF_ACCOUNT_ID = process.env.CF_ACCOUNT_ID?.trim() || "";
+const CF_D1_DATABASE_ID = process.env.CF_D1_DATABASE_ID?.trim() || "";
+const CF_API_TOKEN = process.env.CF_API_TOKEN?.trim() || "";
+
+const cfVarsPresent = [
+  CF_ACCOUNT_ID && "CF_ACCOUNT_ID",
+  CF_D1_DATABASE_ID && "CF_D1_DATABASE_ID",
+  CF_API_TOKEN && "CF_API_TOKEN",
+].filter(Boolean);
+
+if (cfVarsPresent.length > 0 && cfVarsPresent.length < 3) {
+  const missing = ["CF_ACCOUNT_ID", "CF_D1_DATABASE_ID", "CF_API_TOKEN"].filter(
+    (name) => !cfVarsPresent.includes(name),
+  );
+  throw new Error(
+    `Incomplete Cloudflare D1 HTTP configuration. Missing: ${missing.join(", ")}`,
+  );
 }
 
-const sqlite = new DatabaseSync(DB_PATH);
-sqlite.exec("PRAGMA journal_mode = WAL;");
-sqlite.exec("PRAGMA busy_timeout = 5000;");
-sqlite.exec("PRAGMA foreign_keys = ON;");
-sqlite.exec(readFileSync(SCHEMA_PATH, "utf8"));
+const useRemoteD1 = cfVarsPresent.length === 3;
+let sqlite = null;
+let d1;
+let dbLabel;
 
 function normalizeParam(value) {
   if (value === undefined) return null;
@@ -30,97 +45,117 @@ function normalizeParam(value) {
   return value;
 }
 
-function createPreparedStatement(sql, boundValues = []) {
-  const executeRun = () => {
-    const info = sqlite.prepare(sql).run(...boundValues);
-    return {
-      success: true,
-      meta: {
-        changes: Number(info.changes ?? 0),
-        last_row_id: Number(info.lastInsertRowid ?? 0),
-        changed_db: Number(info.changes ?? 0) > 0,
-        duration: 0,
-      },
-      results: [],
-    };
-  };
+if (useRemoteD1) {
+  d1 = createHttpD1Client({
+    accountId: CF_ACCOUNT_ID,
+    databaseId: CF_D1_DATABASE_ID,
+    apiToken: CF_API_TOKEN,
+  });
+  dbLabel = `cloudflare-d1-http (${CF_D1_DATABASE_ID})`;
+} else {
+  if (DB_PATH !== ":memory:") {
+    mkdirSync(dirname(DB_PATH), { recursive: true });
+  }
 
-  const executeAll = () => {
-    const rows = sqlite.prepare(sql).all(...boundValues);
-    return {
-      success: true,
-      meta: {
-        changes: 0,
-        last_row_id: 0,
-        changed_db: false,
-        duration: 0,
-      },
-      results: rows,
-    };
-  };
+  sqlite = new DatabaseSync(DB_PATH);
+  sqlite.exec("PRAGMA journal_mode = WAL;");
+  sqlite.exec("PRAGMA busy_timeout = 5000;");
+  sqlite.exec("PRAGMA foreign_keys = ON;");
+  sqlite.exec(readFileSync(SCHEMA_PATH, "utf8"));
 
-  return {
-    __sql: sql,
-    __params: boundValues,
-    bind(...values) {
-      return createPreparedStatement(sql, values.map(normalizeParam));
-    },
-    async first(colName) {
-      const row = sqlite.prepare(sql).get(...boundValues);
-      if (!row) return null;
-      if (colName !== undefined) return row[colName] ?? null;
-      return row;
-    },
-    async all() {
-      return executeAll();
-    },
-    async run() {
-      return executeRun();
-    },
-    async raw() {
+  function createPreparedStatement(sql, boundValues = []) {
+    const executeRun = () => {
+      const info = sqlite.prepare(sql).run(...boundValues);
+      return {
+        success: true,
+        meta: {
+          changes: Number(info.changes ?? 0),
+          last_row_id: Number(info.lastInsertRowid ?? 0),
+          changed_db: Number(info.changes ?? 0) > 0,
+          duration: 0,
+        },
+        results: [],
+      };
+    };
+
+    const executeAll = () => {
       const rows = sqlite.prepare(sql).all(...boundValues);
-      return rows.map((row) => Object.values(row));
+      return {
+        success: true,
+        meta: {
+          changes: 0,
+          last_row_id: 0,
+          changed_db: false,
+          duration: 0,
+        },
+        results: rows,
+      };
+    };
+
+    return {
+      __sql: sql,
+      __params: boundValues,
+      bind(...values) {
+        return createPreparedStatement(sql, values.map(normalizeParam));
+      },
+      async first(colName) {
+        const row = sqlite.prepare(sql).get(...boundValues);
+        if (!row) return null;
+        if (colName !== undefined) return row[colName] ?? null;
+        return row;
+      },
+      async all() {
+        return executeAll();
+      },
+      async run() {
+        return executeRun();
+      },
+      async raw() {
+        const rows = sqlite.prepare(sql).all(...boundValues);
+        return rows.map((row) => Object.values(row));
+      },
+    };
+  }
+
+  d1 = {
+    prepare(sql) {
+      return createPreparedStatement(sql);
+    },
+    async batch(statements) {
+      if (!Array.isArray(statements) || statements.length === 0) return [];
+      const results = [];
+      sqlite.exec("BEGIN IMMEDIATE;");
+      try {
+        for (const stmt of statements) {
+          const isQuery = /^\s*(SELECT|PRAGMA|WITH|EXPLAIN)\b/i.test(stmt.__sql);
+          if (isQuery) {
+            results.push(await stmt.all());
+          } else {
+            results.push(await stmt.run());
+          }
+        }
+        sqlite.exec("COMMIT;");
+        return results;
+      } catch (err) {
+        try {
+          sqlite.exec("ROLLBACK;");
+        } catch {
+          // Ignore rollback failure if transaction already aborted
+        }
+        throw err;
+      }
+    },
+    async exec(sql) {
+      const start = performance.now();
+      sqlite.exec(sql);
+      return {
+        count: 0,
+        duration: performance.now() - start,
+      };
     },
   };
+  dbLabel = DB_PATH;
 }
-
-const d1 = {
-  prepare(sql) {
-    return createPreparedStatement(sql);
-  },
-  async batch(statements) {
-    if (!Array.isArray(statements) || statements.length === 0) return [];
-    const results = [];
-    sqlite.exec("BEGIN IMMEDIATE;");
-    try {
-      for (const stmt of statements) {
-        const isQuery = /^\s*(SELECT|PRAGMA|WITH|EXPLAIN)\b/i.test(stmt.__sql);
-        if (isQuery) {
-          results.push(await stmt.all());
-        } else {
-          results.push(await stmt.run());
-        }
-      }
-      sqlite.exec("COMMIT;");
-      return results;
-    } catch (err) {
-      try {
-        sqlite.exec("ROLLBACK;");
-      } catch {
-        // Ignore rollback failure if transaction already aborted
-      }
-      throw err;
-    }
-  },
-  async exec(sql) {
-    const start = performance.now();
-    sqlite.exec(sql);
-    return {
-      count: 0,
-      duration: performance.now() - start,
-    };
-  },
-};
 
 const env = {
   DB: d1,
@@ -239,7 +274,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`[vasyan-railway] listening on http://${HOST}:${PORT} (db: ${DB_PATH})`);
+  console.log(`[vasyan-railway] listening on http://${HOST}:${PORT} (db: ${dbLabel})`);
 });
 
 let shuttingDown = false;
@@ -249,7 +284,7 @@ function shutdown(signal) {
   console.log(`[vasyan-railway] received ${signal}, shutting down...`);
   server.close(() => {
     try {
-      sqlite.close();
+      sqlite?.close();
     } catch {
       // Ignore close error on exit
     }
