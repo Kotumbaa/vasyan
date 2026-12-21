@@ -29,6 +29,24 @@ static PREFERRED_PROFILE_IDX: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 const PROFILE_HEDGE_DELAY: Duration = Duration::from_millis(700);
 
+pub fn deprioritize_preferred_profile() {
+    let cur = PREFERRED_PROFILE_IDX.load(std::sync::atomic::Ordering::Relaxed);
+    let next = if cur == 0 {
+        1 % PROFILES.len()
+    } else {
+        0
+    };
+    PREFERRED_PROFILE_IDX.store(next, std::sync::atomic::Ordering::Relaxed);
+    logger::log(
+        "yt",
+        format!(
+            "Switched sticky YT profile after HTTP 403: {} -> {}",
+            PROFILES.get(cur).map(|p| p.client_name).unwrap_or("?"),
+            PROFILES.get(next).map(|p| p.client_name).unwrap_or("?")
+        ),
+    );
+}
+
 fn ordered_profile_indices(preferred: usize, len: usize) -> Vec<usize> {
     let start = if preferred < len { preferred } else { 0 };
     let mut order = Vec::with_capacity(len);
@@ -304,7 +322,12 @@ pub async fn resolve_youtube_audio_with_options(
                         "yt",
                         format!("{} failed for {video_id}: {err}", PROFILES[idx].client_name),
                     );
+                    let is_network = err.starts_with("network:");
                     failures.push(format!("{}: {err}", PROFILES[idx].client_name));
+                    if is_network {
+                        join_set.abort_all();
+                        return Err(format!("YouTube Innertube failed ({})", failures.join("; ")));
+                    }
                 }
                 Some(Err(join_err)) => {
                     failures.push(format!("task: {join_err}"));
