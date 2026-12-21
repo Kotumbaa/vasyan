@@ -212,8 +212,9 @@ pub fn save_session(session: Option<&AuthSession>) {
 }
 
 fn recording_cache_name(track_id: &str) -> String {
-    // Older entries have no evidence of which recording was downloaded.
-    format!("recording-v2-{:x}.bin", Sha256::digest(track_id.as_bytes()))
+    // Older YouTube entries may contain an unverified SoundCloud substitution.
+    let version = if crate::innertube::normalize_video_id(track_id).is_ok() { 3 } else { 2 };
+    format!("recording-v{version}-{:x}.bin", Sha256::digest(track_id.as_bytes()))
 }
 
 pub fn load_cached_audio(track_id: &str) -> Option<Vec<u8>> {

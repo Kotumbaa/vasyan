@@ -146,11 +146,11 @@ async fn fetch_chunk_with_retry(
         match req.send().await {
             Ok(resp) => {
                 let status = resp.status();
+                if start == 0 || !status.is_success() {
+                    crate::innertube::log_route("googlevideo-download", &resp);
+                }
                 if matches!(status.as_u16(), 401 | 403 | 404 | 410) {
-                    return Err(format!(
-                        "HTTP ошибка аудио: HTTP status client error ({status}) for url ({})",
-                        resp.url()
-                    ));
+                    return Err(format!("HTTP ошибка аудио: {status}"));
                 }
                 match resp.error_for_status() {
                     Ok(ok_resp) => match ok_resp.bytes().await {
@@ -164,16 +164,16 @@ async fn fetch_chunk_with_retry(
                             );
                         }
                         Err(e) => {
-                            last_err = format!("Ошибка чтения чанка {start}-{end}: {e}");
+                            last_err = format!("Ошибка чтения чанка {start}-{end}: {}", e.without_url());
                         }
                     },
                     Err(e) => {
-                        last_err = format!("HTTP ошибка аудио: {e}");
+                        last_err = format!("HTTP ошибка аудио: {}", e.without_url());
                     }
                 }
             }
             Err(e) => {
-                last_err = format!("Ошибка загрузки чанка {start}-{end}: {e}");
+                last_err = format!("Ошибка загрузки чанка {start}-{end}: {}", e.without_url());
             }
         }
     }
@@ -233,12 +233,12 @@ pub async fn download_progressive_bytes(
     let bytes = req
         .send()
         .await
-        .map_err(|e| format!("Ошибка загрузки аудио: {e}"))?
+        .map_err(|e| format!("Ошибка загрузки аудио: {}", e.without_url()))?
         .error_for_status()
-        .map_err(|e| format!("HTTP ошибка аудио: {e}"))?
+        .map_err(|e| format!("HTTP ошибка аудио: {}", e.without_url()))?
         .bytes()
         .await
-        .map_err(|e| format!("Ошибка чтения потока: {e}"))?;
+        .map_err(|e| format!("Ошибка чтения потока: {}", e.without_url()))?;
     Ok(bytes.to_vec())
 }
 
@@ -346,12 +346,12 @@ async fn start_progressive_live_download(
                         break;
                     }
                     Err(e) => {
-                        last_send_err = format!("Ошибка загрузки чанка {start}-{end}: {e}");
+                        last_send_err = format!("Ошибка загрузки чанка {start}-{end}: {}", e.without_url());
                         logger::log(
                             "stream",
                             format!(
-                                "Live chunk {start}-{end} send failed (attempt {}): {e}",
-                                attempt + 1
+                                "Live chunk send failed (attempt {}): {}",
+                                attempt + 1, last_send_err
                             ),
                         );
                     }
@@ -369,11 +369,11 @@ async fn start_progressive_live_download(
             };
 
             let status = resp.status();
+            if start == 0 || !status.is_success() {
+                crate::innertube::log_route("googlevideo-live", &resp);
+            }
             if !status.is_success() {
-                let err = format!(
-                    "HTTP ошибка аудио: HTTP status client error ({status}) for url ({})",
-                    resp.url()
-                );
+                let err = format!("HTTP ошибка аудио: {status}");
                 if status.as_u16() == 403 && ready_tx.is_none() {
                     logger::log(
                         "stream",
@@ -411,7 +411,7 @@ async fn start_progressive_live_download(
                     }
                     Ok(None) => break,
                     Err(e) => {
-                        let err = format!("Ошибка чтения чанка {start}-{end}: {e}");
+                        let err = format!("Ошибка чтения чанка {start}-{end}: {}", e.without_url());
                         buf_task.fail(err.clone());
                         if let Some(tx) = ready_tx.take() {
                             let _ = tx.send(Err(err));
@@ -637,7 +637,7 @@ pub async fn prepare_and_play_fade_stream(
             Ok(resp) => {
                 let status = resp.status();
                 if matches!(status.as_u16(), 502..=504) && attempt == 0 {
-                    last_hls_err = format!("HTTP ошибка HLS: {status} for url ({})", resp.url());
+                    last_hls_err = format!("HTTP ошибка HLS: {status}");
                     logger::log(
                         "stream",
                         format!("HLS playlist transient {status}; retrying once"),
@@ -651,18 +651,18 @@ pub async fn prepare_and_play_fade_stream(
                             break;
                         }
                         Err(e) => {
-                            last_hls_err = format!("Ошибка чтения HLS: {e}");
+                            last_hls_err = format!("Ошибка чтения HLS: {}", e.without_url());
                         }
                     },
                     Err(e) => {
-                        return Err(format!("HTTP ошибка HLS: {e}"));
+                        return Err(format!("HTTP ошибка HLS: {}", e.without_url()));
                     }
                 }
             }
             Err(e) => {
-                last_hls_err = format!("Ошибка загрузки HLS: {e}");
+                last_hls_err = format!("Ошибка загрузки HLS: {}", e.without_url());
                 if attempt == 0 {
-                    logger::log("stream", format!("HLS playlist send failed ({e}); retrying once"));
+                    logger::log("stream", format!("HLS playlist send failed ({last_hls_err}); retrying once"));
                 }
             }
         }
@@ -723,12 +723,12 @@ pub async fn prepare_and_play_fade_stream(
             .get(&map_url)
             .send()
             .await
-            .map_err(|e| format!("Ошибка загрузки init.mp4: {e}"))?
+            .map_err(|e| format!("Ошибка загрузки init.mp4: {}", e.without_url()))?
             .error_for_status()
-            .map_err(|e| format!("HTTP ошибка init.mp4: {e}"))?
+            .map_err(|e| format!("HTTP ошибка init.mp4: {}", e.without_url()))?
             .bytes()
             .await
-            .map_err(|e| format!("Ошибка чтения init.mp4: {e}"))?
+            .map_err(|e| format!("Ошибка чтения init.mp4: {}", e.without_url()))?
             .to_vec();
         Some(Arc::new(bytes))
     } else {
@@ -892,12 +892,12 @@ async fn play_from_source_inner(
                 .get(&segments[start_idx].url)
                 .send()
                 .await
-                .map_err(|e| format!("Ошибка сегмента {start_idx}: {e}"))?
+                .map_err(|e| format!("Ошибка сегмента {start_idx}: {}", e.without_url()))?
                 .error_for_status()
-                .map_err(|e| format!("HTTP ошибка сегмента {start_idx}: {e}"))?
+                .map_err(|e| format!("HTTP ошибка сегмента {start_idx}: {}", e.without_url()))?
                 .bytes()
                 .await
-                .map_err(|e| format!("Ошибка чтения сегмента {start_idx}: {e}"))?;
+                .map_err(|e| format!("Ошибка чтения сегмента {start_idx}: {}", e.without_url()))?;
 
             let mut first_bytes = Vec::with_capacity(
                 init_bytes.as_ref().map_or(0, |b| b.len()) + first_seg.len(),

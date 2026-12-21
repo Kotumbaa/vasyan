@@ -19,7 +19,7 @@ app="$work/vasyan.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$work/AppIcon.iconset" dist
 install -m 755 "${CARGO_TARGET_DIR:-target}/release/vasyan-gpui" "$contents/MacOS/vasyan"
-lipo -verify_arch "$arch" "$contents/MacOS/vasyan"
+lipo "$contents/MacOS/vasyan" -verify_arch "$arch"
 for size in 16 32 128 256 512; do
     for scale in 1 2; do
         pixels=$((size * scale))
