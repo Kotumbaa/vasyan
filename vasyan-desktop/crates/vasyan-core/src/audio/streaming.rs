@@ -102,6 +102,20 @@ pub async fn play_cached_bytes_fade(
     Ok((source, dur, measured))
 }
 
+fn ordered_chunk_ranges(total: u64, chunk_size: u64) -> Vec<(u64, u64)> {
+    let mut ranges = Vec::new();
+    let mut start = 0u64;
+    while start < total {
+        let end = (start + chunk_size).min(total) - 1;
+        ranges.push((start, end));
+        start = end + 1;
+    }
+    if ranges.len() >= 2 {
+        ranges.swap(0, 1);
+    }
+    ranges
+}
+
 fn is_googlevideo_url(url: &str) -> bool {
     url.contains(".googlevideo.com/")
 }
@@ -127,18 +141,11 @@ async fn fetch_chunk_with_retry(
         match req.send().await {
             Ok(resp) => {
                 let status = resp.status();
-                if matches!(status.as_u16(), 401 | 404 | 410) || (status.as_u16() == 403 && attempt > 0) {
+                if matches!(status.as_u16(), 401 | 403 | 404 | 410) {
                     return Err(format!(
                         "HTTP ошибка аудио: HTTP status client error ({status}) for url ({})",
                         resp.url()
                     ));
-                }
-                if status.as_u16() == 403 {
-                    last_err = format!(
-                        "HTTP ошибка аудио: HTTP status client error ({status}) for url ({})",
-                        resp.url()
-                    );
-                    continue;
                 }
                 match resp.error_for_status() {
                     Ok(ok_resp) => match ok_resp.bytes().await {
@@ -183,11 +190,11 @@ pub(crate) async fn download_progressive_bytes(
             // on a different exit IP (`mip=...`) mid-track and trigger googlevideo 403s.
             const CHUNK_SIZE: u64 = 1024 * 1024;
 
-            let mut output = Vec::with_capacity(total as usize);
-            let mut chunk_count = 0usize;
-            let mut start = 0u64;
-            while start < total {
-                let end = (start + CHUNK_SIZE).min(total) - 1;
+            // Fetch chunk #2 (1 MiB+) first when total > 1 MiB to fail fast on YouTube's
+            // offset-based 403 cap without downloading and discarding the first megabyte.
+            let ranges = ordered_chunk_ranges(total, CHUNK_SIZE);
+            let mut chunks: Vec<(u64, Vec<u8>)> = Vec::with_capacity(ranges.len());
+            for (start, end) in ranges {
                 let (_, chunk_bytes) = fetch_chunk_with_retry(
                     client.clone(),
                     stream.url.clone(),
@@ -196,9 +203,13 @@ pub(crate) async fn download_progressive_bytes(
                     end,
                 )
                 .await?;
+                chunks.push((start, chunk_bytes));
+            }
+            chunks.sort_by_key(|(start, _)| *start);
+            let chunk_count = chunks.len();
+            let mut output = Vec::with_capacity(total as usize);
+            for (_, chunk_bytes) in chunks {
                 output.extend_from_slice(&chunk_bytes);
-                chunk_count += 1;
-                start = end + 1;
             }
 
             logger::log(
@@ -637,5 +648,28 @@ async fn play_from_source_inner(
 
             Ok((measured, *total_duration_ms))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordered_chunk_ranges_fetches_chunk_two_first() {
+        assert_eq!(ordered_chunk_ranges(500_000, 1_048_576), vec![(0, 499_999)]);
+        assert_eq!(
+            ordered_chunk_ranges(1_867_033, 1_048_576),
+            vec![(1_048_576, 1_867_032), (0, 1_048_575)]
+        );
+        assert_eq!(
+            ordered_chunk_ranges(3_530_466, 1_048_576),
+            vec![
+                (1_048_576, 2_097_151),
+                (0, 1_048_575),
+                (2_097_152, 3_145_727),
+                (3_145_728, 3_530_465),
+            ]
+        );
     }
 }

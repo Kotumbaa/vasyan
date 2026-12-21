@@ -509,7 +509,8 @@ pub(crate) fn url_with_range(url: &str, start: u64, end: u64) -> String {
     }
 }
 
-const PROBE_OFFSET: u64 = 1_048_576 + 4096;
+const PROBE_OFFSET: u64 = 1_048_576;
+const PROBE_BYTES: u64 = 1024;
 
 async fn assert_stream_reachable(
     client: &Client,
@@ -517,12 +518,15 @@ async fn assert_stream_reachable(
     content_length: Option<u64>,
     user_agent: &str,
 ) -> Result<(), String> {
-    let offset = if content_length.unwrap_or(0) > PROBE_OFFSET {
-        PROBE_OFFSET
+    let clen = content_length.unwrap_or(0);
+    let (start, end) = if clen > PROBE_OFFSET {
+        (PROBE_OFFSET, (PROBE_OFFSET + PROBE_BYTES).min(clen) - 1)
+    } else if clen > 0 {
+        (0, PROBE_BYTES.min(clen) - 1)
     } else {
-        0
+        (0, 0)
     };
-    let probe_url = url_with_range(url, offset, offset);
+    let probe_url = url_with_range(url, start, end);
     let mut last_err = String::new();
     for attempt in 0..2 {
         if attempt > 0 {
