@@ -333,7 +333,7 @@ pub async fn resolve_and_play_track(
             Err(e) => {
                 if engine.current_epoch() == epoch {
                     shared_stream_resolver().invalidate(&track.id);
-                    if !api.is_server_proxy_all() && !retried_yt {
+                    if !retried_yt {
                         retried_yt = true;
                         logger::log(
                             "player",

@@ -13,18 +13,12 @@ interface CachedStream {
   url: string;
   mimeType: string;
   userAgent: string;
-  source: "soundcloud" | "youtube";
+  source: "soundcloud";
   recordingId: string;
   durationMs: number;
   isHls: boolean;
   expiresAtMs: number;
 }
-
-const YT_IOS_UA =
-  "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
-const YT_IOS_VERSION = "20.10.4";
-const YT_CACHE_TTL_MS = 25 * 60_000;
-const YT_STREAM_TIMEOUT_MS = 30_000;
 
 const STREAM_CACHE = new Map<string, CachedStream>();
 let cachedSoundCloudClientId: { id: string; expiresAtMs: number } | null = null;
@@ -37,16 +31,8 @@ const MAX_RECORDING_DURATION_DIFF_MS = 5_000;
 
 function buildStreamCacheKey(query: StreamQuery): string {
   if (query.scTrackId) return `sc:${query.scTrackId}`;
-  if (query.rawVideoId.trim().toLowerCase().startsWith("yt:") && query.videoId) {
-    return `yt:${query.videoId}`;
-  }
   return JSON.stringify([
-    query.rawVideoId,
-    query.title,
-    query.artist,
-    query.primaryArtist,
-    query.durationMs,
-    query.allowYoutube ? 1 : 0,
+    query.rawVideoId, query.title, query.artist, query.primaryArtist, query.durationMs,
   ]);
 }
 
@@ -533,100 +519,7 @@ function parseStreamQueryParams(url: URL) {
   const durationMs = Number.isSafeInteger(duration) && duration > 0 ? duration : 0;
   const scTrackId = normalizeSoundCloudTrackId(rawVideoId);
   const videoId = normalizeVideoId(rawVideoId);
-  const allowYoutube = url.searchParams.get("allowYoutube") === "1";
-  return { rawVideoId, title, artist, primaryArtist, durationMs, scTrackId, videoId, allowYoutube };
-}
-
-async function resolveYouTubeStreamOnServer(
-  videoId: string,
-  diag: string[],
-): Promise<CachedStream | null> {
-  try {
-    const res = await fetch(
-      "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "User-Agent": YT_IOS_UA,
-          "X-YouTube-Client-Name": "5",
-          "X-YouTube-Client-Version": YT_IOS_VERSION,
-        },
-        body: JSON.stringify({
-          context: {
-            client: {
-              clientName: "IOS",
-              clientVersion: YT_IOS_VERSION,
-              osName: "iPhone",
-              osVersion: "18.3.2.22D82",
-              deviceMake: "Apple",
-              deviceModel: "iPhone16,2",
-              hl: "en",
-              gl: "US",
-            },
-          },
-          videoId,
-          contentCheckOk: true,
-          racyCheckOk: true,
-        }),
-        signal: AbortSignal.timeout(SC_API_TIMEOUT_MS),
-      },
-    );
-    if (!res.ok) {
-      diag.push(`yt:http-${res.status}`);
-      return null;
-    }
-    const payload = (await res.json()) as {
-      playabilityStatus?: { status?: string; reason?: string };
-      videoDetails?: { lengthSeconds?: string };
-      streamingData?: {
-        adaptiveFormats?: Array<{
-          url?: string;
-          mimeType?: string;
-          bitrate?: number;
-          approxDurationMs?: string;
-        }>;
-      };
-    };
-    const status = payload.playabilityStatus?.status;
-    if (status !== "OK") {
-      diag.push(`yt:${(status || "unplayable").toLowerCase()}`);
-      return null;
-    }
-    const formats = (payload.streamingData?.adaptiveFormats ?? []).filter(
-      (f) => typeof f.url === "string" && f.url.startsWith("https://") && f.mimeType?.startsWith("audio/"),
-    );
-    const mp4 = formats
-      .filter((f) => f.mimeType?.startsWith("audio/mp4"))
-      .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
-    const chosen = mp4[0] ?? formats.sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0))[0];
-    if (!chosen?.url) {
-      diag.push("yt:no-audio-format");
-      return null;
-    }
-    const approxMs = Number(chosen.approxDurationMs);
-    const detailSec = Number(payload.videoDetails?.lengthSeconds);
-    const durationMs =
-      Number.isFinite(approxMs) && approxMs > 0
-        ? Math.round(approxMs)
-        : Number.isFinite(detailSec) && detailSec > 0
-          ? Math.round(detailSec * 1000)
-          : 0;
-    const rawMime = (chosen.mimeType || "audio/mp4").split(";")[0].trim() || "audio/mp4";
-    return {
-      url: chosen.url,
-      mimeType: rawMime,
-      userAgent: YT_IOS_UA,
-      source: "youtube",
-      recordingId: `yt:${videoId}`,
-      durationMs,
-      isHls: false,
-      expiresAtMs: Date.now() + YT_CACHE_TTL_MS,
-    };
-  } catch {
-    diag.push("yt:fetch-failed");
-    return null;
-  }
+  return { rawVideoId, title, artist, primaryArtist, durationMs, scTrackId, videoId };
 }
 
 async function resolveSoundCloudTrackById(
@@ -672,21 +565,9 @@ async function resolveStreamForRelay(
     return cached;
   }
 
-  const isPinnedYt =
-    query.rawVideoId.trim().toLowerCase().startsWith("yt:") && Boolean(query.videoId);
-  let resolved: CachedStream | null = null;
-  if (query.scTrackId) {
-    resolved = await resolveSoundCloudTrackById(query.scTrackId, diag);
-  } else if (isPinnedYt && query.videoId) {
-    resolved = await resolveYouTubeStreamOnServer(query.videoId, diag);
-  } else if (query.allowYoutube && query.videoId) {
-    resolved = await resolveYouTubeStreamOnServer(query.videoId, diag);
-    if (!resolved) {
-      resolved = await resolveSoundCloudOnEdge(query, diag);
-    }
-  } else {
-    resolved = await resolveSoundCloudOnEdge(query, diag);
-  }
+  const resolved = query.scTrackId
+    ? await resolveSoundCloudTrackById(query.scTrackId, diag)
+    : await resolveSoundCloudOnEdge(query, diag);
 
   if (resolved) {
     // Both the resolver and the pinned playback URL can reuse the same upstream stream.
@@ -1034,43 +915,23 @@ export const handleStreamProxyRequest: SubRouterHandler = async (
       });
     }
 
-    const upstreamTimeout =
-      stream.source === "youtube" ? YT_STREAM_TIMEOUT_MS : SC_STREAM_TIMEOUT_MS;
+    const upstreamHeaders = new Headers({ "User-Agent": stream.userAgent });
     const rangeHeader = ctx.request.headers.get("range");
-    const fetchUpstream = (target: CachedStream) => {
-      const hdrs = new Headers({ "User-Agent": target.userAgent });
-      if (rangeHeader) hdrs.set("Range", rangeHeader);
-      return fetch(target.url, {
-        method,
-        headers: hdrs,
-        signal: AbortSignal.timeout(upstreamTimeout),
-      });
-    };
+    if (rangeHeader) upstreamHeaders.set("Range", rangeHeader);
 
-    let activeStream = stream;
     let upstreamRes: Response;
     try {
-      upstreamRes = await fetchUpstream(activeStream);
+      upstreamRes = await fetch(stream.url, {
+        method,
+        headers: upstreamHeaders,
+        signal: AbortSignal.timeout(SC_STREAM_TIMEOUT_MS),
+      });
     } catch {
-      invalidateStream(activeStream);
+      invalidateStream(stream);
       return errorResponse(502, "Upstream audio fetch failed.", ctx.requestId, "UPSTREAM_ERROR");
     }
-    if ((upstreamRes.status === 403 || upstreamRes.status === 410) && activeStream.source === "youtube") {
-      invalidateStream(activeStream);
-      const retryDiag: string[] = [];
-      const fresh = await resolveStreamForRelay(query, retryDiag);
-      if (fresh) {
-        activeStream = fresh;
-        try {
-          upstreamRes = await fetchUpstream(activeStream);
-        } catch {
-          invalidateStream(activeStream);
-          return errorResponse(502, "Upstream audio fetch failed.", ctx.requestId, "UPSTREAM_ERROR");
-        }
-      }
-    }
     if (!upstreamRes.ok && upstreamRes.status !== 206) {
-      invalidateStream(activeStream);
+      invalidateStream(stream);
       return errorResponse(
         502,
         `Upstream audio returned HTTP ${upstreamRes.status}.`,
@@ -1082,10 +943,10 @@ export const handleStreamProxyRequest: SubRouterHandler = async (
     const headers = baseHeaders(ctx.requestId);
     headers.set(
       "Content-Type",
-      upstreamRes.headers.get("content-type") || activeStream.mimeType,
+      upstreamRes.headers.get("content-type") || stream.mimeType,
     );
     headers.set("Accept-Ranges", "bytes");
-    headers.set("X-Stream-Source", activeStream.source);
+    headers.set("X-Stream-Source", stream.source);
     const cl = upstreamRes.headers.get("content-length");
     if (cl) headers.set("Content-Length", cl);
     const cr = upstreamRes.headers.get("content-range");

@@ -147,14 +147,6 @@ impl StreamResolver {
         priority: PlatformPriority,
         verify_stream: bool,
     ) -> Result<ResolvedRelayStream, String> {
-        if api.is_server_proxy_all() {
-            logger::log(
-                "resolver",
-                format!("Server-only mode: routing {} straight through relay", track.id),
-            );
-            return api.resolve_stream(track).await;
-        }
-
         let id_lower = track.id.to_ascii_lowercase();
 
         // Native SoundCloud track IDs: relay first, YouTube Music search fallback.
