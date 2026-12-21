@@ -13,6 +13,24 @@ cd vasyan
 
 ## Настольный клиент
 
+### Mac с Apple Silicon
+
+Ветка `codex/macos-rust` использует тот же Rust-клиент, что и Windows. Нужны Rust stable для Apple Silicon и инструменты разработчика Apple с libclang. GPUI компилирует Metal при запуске. Убедитесь, что `rustc -vV` показывает `host: aarch64-apple-darwin`.
+
+```sh
+cd vasyan-desktop
+export MACOSX_DEPLOYMENT_TARGET=13.0
+export LIBCLANG_PATH="$(dirname "$(xcrun --find clang)")/../lib"
+cargo test --release -p vasyan-core -p vasyan-gpui
+cargo run --release -p vasyan-gpui
+# После закрытия окна можно собрать архив
+bash scripts/package-macos.sh
+```
+
+Скрипт собирает `vasyan.app` и упаковывает его в `dist/Vasyan-<версия>-macos-arm64.zip` с контрольной суммой. Подпись ad hoc предназначена для локального тестирования. Нотаризация и публикация в GitHub Releases не выполняются. [Проверки на Mac](MACOS.md).
+
+### Архивная версия Electron
+
 Для текущего набора зависимостей подойдут Node.js 22.22.2+ в ветке 22 или 24.15.0+ в ветке 24 и pnpm 10. Первый запуск требует интернета для загрузки пакетов и Electron.
 
 ```sh
@@ -30,7 +48,7 @@ Vite запустит Electron и будет обновлять интерфей
 | `pnpm test` | Запускает Vitest |
 | `pnpm check` | Запускает линтер, проверку форматирования, сборку и тесты по очереди |
 
-### Mac с Apple Silicon
+### Архивная сборка Electron для Mac
 
 Для локального тестирования достаточно Command Line Tools и Node.js под arm64. Команда `node -p process.arch` должна вывести `arm64`. Полный Xcode и платная учётная запись Apple не требуются.
 

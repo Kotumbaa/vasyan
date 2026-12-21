@@ -219,11 +219,13 @@ impl VasyanApp {
             self.seek_hover_ratio = None;
             self.seek_bar_bounds.set(None);
             window.resize(size(px(400.0), px(176.0)));
+            window.set_floating(true);
             win32_window::set_always_on_top(true);
         } else {
             self.mini_player_mode = false;
             self.seek_hover_ratio = None;
             self.seek_bar_bounds.set(None);
+            window.set_floating(false);
             win32_window::set_always_on_top(false);
             let restore = self
                 .saved_window_size

@@ -20,6 +20,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rodio = { version = "0.20", default-features = false, optional = true }
 symphonia = { version = "0.5", features = ["mp3", "aac", "isomp4", "ogg", "vorbis", "flac", "pcm", "wav", "alac"] }
+sha2 = "0.10"
+tempfile = "3"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["system-proxy"] }
@@ -29,5 +31,3 @@ reqwest = { version = "0.12", default-features = false, features = ["native-tls"
 async_zip = { version = "0.0.17", features = ["deflate"] }
 futures-lite = "2"
 semver = "1"
-sha2 = "0.10"
-tempfile = "3"

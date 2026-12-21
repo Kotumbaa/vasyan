@@ -1,5 +1,7 @@
 # Desktop-клиенты (`liner-desktop` и `liner-desktop-rs`)
 
+На Mac и Windows работает единый клиент в `vasyan-desktop/crates/vasyan-gpui`. [Перенос на macOS и проверки](MACOS.md) · [Локальная сборка](DEVELOPMENT.md#mac-с-apple-silicon).
+
 С версии 0.3.0 Windows один раз при первом прослушивании проверяет `GET /health`. Если `playbackSnapshots` отсутствует или запрос не удался, клиент отправляет только итог прослушивания. После обновления Worker перезапустите клиент для повторной проверки.
 
 ## 1. `liner-desktop` (Electron + React + Vite, бренд `vasyan`)

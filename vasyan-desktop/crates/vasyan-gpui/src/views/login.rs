@@ -16,7 +16,7 @@ pub fn render(app: &VasyanApp, window: &Window, cx: &Context<VasyanApp>) -> AnyE
     };
     div()
         .size_full()
-        .bg(theme::base_bg())
+        .bg(theme::base_bg().opacity(theme::WINDOW_ALPHA))
         .flex()
         .flex_col()
         .font_family(FONT_FAMILY)

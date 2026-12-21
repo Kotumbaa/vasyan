@@ -1294,8 +1294,15 @@ impl PlatformWindow for MacWindow {
                 } else if this.blurred_view.is_none() {
                     let content_view = this.native_window.contentView();
                     let frame = NSView::bounds(content_view);
-                    let mut blur_view: id = msg_send![BLURRED_VIEW_CLASS, alloc];
+                    // Resolve the public AppKit class at runtime for pre-Tahoe systems.
+                    // Keep the Metal view above the material so GPUI handles all input.
+                    let glass = Class::get("NSGlassEffectView");
+                    let material = glass.map_or(BLURRED_VIEW_CLASS, |class| class as *const Class);
+                    let mut blur_view: id = msg_send![material, alloc];
                     blur_view = NSView::initWithFrame_(blur_view, frame);
+                    if glass.is_some() {
+                        let _: () = msg_send![blur_view, setCornerRadius: 0.0_f64];
+                    }
                     blur_view.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable);
 
                     let _: () = msg_send![
@@ -1496,6 +1503,43 @@ impl PlatformWindow for MacWindow {
                 }
             })
             .detach()
+    }
+
+    fn prefers_reduced_motion(&self) -> bool {
+        unsafe {
+            let workspace: id = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let reduced: BOOL = msg_send![workspace, accessibilityDisplayShouldReduceMotion];
+            reduced == YES
+        }
+    }
+
+    fn set_floating(&self, floating: bool) {
+        let window = self.0.lock().native_window;
+        // NSFloatingWindowLevel is the public AppKit level for utility panels.
+        let level: NSInteger = if floating { 3 } else { 0 };
+        unsafe {
+            let _: () = msg_send![window, setLevel: level];
+        }
+    }
+
+    fn start_window_move(&self) {
+        let this = self.0.lock();
+        let window = this.native_window;
+        // AppKit runs a nested event loop during the drag. Release GPUI's
+        // window lock and finish dispatching mouseDown before entering it.
+        unsafe {
+            let event: id = msg_send![window, currentEvent];
+            if event.is_null() {
+                return;
+            }
+            let event: id = msg_send![event, retain];
+            let window: id = msg_send![window, retain];
+            this.executor.spawn(async move {
+                let _: () = msg_send![window, performWindowDragWithEvent: event];
+                let _: () = msg_send![event, release];
+                let _: () = msg_send![window, release];
+            }).detach();
+        }
     }
 
     fn titlebar_double_click(&self) {

@@ -43,7 +43,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .child("Настройки"),
                 )
                 .children(update_card)
-                .child(render_liquid_glass_tuner_card(app, cx))
+                .when(cfg!(windows), |el| el.child(render_liquid_glass_tuner_card(app, cx)))
                 .child(
                     GlassSurface::settings_card(16.0).w_full().render(
                         app,
@@ -553,8 +553,8 @@ fn render_youtube_oauth_card(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyEle
                             GlassButton::new("yt-oauth-open", "Открыть страницу").render(
                                 app,
                                 cx,
-                                cx.listener(move |_, _, _, _| {
-                                    VasyanApp::open_external_url(&url_for_open);
+                                cx.listener(move |_, _, _, cx| {
+                                    cx.open_url(&url_for_open);
                                 }),
                             ),
                         )
