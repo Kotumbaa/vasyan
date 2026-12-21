@@ -11,7 +11,8 @@ const VISITOR_FAILURE_COOLDOWN: Duration = Duration::from_secs(60);
 const VISITOR_FETCH_TIMEOUT: Duration = Duration::from_secs(4);
 const INNERTUBE_TIMEOUT: Duration = Duration::from_secs(8);
 const INNERTUBE_CONNECT_RACE_TIMEOUT: Duration = Duration::from_secs(4);
-const TVHTML5_UNPLAYABLE_COOLDOWN: Duration = Duration::from_secs(30 * 60);
+// TVHTML5 (OAuth) temporarily disabled: YouTube returns UNPLAYABLE ("The page needs to be reloaded.").
+// const TVHTML5_UNPLAYABLE_COOLDOWN: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Default)]
 struct VisitorState {
@@ -21,7 +22,7 @@ struct VisitorState {
 }
 
 static VISITOR_STATE: OnceLock<Mutex<VisitorState>> = OnceLock::new();
-static TVHTML5_COOLDOWN_UNTIL: OnceLock<std::sync::Mutex<Option<Instant>>> = OnceLock::new();
+// static TVHTML5_COOLDOWN_UNTIL: OnceLock<std::sync::Mutex<Option<Instant>>> = OnceLock::new();
 static YT_IPV4_CLIENT: OnceLock<Client> = OnceLock::new();
 static PREFER_YT_IPV4: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -42,21 +43,21 @@ fn yt_ipv4_client() -> &'static Client {
     })
 }
 
-fn is_tvhtml5_cooled_down() -> bool {
-    let lock = TVHTML5_COOLDOWN_UNTIL.get_or_init(|| std::sync::Mutex::new(None));
-    lock.lock()
-        .ok()
-        .and_then(|g| *g)
-        .map(|until| Instant::now() < until)
-        .unwrap_or(false)
-}
-
-fn mark_tvhtml5_cooldown() {
-    let lock = TVHTML5_COOLDOWN_UNTIL.get_or_init(|| std::sync::Mutex::new(None));
-    if let Ok(mut guard) = lock.lock() {
-        *guard = Some(Instant::now() + TVHTML5_UNPLAYABLE_COOLDOWN);
-    }
-}
+// fn is_tvhtml5_cooled_down() -> bool {
+//     let lock = TVHTML5_COOLDOWN_UNTIL.get_or_init(|| std::sync::Mutex::new(None));
+//     lock.lock()
+//         .ok()
+//         .and_then(|g| *g)
+//         .map(|until| Instant::now() < until)
+//         .unwrap_or(false)
+// }
+//
+// fn mark_tvhtml5_cooldown() {
+//     let lock = TVHTML5_COOLDOWN_UNTIL.get_or_init(|| std::sync::Mutex::new(None));
+//     if let Ok(mut guard) = lock.lock() {
+//         *guard = Some(Instant::now() + TVHTML5_UNPLAYABLE_COOLDOWN);
+//     }
+// }
 
 struct InnertubeProfile<'a> {
     client_name: &'a str,
@@ -139,53 +140,54 @@ pub async fn resolve_youtube_audio_with_options(
     };
     let mut failures = Vec::new();
 
-    if !is_tvhtml5_cooled_down() {
-        if let Some((access_token, tv_cfg)) = crate::youtube_auth::get_valid_access_token(client).await {
-            let tv_profile = InnertubeProfile {
-                client_name: "TVHTML5",
-                client_version: &tv_cfg.client_version,
-                client_id_header: "7",
-                user_agent: crate::youtube_auth::TVHTML5_USER_AGENT,
-                os_name: "Cobalt",
-                os_version: "24.lts.2.1032425-gold",
-                device_make: "Generic",
-                device_model: "SmartTV",
-                android_sdk_version: None,
-            };
-            match try_profile(
-                client,
-                video_id,
-                &tv_profile,
-                visitor_data.as_deref(),
-                Some(access_token.as_str()),
-                verify_stream,
-            )
-            .await
-            {
-                Ok(stream) => {
-                    logger::log(
-                        "yt",
-                        format!(
-                            "Resolved {video_id} via TVHTML5 (OAuth, loudness={:?})",
-                            stream.loudness_db
-                        ),
-                    );
-                    return Ok(stream);
-                }
-                Err(err) => {
-                    logger::log("yt", format!("TVHTML5 (OAuth) failed for {video_id}: {err}"));
-                    if err.contains("page needs to be reloaded") || err.contains("no longer supported") {
-                        mark_tvhtml5_cooldown();
-                    }
-                    let is_network = err.starts_with("network:");
-                    failures.push(format!("TVHTML5: {err}"));
-                    if is_network {
-                        return Err(format!("YouTube Innertube failed ({})", failures.join("; ")));
-                    }
-                }
-            }
-        }
-    }
+    // TVHTML5 (OAuth) temporarily disabled: YouTube returns UNPLAYABLE ("The page needs to be reloaded.").
+    // if !is_tvhtml5_cooled_down() {
+    //     if let Some((access_token, tv_cfg)) = crate::youtube_auth::get_valid_access_token(client).await {
+    //         let tv_profile = InnertubeProfile {
+    //             client_name: "TVHTML5",
+    //             client_version: &tv_cfg.client_version,
+    //             client_id_header: "7",
+    //             user_agent: crate::youtube_auth::TVHTML5_USER_AGENT,
+    //             os_name: "Cobalt",
+    //             os_version: "24.lts.2.1032425-gold",
+    //             device_make: "Generic",
+    //             device_model: "SmartTV",
+    //             android_sdk_version: None,
+    //         };
+    //         match try_profile(
+    //             client,
+    //             video_id,
+    //             &tv_profile,
+    //             visitor_data.as_deref(),
+    //             Some(access_token.as_str()),
+    //             verify_stream,
+    //         )
+    //         .await
+    //         {
+    //             Ok(stream) => {
+    //                 logger::log(
+    //                     "yt",
+    //                     format!(
+    //                         "Resolved {video_id} via TVHTML5 (OAuth, loudness={:?})",
+    //                         stream.loudness_db
+    //                     ),
+    //                 );
+    //                 return Ok(stream);
+    //             }
+    //             Err(err) => {
+    //                 logger::log("yt", format!("TVHTML5 (OAuth) failed for {video_id}: {err}"));
+    //                 if err.contains("page needs to be reloaded") || err.contains("no longer supported") {
+    //                     mark_tvhtml5_cooldown();
+    //                 }
+    //                 let is_network = err.starts_with("network:");
+    //                 failures.push(format!("TVHTML5: {err}"));
+    //                 if is_network {
+    //                     return Err(format!("YouTube Innertube failed ({})", failures.join("; ")));
+    //                 }
+    //             }
+    //         }
+    //     }
+    // }
 
     for profile in PROFILES {
         match try_profile(

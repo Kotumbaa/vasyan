@@ -174,7 +174,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             })),
                     ),
                 )
-                .child(render_youtube_oauth_card(app, cx))
+                // TVHTML5 (OAuth) temporarily disabled in innertube.rs.
+                // .child(render_youtube_oauth_card(app, cx))
                 .child(render_network_diagnostics_card(app, cx))
                 .child(
                     GlassSurface::settings_card(16.0).w_full().render(
@@ -437,6 +438,7 @@ fn render_network_diagnostics_card(app: &VasyanApp, cx: &Context<VasyanApp>) -> 
     )
 }
 
+#[allow(dead_code)]
 fn render_youtube_oauth_card(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let mut card = div()
         .p_5()
