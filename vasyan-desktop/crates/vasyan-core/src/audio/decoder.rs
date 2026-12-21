@@ -373,6 +373,9 @@ impl SymphoniaSource {
     }
 
     pub fn open_progressive(buf: Arc<ProgressiveBuffer>, skip_ms: u64) -> Result<Self, String> {
+        if let Some(bytes) = buf.complete_bytes() {
+            return Self::open(bytes, skip_ms);
+        }
         let len = buf.total_len() as usize;
         let is_mp4 = buf.is_mp4();
         // When starting live from offset 0 before EOF, mark the stream unseekable so

@@ -112,7 +112,9 @@ impl VasyanApp {
         self.seek_preview_ms = None;
         self.dragging_seek = false;
         self.duration_ms = track.duration_ms;
-        self.active_stream = None;
+        if let Some(ActiveStreamSource::ProgressiveLive { buffer, .. }) = self.active_stream.take() {
+            buffer.cancel();
+        }
         self.stream_source_label.clear();
         self.lyrics_request_gen = self.lyrics_request_gen.wrapping_add(1);
         self.lyrics_track_id = None;
@@ -132,7 +134,7 @@ impl VasyanApp {
         self.push_lan_state(true);
         cx.notify();
 
-        let epoch = self.audio.next_epoch();
+        let epoch = self.audio.next_track_epoch();
         playback::cancel_prefetches();
         let api = self.api.clone();
         let engine = self.audio.clone();
@@ -357,6 +359,12 @@ impl VasyanApp {
                 .await;
                 let _ = this.update(cx, |app, cx| {
                     if app.audio.current_epoch() == epoch {
+                        if let Err(ref err) = res {
+                            logger::log(
+                                "seek",
+                                format!("Seek to {clamped_ms}ms failed: {err}"),
+                            );
+                        }
                         // Pause/resume may have changed while the seek was being decoded.
                         let playing = app.is_playing && res.is_ok();
                         if res.is_ok() && playing != was_playing {

@@ -207,13 +207,17 @@ impl VasyanApp {
         self.playlists.clear();
         self.playlist_tracks.clear();
         self.selected_playlist = None;
-        self.audio.next_epoch();
+        self.audio.next_track_epoch();
         self.audio.stop();
         self.set_playback_state(false, false);
         self.current_index = None;
         self.queue.clear();
         self.original_queue.clear();
-        self.active_stream = None;
+        if let Some(vasyan_core::audio::ActiveStreamSource::ProgressiveLive { buffer, .. }) =
+            self.active_stream.take()
+        {
+            buffer.cancel();
+        }
         self.logged_in = false;
         self.now_playing_open = false;
         self.queue_open = false;

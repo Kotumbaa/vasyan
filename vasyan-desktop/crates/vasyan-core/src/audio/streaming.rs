@@ -299,10 +299,12 @@ async fn start_progressive_live_download(
     let buffer = ProgressiveBuffer::new(total);
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
     let (done_tx, done_rx) = tokio::sync::oneshot::channel::<Arc<Vec<u8>>>();
+    let _ = epoch;
 
     let url = stream.url.clone();
     let user_agent = stream.user_agent.clone();
     let buf_task = Arc::clone(&buffer);
+    let track_gen = engine.current_track_gen();
     let ready_threshold = (PROGRESSIVE_FIRST_START_BYTES as u64).min(total) as usize;
 
     tokio::spawn(async move {
@@ -311,7 +313,7 @@ async fn start_progressive_live_download(
         let mut chunk_idx = 0usize;
 
         while start < total {
-            if engine.current_epoch() != epoch {
+            if engine.current_track_gen() != track_gen {
                 buf_task.cancel();
                 if let Some(tx) = ready_tx.take() {
                     let _ = tx.send(Err("Прервано переключением трека".to_string()));
@@ -327,7 +329,7 @@ async fn start_progressive_live_download(
                 if attempt > 0 {
                     tokio::time::sleep(Duration::from_millis(80)).await;
                 }
-                if engine.current_epoch() != epoch {
+                if engine.current_track_gen() != track_gen {
                     buf_task.cancel();
                     if let Some(tx) = ready_tx.take() {
                         let _ = tx.send(Err("Прервано переключением трека".to_string()));
@@ -392,7 +394,7 @@ async fn start_progressive_live_download(
             loop {
                 match resp.chunk().await {
                     Ok(Some(slice)) => {
-                        if engine.current_epoch() != epoch {
+                        if engine.current_track_gen() != track_gen {
                             buf_task.cancel();
                             if let Some(tx) = ready_tx.take() {
                                 let _ = tx.send(Err("Прервано переключением трека".to_string()));
@@ -622,16 +624,50 @@ pub async fn prepare_and_play_fade_stream(
         return Ok((source, dur, measured, Some(bytes), None));
     }
 
-    let playlist = client
-        .get(&stream.url)
-        .send()
-        .await
-        .map_err(|e| format!("Ошибка загрузки HLS: {e}"))?
-        .error_for_status()
-        .map_err(|e| format!("HTTP ошибка HLS: {e}"))?
-        .text()
-        .await
-        .map_err(|e| format!("Ошибка чтения HLS: {e}"))?;
+    let mut playlist_opt = None;
+    let mut last_hls_err = String::new();
+    for attempt in 0..2 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+        }
+        if engine.current_epoch() != epoch {
+            return Err("Прервано переключением трека".to_string());
+        }
+        match client.get(&stream.url).send().await {
+            Ok(resp) => {
+                let status = resp.status();
+                if matches!(status.as_u16(), 502..=504) && attempt == 0 {
+                    last_hls_err = format!("HTTP ошибка HLS: {status} for url ({})", resp.url());
+                    logger::log(
+                        "stream",
+                        format!("HLS playlist transient {status}; retrying once"),
+                    );
+                    continue;
+                }
+                match resp.error_for_status() {
+                    Ok(ok_resp) => match ok_resp.text().await {
+                        Ok(text) => {
+                            playlist_opt = Some(text);
+                            break;
+                        }
+                        Err(e) => {
+                            last_hls_err = format!("Ошибка чтения HLS: {e}");
+                        }
+                    },
+                    Err(e) => {
+                        return Err(format!("HTTP ошибка HLS: {e}"));
+                    }
+                }
+            }
+            Err(e) => {
+                last_hls_err = format!("Ошибка загрузки HLS: {e}");
+                if attempt == 0 {
+                    logger::log("stream", format!("HLS playlist send failed ({e}); retrying once"));
+                }
+            }
+        }
+    }
+    let playlist = playlist_opt.ok_or(last_hls_err)?;
 
     let init_map_url = playlist.lines().find_map(|line| {
         let trimmed = line.trim();

@@ -89,6 +89,7 @@ enum AudioCmd {
 pub struct AudioEngine {
     tx: mpsc::Sender<AudioCmd>,
     epoch: Arc<AtomicU64>,
+    track_gen: Arc<AtomicU64>,
     queued_len: Arc<AtomicUsize>,
     position_ms: Arc<AtomicU64>,
     all_loaded: Arc<AtomicBool>,
@@ -99,6 +100,7 @@ impl AudioEngine {
     pub fn new() -> Self {
         let (tx, rx) = mpsc::channel::<AudioCmd>();
         let epoch = Arc::new(AtomicU64::new(0));
+        let track_gen = Arc::new(AtomicU64::new(0));
         let queued_len = Arc::new(AtomicUsize::new(0));
         let position_ms = Arc::new(AtomicU64::new(0));
         let all_loaded = Arc::new(AtomicBool::new(false));
@@ -273,6 +275,7 @@ impl AudioEngine {
         Self {
             tx,
             epoch,
+            track_gen,
             queued_len,
             position_ms,
             all_loaded,
@@ -300,6 +303,17 @@ impl AudioEngine {
         self.finished.store(false, Ordering::SeqCst);
         self.all_loaded.store(false, Ordering::Relaxed);
         self.epoch.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Bumps both the playback epoch and the active track generation so background
+    /// progressive downloads cancel on track switches/logout, but NOT on seeks.
+    pub fn next_track_epoch(&self) -> u64 {
+        self.track_gen.fetch_add(1, Ordering::SeqCst);
+        self.next_epoch()
+    }
+
+    pub fn current_track_gen(&self) -> u64 {
+        self.track_gen.load(Ordering::SeqCst)
     }
 
     pub fn current_epoch(&self) -> u64 {
