@@ -1,6 +1,8 @@
 #[cfg(feature = "desktop-audio")]
 use rodio::Source;
-use std::io::{self, Cursor, Read, Seek, SeekFrom};
+use std::io::Cursor;
+#[cfg(feature = "desktop-audio")]
+use std::io::{self, Read, Seek, SeekFrom};
 #[cfg(feature = "desktop-audio")]
 use std::sync::{Condvar, Mutex};
 #[cfg(feature = "desktop-audio")]
