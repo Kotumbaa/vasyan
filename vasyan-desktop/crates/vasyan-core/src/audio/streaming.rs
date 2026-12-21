@@ -127,11 +127,18 @@ async fn fetch_chunk_with_retry(
         match req.send().await {
             Ok(resp) => {
                 let status = resp.status();
-                if matches!(status.as_u16(), 401 | 403 | 404 | 410) {
+                if matches!(status.as_u16(), 401 | 404 | 410) || (status.as_u16() == 403 && attempt > 0) {
                     return Err(format!(
                         "HTTP ошибка аудио: HTTP status client error ({status}) for url ({})",
                         resp.url()
                     ));
+                }
+                if status.as_u16() == 403 {
+                    last_err = format!(
+                        "HTTP ошибка аудио: HTTP status client error ({status}) for url ({})",
+                        resp.url()
+                    );
+                    continue;
                 }
                 match resp.error_for_status() {
                     Ok(ok_resp) => match ok_resp.bytes().await {

@@ -351,6 +351,9 @@ pub async fn resolve_and_play_track(
                             recording_id.as_deref().filter(|_| e.starts_with(DURATION_MISMATCH))
                         {
                             resolve_alternate_youtube_recording(&api, &track, true, rejected_id).await
+                        } else if stream_source == "youtube" && e.contains("403") {
+                            vasyan_core::innertube::invalidate_visitor_data();
+                            resolve_youtube_recording(&api, &track, true).await
                         } else {
                             resolve_with_priority(&api, &track, &preferred_platform).await
                         };

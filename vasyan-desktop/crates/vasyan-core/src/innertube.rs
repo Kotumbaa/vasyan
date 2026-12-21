@@ -238,6 +238,17 @@ fn extract_visitor_data(text: &str) -> Option<String> {
     None
 }
 
+pub fn invalidate_visitor_data() {
+    if let Some(mutex) = VISITOR_STATE.get() {
+        if let Ok(mut state) = mutex.try_lock() {
+            state.value = None;
+            state.expires_at = None;
+            state.failed_at = None;
+        }
+    }
+    logger::log("yt", "Invalidated cached visitorData after HTTP 403");
+}
+
 async fn get_cached_visitor_data_or_prefetch(client: &Client) -> Option<String> {
     let mutex = VISITOR_STATE.get_or_init(|| Mutex::new(VisitorState::default()));
     let state = mutex.lock().await;
