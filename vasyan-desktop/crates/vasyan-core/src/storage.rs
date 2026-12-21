@@ -61,6 +61,8 @@ pub struct AppSettings {
     pub cache_max_mb: u64,
     #[serde(default = "default_smooth_transition")]
     pub smooth_transition: bool,
+    #[serde(default)]
+    pub use_railway_server: bool,
 }
 
 impl Default for AppSettings {
@@ -76,6 +78,7 @@ impl Default for AppSettings {
             preferred_platform: default_platform(),
             cache_max_mb: default_cache_mb(),
             smooth_transition: default_smooth_transition(),
+            use_railway_server: false,
         }
     }
 }

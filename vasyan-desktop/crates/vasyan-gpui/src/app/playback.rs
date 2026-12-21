@@ -56,6 +56,18 @@ impl VasyanApp {
         cx.notify();
     }
 
+    pub fn set_railway_mode(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.use_railway_server == enabled {
+            return;
+        }
+        self.use_railway_server = enabled;
+        self.api.set_railway_mode(enabled);
+        self.cover_failed.clear();
+        self.save_settings();
+        self.enqueue_missing_covers(cx);
+        cx.notify();
+    }
+
     pub fn prefetch_upcoming_from(&self, index: usize) {
         let mut upcoming = Vec::with_capacity(3);
         let len = self.queue.len();

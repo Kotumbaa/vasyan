@@ -194,6 +194,7 @@ pub struct VasyanApp {
     pub current_norm_gain: f32,
     pub preferred_platform: String,
     pub smooth_transition: bool,
+    pub use_railway_server: bool,
     pub last_startup_ms: Option<u64>,
     pub cache_max_mb: u64,
     pub cache_stats: (usize, u64),
@@ -298,7 +299,7 @@ impl VasyanApp {
         let initial_user_id = session.as_ref().and_then(extract_user_id_from_session);
         let (lan, lan_rx) =
             LanConnectHandle::start(runtime::tokio_runtime().handle(), initial_user_id);
-        let api = LinerApi::new(session);
+        let api = LinerApi::from_settings(settings.use_railway_server, session);
         let audio = AudioEngine::new();
         let loudness_map = storage::load_loudness_map();
 
@@ -443,6 +444,7 @@ impl VasyanApp {
             current_norm_gain: 0.90,
             preferred_platform: settings.preferred_platform,
             smooth_transition: settings.smooth_transition,
+            use_railway_server: settings.use_railway_server,
             last_startup_ms: None,
             cache_max_mb: settings.cache_max_mb,
             active_stream: None,

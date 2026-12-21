@@ -32,6 +32,7 @@ impl VasyanApp {
             preferred_platform: self.preferred_platform.clone(),
             cache_max_mb: self.cache_max_mb,
             smooth_transition: self.smooth_transition,
+            use_railway_server: self.use_railway_server,
         };
         self.settings_writer.send_replace(Some(settings));
     }
@@ -231,7 +232,10 @@ impl VasyanApp {
         self.search_artists.clear();
         self.search_albums.clear();
         // Outstanding requests keep the old session and cannot use the next account.
-        let api = std::mem::replace(&mut self.api, vasyan_core::api::LinerApi::new(None));
+        let api = std::mem::replace(
+            &mut self.api,
+            vasyan_core::api::LinerApi::from_settings(self.use_railway_server, None),
+        );
         cx.spawn(async move |_, _| {
             runtime::run_tokio(async move { api.logout().await }).await;
         })

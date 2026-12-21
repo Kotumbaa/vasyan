@@ -43,6 +43,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .child("Настройки"),
                 )
                 .children(update_card)
+                .child(render_server_mode_card(app, cx))
                 .child(render_liquid_glass_tuner_card(app, cx))
                 .child(
                     GlassSurface::settings_card(16.0).w_full().render(
@@ -708,5 +709,84 @@ fn render_liquid_glass_tuner_card(app: &VasyanApp, cx: &Context<VasyanApp>) -> A
     GlassSurface::settings_card(16.0)
         .w_full()
         .render(app, card)
+        .into_any_element()
+}
+
+fn render_server_mode_card(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
+    let active_url = app.api.base_url();
+    let mode_desc = if app.use_railway_server {
+        format!(
+            "Активно: {active_url} · API, обложки (/v1/cover) и SoundCloud-релей через Railway; YouTube напрямую с fallback на Railway"
+        )
+    } else {
+        format!(
+            "Активно: {active_url} · стандартный режим Cloudflare Worker, обложки напрямую"
+        )
+    };
+
+    GlassSurface::settings_card(16.0)
+        .w_full()
+        .render(
+            app,
+            div()
+                .p_5()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(theme::text_primary())
+                                        .child("Сервер и прокси"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme::text_secondary())
+                                        .child(mode_desc),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(
+                                    GlassButton::new("srv-default", "Обычный (Cloudflare)")
+                                        .selected(!app.use_railway_server)
+                                        .render(
+                                            app,
+                                            cx,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.set_railway_mode(false, cx);
+                                            }),
+                                        ),
+                                )
+                                .child(
+                                    GlassButton::new("srv-railway", "Railway (прокси)")
+                                        .selected(app.use_railway_server)
+                                        .render(
+                                            app,
+                                            cx,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.set_railway_mode(true, cx);
+                                            }),
+                                        ),
+                                ),
+                        ),
+                ),
+        )
         .into_any_element()
 }

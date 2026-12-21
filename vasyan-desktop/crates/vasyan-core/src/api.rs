@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, RwLock};
 
 pub const DEFAULT_API_BASE_URL: &str = "https://vasyan-worker.vasyan.workers.dev";
+pub const RAILWAY_API_BASE_URL: &str = "https://vasyan-worker-production.up.railway.app";
 const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -153,7 +154,8 @@ pub struct LinerApi {
     client: Client,
     direct_client: Client,
     prefer_direct: Arc<AtomicBool>,
-    base_url: String,
+    base_url: Arc<std::sync::RwLock<String>>,
+    server_proxy_all: Arc<AtomicBool>,
     session: Arc<RwLock<Option<AuthSession>>>,
     refresh_lock: Arc<Mutex<()>>,
 }
@@ -175,7 +177,7 @@ impl LinerApi {
         DEFAULT_API_BASE_URL.to_string()
     }
 
-    pub fn is_server_proxy_all(&self) -> bool {
+    pub fn resolve_default_server_proxy_all() -> bool {
         fn parse_flag(raw: &str) -> Option<bool> {
             match raw.trim().to_ascii_lowercase().as_str() {
                 "1" | "true" | "yes" | "on" => Some(true),
@@ -196,11 +198,54 @@ impl LinerApi {
         false
     }
 
+    pub fn from_settings(use_railway_server: bool, initial_session: Option<AuthSession>) -> Self {
+        if use_railway_server {
+            let api = Self::with_base_url(RAILWAY_API_BASE_URL.to_string(), initial_session);
+            api.set_server_proxy_all(true);
+            api
+        } else {
+            Self::new(initial_session)
+        }
+    }
+
+    pub fn base_url(&self) -> String {
+        self.base_url
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| DEFAULT_API_BASE_URL.to_string())
+    }
+
+    pub fn set_base_url(&self, base_url: &str) {
+        let normalized = base_url.trim().trim_end_matches('/').to_string();
+        if let Ok(mut guard) = self.base_url.write() {
+            *guard = normalized;
+        }
+    }
+
+    pub fn is_server_proxy_all(&self) -> bool {
+        self.server_proxy_all.load(Ordering::Relaxed)
+    }
+
+    pub fn set_server_proxy_all(&self, enabled: bool) {
+        self.server_proxy_all.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn set_railway_mode(&self, enabled: bool) {
+        if enabled {
+            self.set_base_url(RAILWAY_API_BASE_URL);
+            self.set_server_proxy_all(true);
+        } else {
+            self.set_base_url(&Self::resolve_default_base_url());
+            self.set_server_proxy_all(Self::resolve_default_server_proxy_all());
+        }
+    }
+
     pub fn proxy_cover_url(&self, raw_url: &str) -> String {
-        if !raw_url.starts_with("https://") || raw_url.starts_with(&self.base_url) {
+        let base = self.base_url();
+        if !raw_url.starts_with("https://") || raw_url.starts_with(&base) {
             return raw_url.to_string();
         }
-        format!("{}/v1/cover?u={}", self.base_url, url_encode(raw_url))
+        format!("{base}/v1/cover?u={}", url_encode(raw_url))
     }
 
     pub fn new(initial_session: Option<AuthSession>) -> Self {
@@ -241,7 +286,10 @@ impl LinerApi {
             client,
             direct_client,
             prefer_direct: Arc::new(AtomicBool::new(false)),
-            base_url: base_url.trim().trim_end_matches('/').to_string(),
+            base_url: Arc::new(std::sync::RwLock::new(
+                base_url.trim().trim_end_matches('/').to_string(),
+            )),
+            server_proxy_all: Arc::new(AtomicBool::new(Self::resolve_default_server_proxy_all())),
             playback_snapshots: Default::default(),
             session: Arc::new(RwLock::new(initial_session)),
             refresh_lock: Arc::new(Mutex::new(())),
@@ -383,7 +431,7 @@ impl LinerApi {
         let token = self.session.write().await.take().map(|s| s.refresh_token);
         Self::save_session_async(None).await;
         if let Some(refresh_token) = token {
-            let url = format!("{}/v1/auth/logout", self.base_url);
+            let url = format!("{}/v1/auth/logout", self.base_url());
             let payload = json!({ "refreshToken": refresh_token });
             let _ = self.send_resilient(|c| c.post(&url).json(&payload)).await;
         }
@@ -405,7 +453,7 @@ impl LinerApi {
             sess.refresh_token.clone()
         };
 
-        let url = format!("{}/v1/auth/refresh", self.base_url);
+        let url = format!("{}/v1/auth/refresh", self.base_url());
         let payload = json!({ "refreshToken": refresh_token });
         let res = self
             .send_resilient(|c| c.post(&url).json(&payload))
@@ -454,7 +502,7 @@ impl LinerApi {
             .as_ref()
             .map(|s| s.access_token.clone());
 
-        let url = format!("{}{}", self.base_url, path);
+        let url = format!("{}{}", self.base_url(), path);
         let build = |c: &Client, tok: Option<&str>| {
             let mut req = c.request(method.clone(), &url);
             if let Some(t) = tok {
@@ -505,7 +553,7 @@ impl LinerApi {
         // Older workers insert a separate history row for every POST.
         if !event.final_snapshot {
             let supported = self.playback_snapshots.get_or_init(|| async {
-                let Ok(response) = self.client.get(format!("{}/health", self.base_url))
+                let Ok(response) = self.client.get(format!("{}/health", self.base_url()))
                     .timeout(Duration::from_secs(4)).send().await else { return false };
                 match response.json::<serde_json::Value>().await {
                     Ok(info) => info["playbackSnapshots"] == true,
@@ -996,8 +1044,8 @@ impl LinerApi {
 
     /// Runs privacy-safe connectivity diagnostics (zero passwords, tokens, or personal data).
     pub async fn run_network_diagnostics(&self) -> Vec<NetworkCheckResult> {
-        let host = self
-            .base_url
+        let base_url = self.base_url();
+        let host = base_url
             .trim_start_matches("https://")
             .trim_start_matches("http://")
             .split('/')
@@ -1057,7 +1105,7 @@ impl LinerApi {
             let api = self.clone();
             async move {
                 let t0 = Instant::now();
-                let url = format!("{}/v1/explore/popular?window=7d&limit=1", api.base_url);
+                let url = format!("{}/v1/explore/popular?window=7d&limit=1", api.base_url());
                 let res = api.send_resilient(|c| c.get(&url)).await;
                 let ms = t0.elapsed().as_millis() as u64;
                 match res {
@@ -1136,7 +1184,7 @@ impl LinerApi {
                 let t0 = Instant::now();
                 let url = format!(
                     "{}/v1/stream/resolve?videoId=dQw4w9WgXcQ&title=Never+Gonna+Give+You+Up&artist=Rick+Astley",
-                    api.base_url
+                    api.base_url()
                 );
                 let res = api.send_resilient(|c| c.get(&url)).await;
                 let ms = t0.elapsed().as_millis() as u64;

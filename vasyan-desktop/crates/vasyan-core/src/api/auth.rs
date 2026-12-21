@@ -61,7 +61,7 @@ fn parse_session(status: u16, body: &[u8]) -> Result<AuthSession, String> {
 impl LinerApi {
     pub async fn login(&self, email: String, password: String) -> Result<AuthSession, String> {
         let payload = json!({ "email": email.trim(), "password": password });
-        let url = format!("{}/v1/auth/login", self.base_url);
+        let url = format!("{}/v1/auth/login", self.base_url());
         let response = self
             .send_resilient(|c| c.post(&url).json(&payload))
             .await
@@ -76,7 +76,7 @@ impl LinerApi {
         username: String,
     ) -> Result<AuthSession, String> {
         let payload = registration(&email, &password, &username)?;
-        let url = format!("{}/v1/auth/register", self.base_url);
+        let url = format!("{}/v1/auth/register", self.base_url());
         // A timeout may happen after the account was created. Never resubmit automatically
         // (only fall back from a dead local proxy before any bytes leave the device).
         let response = self
