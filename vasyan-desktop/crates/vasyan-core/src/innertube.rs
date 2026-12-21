@@ -25,6 +25,21 @@ static VISITOR_STATE: OnceLock<Mutex<VisitorState>> = OnceLock::new();
 // static TVHTML5_COOLDOWN_UNTIL: OnceLock<std::sync::Mutex<Option<Instant>>> = OnceLock::new();
 static YT_IPV4_CLIENT: OnceLock<Client> = OnceLock::new();
 static PREFER_YT_IPV4: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PREFERRED_PROFILE_IDX: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+const PROFILE_HEDGE_DELAY: Duration = Duration::from_millis(700);
+
+fn ordered_profile_indices(preferred: usize, len: usize) -> Vec<usize> {
+    let start = if preferred < len { preferred } else { 0 };
+    let mut order = Vec::with_capacity(len);
+    order.push(start);
+    for idx in 0..len {
+        if idx != start {
+            order.push(idx);
+        }
+    }
+    order
+}
 
 fn yt_ipv4_client() -> &'static Client {
     YT_IPV4_CLIENT.get_or_init(|| {
@@ -189,37 +204,112 @@ pub async fn resolve_youtube_audio_with_options(
     //     }
     // }
 
-    for profile in PROFILES {
-        match try_profile(
-            client,
-            video_id,
-            profile,
-            visitor_data.as_deref(),
-            None,
-            verify_stream,
-        )
-        .await
-        {
-            Ok(stream) => {
-                logger::log(
-                    "yt",
-                    format!(
-                        "Resolved {video_id} via {} (loudness={:?})",
-                        profile.client_name, stream.loudness_db
-                    ),
-                );
-                return Ok(stream);
-            }
-            Err(err) => {
-                logger::log(
-                    "yt",
-                    format!("{} failed for {video_id}: {err}", profile.client_name),
-                );
-                let is_network = err.starts_with("network:");
-                failures.push(format!("{}: {err}", profile.client_name));
-                if is_network {
-                    break;
+    let preferred = PREFERRED_PROFILE_IDX.load(std::sync::atomic::Ordering::Relaxed);
+    let order = ordered_profile_indices(preferred, PROFILES.len());
+    let mut join_set: tokio::task::JoinSet<(usize, Result<ResolvedRelayStream, String>)> =
+        tokio::task::JoinSet::new();
+
+    let spawn_profile = |set: &mut tokio::task::JoinSet<(usize, Result<ResolvedRelayStream, String>)>,
+                         idx: usize| {
+        let profile = &PROFILES[idx];
+        let client_clone = client.clone();
+        let vid = video_id.to_string();
+        let vd = visitor_data.clone();
+        set.spawn(async move {
+            let res = try_profile(
+                &client_clone,
+                &vid,
+                profile,
+                vd.as_deref(),
+                None,
+                verify_stream,
+            )
+            .await;
+            (idx, res)
+        });
+    };
+
+    // Start the sticky winning profile first to avoid multiplying requests on healthy networks.
+    let mut spawned_rest = false;
+    spawn_profile(&mut join_set, order[0]);
+    let hedge_deadline = tokio::time::sleep(PROFILE_HEDGE_DELAY);
+    tokio::pin!(hedge_deadline);
+
+    loop {
+        if !spawned_rest && order.len() > 1 {
+            tokio::select! {
+                res = join_set.join_next() => {
+                    match res {
+                        Some(Ok((idx, Ok(stream)))) => {
+                            PREFERRED_PROFILE_IDX.store(idx, std::sync::atomic::Ordering::Relaxed);
+                            logger::log(
+                                "yt",
+                                format!(
+                                    "Resolved {video_id} via {} (loudness={:?})",
+                                    PROFILES[idx].client_name, stream.loudness_db
+                                ),
+                            );
+                            join_set.abort_all();
+                            return Ok(stream);
+                        }
+                        Some(Ok((idx, Err(err)))) => {
+                            logger::log(
+                                "yt",
+                                format!("{} failed for {video_id}: {err}", PROFILES[idx].client_name),
+                            );
+                            let is_network = err.starts_with("network:");
+                            failures.push(format!("{}: {err}", PROFILES[idx].client_name));
+                            if is_network {
+                                join_set.abort_all();
+                                return Err(format!("YouTube Innertube failed ({})", failures.join("; ")));
+                            }
+                            spawned_rest = true;
+                            for &other_idx in &order[1..] {
+                                spawn_profile(&mut join_set, other_idx);
+                            }
+                        }
+                        Some(Err(join_err)) => {
+                            failures.push(format!("task: {join_err}"));
+                            spawned_rest = true;
+                            for &other_idx in &order[1..] {
+                                spawn_profile(&mut join_set, other_idx);
+                            }
+                        }
+                        None => break,
+                    }
                 }
+                _ = &mut hedge_deadline => {
+                    spawned_rest = true;
+                    for &other_idx in &order[1..] {
+                        spawn_profile(&mut join_set, other_idx);
+                    }
+                }
+            }
+        } else {
+            match join_set.join_next().await {
+                Some(Ok((idx, Ok(stream)))) => {
+                    PREFERRED_PROFILE_IDX.store(idx, std::sync::atomic::Ordering::Relaxed);
+                    logger::log(
+                        "yt",
+                        format!(
+                            "Resolved {video_id} via {} (loudness={:?})",
+                            PROFILES[idx].client_name, stream.loudness_db
+                        ),
+                    );
+                    join_set.abort_all();
+                    return Ok(stream);
+                }
+                Some(Ok((idx, Err(err)))) => {
+                    logger::log(
+                        "yt",
+                        format!("{} failed for {video_id}: {err}", PROFILES[idx].client_name),
+                    );
+                    failures.push(format!("{}: {err}", PROFILES[idx].client_name));
+                }
+                Some(Err(join_err)) => {
+                    failures.push(format!("task: {join_err}"));
+                }
+                None => break,
             }
         }
     }
@@ -630,6 +720,14 @@ fn read_u64(value: &Value) -> Option<u64> {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn ordered_profile_indices_puts_sticky_winner_first() {
+        assert_eq!(ordered_profile_indices(0, 3), vec![0, 1, 2]);
+        assert_eq!(ordered_profile_indices(1, 3), vec![1, 0, 2]);
+        assert_eq!(ordered_profile_indices(2, 3), vec![2, 0, 1]);
+        assert_eq!(ordered_profile_indices(99, 3), vec![0, 1, 2]);
+    }
 
     #[tokio::test]
     #[ignore]
