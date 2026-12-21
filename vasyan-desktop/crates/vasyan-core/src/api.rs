@@ -868,13 +868,19 @@ impl LinerApi {
             .artists
             .first()
             .map_or("", |artist| artist.name.as_str());
+        let allow_yt = if self.is_server_proxy_all() {
+            "&allowYoutube=1"
+        } else {
+            ""
+        };
         let path = format!(
-            "/v1/stream/resolve?videoId={}&title={}&artist={}&durationMs={}&primaryArtist={}",
+            "/v1/stream/resolve?videoId={}&title={}&artist={}&durationMs={}&primaryArtist={}{}",
             url_encode(&track.id),
             url_encode(&track.title),
             url_encode(&track.artist_names()),
             track.duration_ms,
-            url_encode(primary_artist)
+            url_encode(primary_artist),
+            allow_yt
         );
         let res = self.send_authenticated(reqwest::Method::GET, &path, None).await?;
         if !res.status().is_success() {
@@ -941,12 +947,19 @@ impl LinerApi {
     fn validate_relay_recording(track: &Track, stream: &ResolvedRelayStream) -> Result<(), String> {
         let unverified = "SoundCloud не подтвердил соответствие записи";
         let recording_id = stream.recording_id.as_deref().ok_or(unverified)?;
-        if stream.source != "soundcloud" || !is_soundcloud_id(recording_id) {
-            return Err(unverified.to_string());
-        }
         let play_url = reqwest::Url::parse(&stream.url).map_err(|_| unverified)?;
         let pinned = play_url.query_pairs().find(|(key, _)| key == "videoId");
         if !pinned.is_some_and(|(_, id)| id == recording_id) {
+            return Err(unverified.to_string());
+        }
+        if stream.source == "youtube" {
+            let expected = track.id.strip_prefix("yt:").unwrap_or(&track.id);
+            if recording_id != format!("yt:{expected}") {
+                return Err("Сервер вернул другой YouTube ID".to_string());
+            }
+            return check_duration(track.duration_ms, stream.duration_ms);
+        }
+        if stream.source != "soundcloud" || !is_soundcloud_id(recording_id) {
             return Err(unverified.to_string());
         }
         if track.id.to_ascii_lowercase().starts_with("sc:") {
