@@ -630,11 +630,121 @@ function isAllowedSegmentUrl(rawUrl: string): boolean {
   }
 }
 
+const ALLOWED_COVER_HOSTS = new Set([
+  "yt3.googleusercontent.com",
+  "lh3.googleusercontent.com",
+  "yt3.ggpht.com",
+  "i.ytimg.com",
+  "i1.sndcdn.com",
+  "i2.sndcdn.com",
+  "i3.sndcdn.com",
+  "i4.sndcdn.com",
+  "a1.sndcdn.com",
+  "i.scdn.co",
+  "mosaic.scdn.co",
+  "lineup-images.scdn.co",
+  "image-cdn-ak.spotifycdn.com",
+  "image-cdn-fa.spotifycdn.com",
+  "pickasso.spotifycdn.com",
+  "seed-mix-image.spotifycdn.com",
+  "thisis-images.spotifycdn.com",
+]);
+const COVER_MAX_BYTES = 10 * 1024 * 1024;
+const COVER_TIMEOUT_MS = 10_000;
+
+function isAllowedCoverUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      ALLOWED_COVER_HOSTS.has(host) ||
+      /^(?:yt|lh)\d+\.googleusercontent\.com$/.test(host) ||
+      /^(?:i\d*|a\d+)\.sndcdn\.com$/.test(host)
+    );
+  } catch {
+    return false;
+  }
+}
+
 export const handleStreamProxyRequest: SubRouterHandler = async (
   ctx: RequestContext,
 ) => {
   const method = ctx.request.method.toUpperCase();
   const path = ctx.url.pathname;
+
+  // 0. Allowlisted cover/image proxy for server-only client mode (avoids blocked CDNs)
+  if ((method === "GET" || method === "HEAD") && path === "/v1/cover") {
+    let targetUrl = ctx.url.searchParams.get("u") ?? "";
+    if (!isAllowedCoverUrl(targetUrl)) {
+      return errorResponse(400, "Invalid cover URL.", ctx.requestId, "BAD_REQUEST");
+    }
+
+    let imgRes: Response | null = null;
+    for (let hop = 0; hop < 3; hop++) {
+      try {
+        imgRes = await fetch(targetUrl, {
+          method,
+          redirect: "manual",
+          headers: {
+            "User-Agent": BROWSER_UA,
+            Accept: "image/*,*/*;q=0.8",
+          },
+          signal: AbortSignal.timeout(COVER_TIMEOUT_MS),
+        });
+      } catch {
+        return errorResponse(502, "Upstream cover fetch failed.", ctx.requestId, "UPSTREAM_ERROR");
+      }
+
+      if (imgRes.status >= 300 && imgRes.status < 400) {
+        const loc = imgRes.headers.get("location");
+        if (!loc) {
+          return errorResponse(502, "Invalid cover redirect.", ctx.requestId, "UPSTREAM_ERROR");
+        }
+        let nextUrl: string;
+        try {
+          nextUrl = new URL(loc, targetUrl).toString();
+        } catch {
+          return errorResponse(400, "Invalid cover redirect URL.", ctx.requestId, "BAD_REQUEST");
+        }
+        if (!isAllowedCoverUrl(nextUrl)) {
+          return errorResponse(400, "Cover redirect host not allowed.", ctx.requestId, "BAD_REQUEST");
+        }
+        targetUrl = nextUrl;
+        imgRes = null;
+        continue;
+      }
+      break;
+    }
+
+    if (!imgRes || !imgRes.ok) {
+      const status = imgRes?.status ?? 502;
+      return errorResponse(502, `Cover HTTP ${status}`, ctx.requestId, "UPSTREAM_ERROR");
+    }
+
+    const contentType = (imgRes.headers.get("content-type") || "").toLowerCase();
+    if (!contentType.startsWith("image/")) {
+      return errorResponse(502, "Upstream did not return an image.", ctx.requestId, "UPSTREAM_ERROR");
+    }
+    const clRaw = imgRes.headers.get("content-length");
+    if (clRaw) {
+      const cl = Number.parseInt(clRaw, 10);
+      if (Number.isFinite(cl) && cl > COVER_MAX_BYTES) {
+        return errorResponse(413, "Cover image too large.", ctx.requestId, "PAYLOAD_TOO_LARGE");
+      }
+    }
+
+    const headers = baseHeaders(ctx.requestId);
+    headers.set("Content-Type", contentType);
+    headers.set("Cache-Control", "public, max-age=604800");
+    if (clRaw) headers.set("Content-Length", clRaw);
+    const etag = imgRes.headers.get("etag");
+    if (etag) headers.set("ETag", etag);
+    return new Response(method === "HEAD" ? null : imgRes.body, {
+      status: 200,
+      headers,
+    });
+  }
 
   // 1. Segment proxy for SoundCloud HLS segments
   if ((method === "GET" || method === "HEAD") && path === "/v1/stream/seg") {

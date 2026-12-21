@@ -76,5 +76,6 @@ liner-worker\
 - **Контейнер и скрипты:** `vasyan-worker/Dockerfile` (`node:24-slim`, multi-stage), `vasyan-worker/.dockerignore`, `npm run build:node` / `npm run start:node`.
 - **Переменные окружения:** `PORT=8787`, `DB_PATH=/data/liner-db.sqlite`, `ENVIRONMENT=production`, `JWT_SECRET` (опционально `LASTFM_API_KEY`, `EDGE_KEY`).
 - **Деплой из CLI:** `railway up ./vasyan-worker --path-as-root -p 42d71735-6646-4f4c-bea5-2a83226baa6b -e bf8c8421-a32a-4121-b820-d505ddb522c8 -s b8cd5b50-92fd-4da8-b216-3c06fa095729 --ci`. (GitHub-автодеплой заработает после выдачи доступа Railway GitHub App к `Kotumbaa/vasyan`.)
-- **Проверка с клиентами:** Android — `.\gradlew.bat assembleDebug "-Pliner.apiBaseUrl=https://vasyan-worker-production.up.railway.app"`.
+- **Проверка с клиентами:** Android — `.\gradlew.bat assembleDebug "-Pliner.apiBaseUrl=https://vasyan-worker-production.up.railway.app"`. Desktop (всё через сервер: API + аудио + обложки через `GET /v1/cover?u=...`) — `$env:VASYAN_API_BASE_URL="https://vasyan-worker-production.up.railway.app"; $env:VASYAN_SERVER_PROXY_ALL="1"; cargo build --release -p vasyan-gpui`.
+- **Прокси обложек (`GET /v1/cover?u=...`, `streamProxy.ts`):** принимает только `https:` с белым списком CDN-хостов YouTube/SoundCloud/Spotify (включая проверку каждого редиректа), требует `content-type: image/*`, лимит `10 MB`, `Cache-Control: public, max-age=604800`.
 

@@ -175,6 +175,34 @@ impl LinerApi {
         DEFAULT_API_BASE_URL.to_string()
     }
 
+    pub fn is_server_proxy_all(&self) -> bool {
+        fn parse_flag(raw: &str) -> Option<bool> {
+            match raw.trim().to_ascii_lowercase().as_str() {
+                "1" | "true" | "yes" | "on" => Some(true),
+                "0" | "false" | "no" | "off" => Some(false),
+                _ => None,
+            }
+        }
+        if let Ok(raw) = std::env::var("VASYAN_SERVER_PROXY_ALL") {
+            if let Some(val) = parse_flag(&raw) {
+                return val;
+            }
+        }
+        if let Some(raw) = option_env!("VASYAN_SERVER_PROXY_ALL") {
+            if let Some(val) = parse_flag(raw) {
+                return val;
+            }
+        }
+        false
+    }
+
+    pub fn proxy_cover_url(&self, raw_url: &str) -> String {
+        if !raw_url.starts_with("https://") || raw_url.starts_with(&self.base_url) {
+            return raw_url.to_string();
+        }
+        format!("{}/v1/cover?u={}", self.base_url, url_encode(raw_url))
+    }
+
     pub fn new(initial_session: Option<AuthSession>) -> Self {
         Self::with_base_url(Self::resolve_default_base_url(), initial_session)
     }
@@ -812,8 +840,13 @@ impl LinerApi {
     }
 
     pub async fn fetch_image_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
+        let target = if self.is_server_proxy_all() {
+            self.proxy_cover_url(url)
+        } else {
+            url.to_string()
+        };
         let res = self
-            .send_resilient(|c| c.get(url))
+            .send_resilient(|c| c.get(&target))
             .await
             .map_err(|e| format_net_err("Ошибка загрузки обложки", &e))?
             .error_for_status()
