@@ -41,6 +41,9 @@ pub fn hex_alpha(hex: u32, a: f32) -> Hsla {
     rgb_f32([r, g, b], a)
 }
 
+/// Leave the macOS window material visible under the ambient gradient.
+pub const WINDOW_ALPHA: f32 = if cfg!(target_os = "macos") { 0.78 } else { 1.0 };
+
 pub fn base_bg() -> Hsla {
     hex_alpha(BASE_BG_HEX, 1.0)
 }

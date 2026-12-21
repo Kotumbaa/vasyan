@@ -10,10 +10,7 @@ const MAX_LOG_LINES: usize = 200;
 static LOG_BUFFER: OnceLock<Mutex<VecDeque<String>>> = OnceLock::new();
 
 fn log_file_path() -> PathBuf {
-    let base = std::env::var("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."));
-    base.join("vasyan-rs").join("debug.log")
+    crate::storage::app_data_dir().join("debug.log")
 }
 
 pub fn log(tag: &str, msg: impl AsRef<str>) {

@@ -38,8 +38,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
         .font_family(FONT_FAMILY)
         .bg(linear_gradient(
             145.0,
-            linear_color_stop(backdrop, 0.0),
-            linear_color_stop(theme::base_bg(), 0.85),
+            linear_color_stop(backdrop.opacity(theme::WINDOW_ALPHA), 0.0),
+            linear_color_stop(theme::base_bg().opacity(theme::WINDOW_ALPHA), 0.85),
         ))
         .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _, cx| {
             cx.stop_propagation();
@@ -85,16 +85,17 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .child(
                             div()
                                 .id("mini-drag-handle")
+                                .when(cfg!(target_os = "macos"), |el| el.pl(px(76.0)))
                                 .flex_1()
                                 .h_full()
                                 .flex()
                                 .items_center()
                                 .gap_1p5()
                                 .window_control_area(WindowControlArea::Drag)
-                                .on_mouse_down(MouseButton::Left, |ev, window, cx| {
+                                .on_mouse_down(MouseButton::Left, |_, window, cx| {
                                     cx.stop_propagation();
-                                    if ev.click_count >= 2 {
-                                        let _ = window;
+                                    if cfg!(target_os = "macos") {
+                                        window.start_window_move();
                                     } else {
                                         win32_window::start_drag();
                                     }
@@ -128,7 +129,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                             }),
                                         ),
                                 )
-                                .child(
+                                .when(!cfg!(target_os = "macos"), |el| el.child(
                                     IconButton::new("mini-close-btn", icons::WIN_CLOSE)
                                         .size(28.0)
                                         .icon_size(14.0)
@@ -142,7 +143,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                                 window.remove_window();
                                             },
                                         ),
-                                ),
+                                )),
                         ),
                 )
                 // Main row: cover + marquee title/artist + like + transport

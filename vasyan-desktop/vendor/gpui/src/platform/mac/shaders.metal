@@ -1140,7 +1140,7 @@ float4 over(float4 below, float4 above) {
 GradientColor prepare_fill_color(uint tag, uint color_space, Hsla solid,
                                      Hsla color0, Hsla color1) {
   GradientColor out;
-  if (tag == 0 || tag == 2) {
+  if (tag == 0 || tag == 2 || tag == 3) {
     out.solid = hsla_to_rgba(solid);
   } else if (tag == 1) {
     out.color0 = hsla_to_rgba(color0);
@@ -1171,6 +1171,7 @@ float4 fill_color(Background background,
   float4 color;
 
   switch (background.tag) {
+    case 3: // BackdropBlur uses the tint over the native AppKit material.
     case 0:
       color = solid_color;
       break;

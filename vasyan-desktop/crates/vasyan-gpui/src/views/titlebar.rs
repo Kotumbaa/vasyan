@@ -28,8 +28,16 @@ impl Titlebar {
                     .flex_1()
                     .h_full()
                     .window_control_area(WindowControlArea::Drag)
-                    .on_mouse_down(MouseButton::Left, |ev, _, cx| {
+                    .on_mouse_down(MouseButton::Left, |ev, window, cx| {
                         cx.stop_propagation();
+                        if cfg!(target_os = "macos") {
+                            if ev.click_count >= 2 {
+                                window.titlebar_double_click();
+                            } else {
+                                window.start_window_move();
+                            }
+                            return;
+                        }
                         if ev.click_count >= 2 {
                             win32_window::toggle_maximize();
                         } else {
@@ -37,7 +45,7 @@ impl Titlebar {
                         }
                     }),
             )
-            .child(window_controls(app, window, cx))
+            .when(!cfg!(target_os = "macos"), |el| el.child(window_controls(app, window, cx)))
             .into_any_element()
     }
 }

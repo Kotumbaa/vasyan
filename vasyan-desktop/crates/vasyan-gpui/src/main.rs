@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
 mod icons;
@@ -17,6 +17,9 @@ use gpui::{
 };
 use std::borrow::Cow;
 use vasyan_core::logger;
+
+#[cfg(target_os = "macos")]
+gpui::actions!(vasyan, [Quit, Hide]);
 
 const GEIST_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/geist_regular.ttf");
 const GEIST_MEDIUM: &[u8] = include_bytes!("../../../assets/fonts/geist_medium.ttf");
@@ -48,6 +51,28 @@ fn main() {
     Application::new()
         .with_assets(icons::IconAssets)
         .run(|cx: &mut App| {
+        #[cfg(target_os = "macos")]
+        {
+            cx.on_action(|_: &Quit, cx| cx.quit());
+            cx.on_action(|_: &Hide, cx| cx.hide());
+            cx.bind_keys([
+                gpui::KeyBinding::new("cmd-q", Quit, None),
+                gpui::KeyBinding::new("cmd-h", Hide, None),
+            ]);
+            cx.set_menus(vec![gpui::Menu {
+                name: "vasyan".into(),
+                items: vec![
+                    gpui::MenuItem::action("Скрыть vasyan", Hide),
+                    gpui::MenuItem::separator(),
+                    gpui::MenuItem::action("Завершить vasyan", Quit),
+                ],
+            }]);
+            cx.on_window_closed(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            }).detach();
+        }
         let fonts = vec![
             Cow::Borrowed(GEIST_REGULAR),
             Cow::Borrowed(GEIST_MEDIUM),
@@ -66,11 +91,16 @@ fn main() {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(360.0), px(168.0))),
-            window_background: WindowBackgroundAppearance::Opaque,
+            window_background: if cfg!(target_os = "macos") {
+                WindowBackgroundAppearance::Blurred
+            } else {
+                WindowBackgroundAppearance::Opaque
+            },
             titlebar: Some(TitlebarOptions {
                 title: Some("vasyan".into()),
                 appears_transparent: true,
-                traffic_light_position: None,
+                traffic_light_position: cfg!(target_os = "macos")
+                    .then(|| gpui::point(px(14.0), px(12.0))),
             }),
             ..Default::default()
         };

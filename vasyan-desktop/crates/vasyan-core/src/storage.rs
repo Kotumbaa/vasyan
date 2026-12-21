@@ -89,6 +89,9 @@ pub fn app_data_dir() -> PathBuf {
             return dir.join("vasyan-rs");
         }
     }
+    #[cfg(target_os = "macos")]
+    let base = std::env::home_dir().expect("macOS home directory").join("Library/Application Support");
+    #[cfg(not(target_os = "macos"))]
     let base = std::env::var("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
@@ -101,6 +104,9 @@ fn cache_dir() -> PathBuf {
             return dir.join("vasyan-rs").join("cache");
         }
     }
+    #[cfg(target_os = "macos")]
+    let base = std::env::home_dir().expect("macOS home directory").join("Library/Caches");
+    #[cfg(not(target_os = "macos"))]
     let base = std::env::var("LOCALAPPDATA")
         .or_else(|_| std::env::var("APPDATA"))
         .map(PathBuf::from)
