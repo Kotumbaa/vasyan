@@ -1,6 +1,8 @@
 #[cfg(feature = "desktop-audio")]
 use rodio::Source;
-use std::io::Cursor;
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
+#[cfg(feature = "desktop-audio")]
+use std::sync::{Condvar, Mutex};
 #[cfg(feature = "desktop-audio")]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -15,7 +17,7 @@ use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 #[cfg(not(feature = "desktop-audio"))]
 use symphonia::core::formats::{FormatOptions, FormatReader};
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 #[cfg(feature = "desktop-audio")]
@@ -29,16 +31,16 @@ impl AsRef<[u8]> for SharedBytes {
     }
 }
 
-pub(super) fn probe_audio_bytes(
-    bytes: Arc<Vec<u8>>,
+fn probe_media_source(
+    media: Box<dyn MediaSource>,
+    is_mp4: bool,
 ) -> Result<(Box<dyn FormatReader>, u32, Box<dyn Decoder>, CodecParameters), String> {
-    let is_mp4 = bytes.len() >= 8 && &bytes[4..8] == b"ftyp";
     let mut hint = Hint::new();
     if is_mp4 {
         hint.with_extension("mp4");
     }
 
-    let mss = MediaSourceStream::new(Box::new(Cursor::new(SharedBytes(bytes))), Default::default());
+    let mss = MediaSourceStream::new(media, Default::default());
     let probed = symphonia::default::get_probe()
         .format(
             &hint,
@@ -62,9 +64,193 @@ pub(super) fn probe_audio_bytes(
 
     Ok((format, track_id, decoder, codec_params))
 }
+
+pub(super) fn probe_audio_bytes(
+    bytes: Arc<Vec<u8>>,
+) -> Result<(Box<dyn FormatReader>, u32, Box<dyn Decoder>, CodecParameters), String> {
+    let is_mp4 = bytes.len() >= 8 && &bytes[4..8] == b"ftyp";
+    probe_media_source(Box::new(Cursor::new(SharedBytes(bytes))), is_mp4)
+}
+
 #[cfg(feature = "desktop-audio")]
 mod desktop {
     use super::*;
+
+    struct ProgressiveState {
+        data: Vec<u8>,
+        finished: bool,
+        cancelled: bool,
+        error: Option<String>,
+    }
+
+    pub struct ProgressiveBuffer {
+        total_len: u64,
+        state: Mutex<ProgressiveState>,
+        cond: Condvar,
+    }
+
+    impl std::fmt::Debug for ProgressiveBuffer {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            let (loaded, finished, has_error) = self
+                .state
+                .lock()
+                .map(|g| (g.data.len(), g.finished, g.error.is_some()))
+                .unwrap_or((0, false, false));
+            f.debug_struct("ProgressiveBuffer")
+                .field("total_len", &self.total_len)
+                .field("loaded", &loaded)
+                .field("finished", &finished)
+                .field("has_error", &has_error)
+                .finish()
+        }
+    }
+
+    impl ProgressiveBuffer {
+        pub fn new(total_len: u64) -> Arc<Self> {
+            let cap = total_len.min(128 * 1024 * 1024) as usize;
+            Arc::new(Self {
+                total_len,
+                state: Mutex::new(ProgressiveState {
+                    data: Vec::with_capacity(cap),
+                    finished: false,
+                    cancelled: false,
+                    error: None,
+                }),
+                cond: Condvar::new(),
+            })
+        }
+
+        pub fn append(&self, bytes: &[u8]) {
+            if bytes.is_empty() {
+                return;
+            }
+            if let Ok(mut guard) = self.state.lock() {
+                guard.data.extend_from_slice(bytes);
+                self.cond.notify_all();
+            }
+        }
+
+        pub fn finish(&self) {
+            if let Ok(mut guard) = self.state.lock() {
+                guard.finished = true;
+                self.cond.notify_all();
+            }
+        }
+
+        pub fn fail(&self, err: String) {
+            if let Ok(mut guard) = self.state.lock() {
+                guard.error = Some(err);
+                self.cond.notify_all();
+            }
+        }
+
+        pub fn cancel(&self) {
+            if let Ok(mut guard) = self.state.lock() {
+                guard.cancelled = true;
+                self.cond.notify_all();
+            }
+        }
+
+        pub fn total_len(&self) -> u64 {
+            self.total_len
+        }
+
+        pub fn loaded_len(&self) -> usize {
+            self.state.lock().map(|g| g.data.len()).unwrap_or(0)
+        }
+
+        pub fn is_mp4(&self) -> bool {
+            self.state
+                .lock()
+                .map(|g| g.data.len() >= 8 && &g.data[4..8] == b"ftyp")
+                .unwrap_or(false)
+        }
+
+        pub fn complete_bytes(&self) -> Option<Arc<Vec<u8>>> {
+            let guard = self.state.lock().ok()?;
+            if guard.finished && guard.error.is_none() && !guard.cancelled {
+                Some(Arc::new(guard.data.clone()))
+            } else {
+                None
+            }
+        }
+    }
+
+    pub struct ProgressiveReader {
+        buf: Arc<ProgressiveBuffer>,
+        pos: u64,
+    }
+
+    impl ProgressiveReader {
+        pub fn new(buf: Arc<ProgressiveBuffer>) -> Self {
+            Self { buf, pos: 0 }
+        }
+    }
+
+    impl Read for ProgressiveReader {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            if out.is_empty() {
+                return Ok(0);
+            }
+            let mut guard = self
+                .buf
+                .state
+                .lock()
+                .map_err(|_| io::Error::new(io::ErrorKind::Other, "progressive lock poisoned"))?;
+            loop {
+                let pos = self.pos as usize;
+                if pos < guard.data.len() {
+                    let avail = guard.data.len() - pos;
+                    let n = avail.min(out.len());
+                    out[..n].copy_from_slice(&guard.data[pos..pos + n]);
+                    self.pos += n as u64;
+                    return Ok(n);
+                }
+                if let Some(ref err) = guard.error {
+                    return Err(io::Error::new(io::ErrorKind::Other, err.clone()));
+                }
+                if guard.finished || guard.cancelled {
+                    return Ok(0);
+                }
+                guard = self.buf.cond.wait(guard).map_err(|_| {
+                    io::Error::new(io::ErrorKind::Other, "progressive condvar poisoned")
+                })?;
+            }
+        }
+    }
+
+    impl Seek for ProgressiveReader {
+        fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+            let total = self.buf.total_len as i128;
+            let next = match pos {
+                SeekFrom::Start(n) => n as i128,
+                SeekFrom::Current(d) => self.pos as i128 + d as i128,
+                SeekFrom::End(d) => total + d as i128,
+            };
+            if next < 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "invalid seek to negative position",
+                ));
+            }
+            self.pos = next as u64;
+            Ok(self.pos)
+        }
+    }
+
+    impl MediaSource for ProgressiveReader {
+        fn is_seekable(&self) -> bool {
+            true
+        }
+
+        fn byte_len(&self) -> Option<u64> {
+            if self.buf.total_len > 0 {
+                Some(self.buf.total_len)
+            } else {
+                None
+            }
+        }
+    }
 
 pub struct CountingSource {
     inner: SymphoniaSource,
@@ -164,7 +350,31 @@ impl SymphoniaSource {
     }
 
     pub fn open(bytes: Arc<Vec<u8>>, skip_ms: u64) -> Result<Self, String> {
-        let result = std::panic::catch_unwind(move || Self::open_inner(bytes, skip_ms));
+        let len = bytes.len();
+        let is_mp4 = bytes.len() >= 8 && &bytes[4..8] == b"ftyp";
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            Self::open_media_inner(
+                Box::new(Cursor::new(SharedBytes(bytes))),
+                is_mp4,
+                len,
+                skip_ms,
+            )
+        }));
+        Self::unwrap_open_panic(result)
+    }
+
+    pub fn open_progressive(buf: Arc<ProgressiveBuffer>, skip_ms: u64) -> Result<Self, String> {
+        let len = buf.total_len() as usize;
+        let is_mp4 = buf.is_mp4();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            Self::open_media_inner(Box::new(ProgressiveReader::new(buf)), is_mp4, len, skip_ms)
+        }));
+        Self::unwrap_open_panic(result)
+    }
+
+    fn unwrap_open_panic(
+        result: std::thread::Result<Result<Self, String>>,
+    ) -> Result<Self, String> {
         match result {
             Ok(res) => res,
             Err(panic_val) => {
@@ -180,11 +390,15 @@ impl SymphoniaSource {
         }
     }
 
-    fn open_inner(bytes: Arc<Vec<u8>>, skip_ms: u64) -> Result<Self, String> {
-        let len = bytes.len();
-        let is_mp4 = bytes.len() >= 8 && &bytes[4..8] == b"ftyp";
+    fn open_media_inner(
+        media: Box<dyn MediaSource>,
+        is_mp4: bool,
+        len: usize,
+        skip_ms: u64,
+    ) -> Result<Self, String> {
         let (mut format, track_id, mut decoder, codec_params) =
-            probe_audio_bytes(bytes).map_err(|e| format!("{e} (len={len}, mp4={is_mp4})"))?;
+            probe_media_source(media, is_mp4)
+                .map_err(|e| format!("{e} (len={len}, mp4={is_mp4})"))?;
         let time_base = codec_params.time_base;
         let duration_ms = estimate_duration_ms(&codec_params);
         let sample_rate = codec_params.sample_rate.unwrap_or(44_100);
@@ -370,4 +584,51 @@ impl Source for SymphoniaSource {
 #[cfg(feature = "desktop-audio")]
 pub(super) use desktop::CountingSource;
 #[cfg(feature = "desktop-audio")]
-pub use desktop::SymphoniaSource;
+pub use desktop::{ProgressiveBuffer, SymphoniaSource};
+
+#[cfg(all(test, feature = "desktop-audio"))]
+mod tests {
+    use super::desktop::{ProgressiveBuffer, ProgressiveReader};
+    use std::io::{Read, Seek, SeekFrom};
+    use std::thread;
+
+    #[test]
+    fn progressive_reader_waits_for_appended_bytes_and_seeks() {
+        let buf = ProgressiveBuffer::new(10);
+        buf.append(b"hello");
+        let buf_writer = std::sync::Arc::clone(&buf);
+        let handle = thread::spawn(move || {
+            thread::sleep(std::time::Duration::from_millis(20));
+            buf_writer.append(b"world");
+            buf_writer.finish();
+        });
+
+        let mut reader = ProgressiveReader::new(std::sync::Arc::clone(&buf));
+        let mut out = Vec::new();
+        reader.read_to_end(&mut out).expect("read_to_end");
+        assert_eq!(&out, b"helloworld");
+
+        reader.seek(SeekFrom::Start(5)).expect("seek");
+        let mut tail = [0u8; 5];
+        reader.read_exact(&mut tail).expect("read tail");
+        assert_eq!(&tail, b"world");
+        handle.join().expect("writer join");
+        assert_eq!(buf.complete_bytes().unwrap().as_slice(), b"helloworld");
+    }
+
+    #[test]
+    fn progressive_reader_propagates_failure() {
+        let buf = ProgressiveBuffer::new(10);
+        buf.append(b"abc");
+        let mut reader = ProgressiveReader::new(std::sync::Arc::clone(&buf));
+        let mut first = [0u8; 3];
+        reader.read_exact(&mut first).expect("first chunk");
+        assert_eq!(&first, b"abc");
+
+        buf.fail("HTTP 403".to_string());
+        let mut rest = [0u8; 4];
+        let err = reader.read(&mut rest).expect_err("expected failure");
+        assert!(err.to_string().contains("403"));
+        assert!(buf.complete_bytes().is_none());
+    }
+}

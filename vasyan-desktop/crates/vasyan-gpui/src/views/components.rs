@@ -193,6 +193,8 @@ pub fn render_track_row(
     let row_hk = motion::hover_key(&row_id);
     let row_h = app.hover_val(row_hk);
     let track_for_menu = track.clone();
+    let track_for_hover = track.clone();
+    let track_for_press = track.clone();
     let playlist_row_idx = match action {
         TrackClickAction::PlayPlaylist(idx) => Some(idx),
         _ => None,
@@ -255,6 +257,22 @@ pub fn render_track_row(
         .font_family(FONT_FAMILY)
         .on_hover(cx.listener(move |this, hovered, window, cx| {
             this.set_hover(row_hk, *hovered, window, cx);
+            if *hovered {
+                crate::playback::schedule_hover_pre_resolve(
+                    this.api.clone(),
+                    track_for_hover.clone(),
+                    this.preferred_platform.clone(),
+                );
+            } else {
+                crate::playback::cancel_hover_pre_resolve(&track_for_hover.id);
+            }
+        }))
+        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| {
+            crate::playback::pre_resolve_track(
+                this.api.clone(),
+                track_for_press.clone(),
+                this.preferred_platform.clone(),
+            );
         }))
         .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
             cx.stop_propagation();

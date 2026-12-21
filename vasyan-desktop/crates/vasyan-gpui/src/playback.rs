@@ -7,13 +7,15 @@ use tokio::task::AbortHandle;
 use vasyan_core::api::LinerApi;
 use vasyan_core::audio::{
     effective_audio_volume, measure_bytes_loudness_db, normalization_gain, play_cached_bytes_fade,
-    prefetch_progressive_bytes, prepare_and_play_fade, ActiveStreamSource, AudioEngine,
+    prefetch_progressive_bytes, prepare_and_play_fade_stream, ActiveStreamSource, AudioEngine,
 };
 use vasyan_core::logger;
 use vasyan_core::models::{ResolvedRelayStream, Track};
 use vasyan_core::recording::DURATION_MISMATCH;
 use vasyan_core::storage;
-use vasyan_core::stream_resolver::{resolve_alternate_youtube_recording, resolve_youtube_recording};
+use vasyan_core::stream_resolver::{
+    resolve_alternate_youtube_recording_with_probe, resolve_youtube_recording_with_probe,
+};
 
 pub struct PlayTrackOutcome {
     pub epoch: u64,
@@ -30,6 +32,90 @@ pub struct PlayTrackOutcome {
 static PREFETCH_GEN: AtomicU64 = AtomicU64::new(0);
 static PREFETCH_HANDLES: OnceLock<Mutex<Vec<AbortHandle>>> = OnceLock::new();
 static PREFETCH_INFLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+static HOVER_RESOLVE_GEN: AtomicU64 = AtomicU64::new(0);
+static HOVER_RESOLVE_TRACK: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+static PRE_RESOLVE_INFLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+pub fn cancel_hover_pre_resolve(track_id: &str) {
+    let lock = HOVER_RESOLVE_TRACK.get_or_init(|| Mutex::new(None));
+    let matches_active = lock
+        .lock()
+        .map(|mut cur| {
+            if cur.as_deref() == Some(track_id) {
+                *cur = None;
+                true
+            } else {
+                false
+            }
+        })
+        .unwrap_or(false);
+    if matches_active {
+        HOVER_RESOLVE_GEN.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Immediately pre-resolves a track's stream URL (no probe) so clicking finishes faster.
+pub fn pre_resolve_track(api: LinerApi, track: Track, preferred_platform: String) {
+    if track.id.is_empty() || shared_stream_resolver().get_cached(&track.id).is_some() {
+        return;
+    }
+    let track_id = track.id.clone();
+    crate::runtime::tokio_runtime().spawn(async move {
+        let already_cached = tokio::task::spawn_blocking({
+            let id = track_id.clone();
+            move || storage::has_cached_audio(&id)
+        })
+        .await
+        .unwrap_or(false);
+        if already_cached {
+            return;
+        }
+        let inflight = PRE_RESOLVE_INFLIGHT.get_or_init(|| Mutex::new(HashSet::new()));
+        let acquired = inflight
+            .lock()
+            .map(|mut s| s.insert(track_id.clone()))
+            .unwrap_or(false);
+        if !acquired {
+            return;
+        }
+        let _guard = InflightGuard {
+            lock: inflight,
+            track_id: track_id.clone(),
+        };
+        let t0 = Instant::now();
+        let priority =
+            vasyan_core::stream_resolver::PlatformPriority::from_str_opt(true, &preferred_platform);
+        if shared_stream_resolver()
+            .resolve(&api, &track, priority, false)
+            .await
+            .is_ok()
+        {
+            logger::log(
+                "perf",
+                format!("Pre-resolved {track_id} in {}ms", t0.elapsed().as_millis()),
+            );
+        }
+    });
+}
+
+/// Debounced hover pre-resolve: waits 150 ms so sweeping across rows does not spam requests.
+pub fn schedule_hover_pre_resolve(api: LinerApi, track: Track, preferred_platform: String) {
+    let hover_gen = HOVER_RESOLVE_GEN.fetch_add(1, Ordering::Relaxed) + 1;
+    let lock = HOVER_RESOLVE_TRACK.get_or_init(|| Mutex::new(None));
+    if let Ok(mut cur) = lock.lock() {
+        *cur = Some(track.id.clone());
+    }
+    if track.id.is_empty() || shared_stream_resolver().get_cached(&track.id).is_some() {
+        return;
+    }
+    crate::runtime::tokio_runtime().spawn(async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        if HOVER_RESOLVE_GEN.load(Ordering::Relaxed) != hover_gen {
+            return;
+        }
+        pre_resolve_track(api, track, preferred_platform);
+    });
+}
 
 /// Ensures `track_id` is always removed from `PREFETCH_INFLIGHT`, even when the task is aborted.
 struct InflightGuard<'a> {
@@ -285,7 +371,7 @@ pub async fn resolve_and_play_track(
         let recording_id = current_stream.recording_id.clone();
 
         let t_play = Instant::now();
-        match prepare_and_play_fade(
+        match prepare_and_play_fade_stream(
             api.http().clone(),
             engine.clone(),
             current_stream,
@@ -297,13 +383,14 @@ pub async fn resolve_and_play_track(
         )
         .await
         {
-            Ok((src, resolved_dur, _, prog_bytes)) => {
+            Ok((src, resolved_dur, _, prog_bytes, live_done_rx)) => {
                 let play_ms = t_play.elapsed().as_millis() as u64;
                 let total_ms = t_total.elapsed().as_millis() as u64;
                 logger::log(
                     "perf",
                     format!(
-                        "Play {track_id} via {source_label} (url_cache={had_cached_url}): cache={cache_ms}ms resolve={resolve_ms}ms play={play_ms}ms total={total_ms}ms"
+                        "Play {track_id} via {source_label} (url_cache={had_cached_url} live={}): cache={cache_ms}ms resolve={resolve_ms}ms play={play_ms}ms total={total_ms}ms",
+                        live_done_rx.is_some()
                     ),
                 );
                 if let Some(bytes) = prog_bytes {
@@ -312,7 +399,39 @@ pub async fn resolve_and_play_track(
                         storage::save_cached_audio(&save_id, &bytes, cache_max_mb);
                     });
                 }
-                let store_db = if initial_loudness.is_some() {
+                let store_db = if let Some(done_rx) = live_done_rx {
+                    let save_id = track_id.clone();
+                    let api_clone = api.clone();
+                    let need_bg_loudness = initial_loudness.is_none();
+                    tokio::spawn(async move {
+                        if let Ok(full_bytes) = done_rx.await {
+                            let cache_bytes = Arc::clone(&full_bytes);
+                            let cid = save_id.clone();
+                            let _ = tokio::task::spawn_blocking(move || {
+                                storage::save_cached_audio(&cid, &cache_bytes, cache_max_mb);
+                            })
+                            .await;
+                            if need_bg_loudness {
+                                let measured = tokio::task::spawn_blocking(move || {
+                                    measure_bytes_loudness_db(full_bytes)
+                                })
+                                .await
+                                .ok()
+                                .flatten();
+                                if let Some(db) = measured {
+                                    let mut map = storage::load_loudness_map();
+                                    map.insert(save_id.clone(), db);
+                                    let _ = tokio::task::spawn_blocking(move || {
+                                        storage::save_loudness_map(&map);
+                                    })
+                                    .await;
+                                    api_clone.report_track_loudness(&save_id, db).await;
+                                }
+                            }
+                        }
+                    });
+                    resolved_loudness
+                } else if initial_loudness.is_some() {
                     resolved_loudness
                 } else {
                     spawn_background_loudness_report(api.clone(), track_id.clone(), &src);
@@ -343,18 +462,25 @@ pub async fn resolve_and_play_track(
                             retried_relay = true;
                             tokio::time::timeout(
                                 Duration::from_secs(10),
-                                resolve_youtube_recording(&api, &track, true),
+                                resolve_youtube_recording_with_probe(&api, &track, true, false),
                             )
                             .await
                             .unwrap_or_else(|_| Err("Истекло время проверки YouTube".to_string()))
                         } else if let Some(rejected_id) =
                             recording_id.as_deref().filter(|_| e.starts_with(DURATION_MISMATCH))
                         {
-                            resolve_alternate_youtube_recording(&api, &track, true, rejected_id).await
+                            resolve_alternate_youtube_recording_with_probe(
+                                &api,
+                                &track,
+                                true,
+                                false,
+                                rejected_id,
+                            )
+                            .await
                         } else if stream_source == "youtube" && e.contains("403") {
                             vasyan_core::innertube::invalidate_visitor_data();
                             vasyan_core::innertube::deprioritize_preferred_profile();
-                            resolve_youtube_recording(&api, &track, true).await
+                            resolve_youtube_recording_with_probe(&api, &track, true, false).await
                         } else {
                             resolve_with_priority(&api, &track, &preferred_platform).await
                         };
@@ -405,5 +531,5 @@ async fn resolve_with_priority(
 
     let resolver = shared_stream_resolver();
     let priority = PlatformPriority::from_str_opt(true, preferred_platform);
-    resolver.resolve(api, track, priority, true).await
+    resolver.resolve_for_playback(api, track, priority).await
 }

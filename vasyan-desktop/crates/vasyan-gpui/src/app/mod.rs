@@ -300,6 +300,10 @@ impl VasyanApp {
         let (lan, lan_rx) =
             LanConnectHandle::start(runtime::tokio_runtime().handle(), initial_user_id);
         let api = LinerApi::from_settings(settings.use_railway_server, session);
+        {
+            let _guard = runtime::tokio_runtime().enter();
+            vasyan_core::innertube::prefetch_visitor_data(api.http());
+        }
         let audio = AudioEngine::new();
         let loudness_map = storage::load_loudness_map();
 

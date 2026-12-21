@@ -121,6 +121,29 @@ impl StreamResolver {
         priority: PlatformPriority,
         verify_stream: bool,
     ) -> Result<ResolvedRelayStream, String> {
+        self.resolve_inner(api, track, priority, verify_stream, verify_stream)
+            .await
+    }
+
+    /// Resolves a stream for immediate playback or prefetch without the redundant 1 KiB
+    /// googlevideo probe, since the actual download immediately validates the URL.
+    pub async fn resolve_for_playback(
+        &self,
+        api: &LinerApi,
+        track: &Track,
+        priority: PlatformPriority,
+    ) -> Result<ResolvedRelayStream, String> {
+        self.resolve_inner(api, track, priority, true, false).await
+    }
+
+    async fn resolve_inner(
+        &self,
+        api: &LinerApi,
+        track: &Track,
+        priority: PlatformPriority,
+        verify_stream: bool,
+        verify_probe: bool,
+    ) -> Result<ResolvedRelayStream, String> {
         if let Some(cached) = self.get_cached(&track.id) {
             if check_duration(track.duration_ms, cached.duration_ms).is_ok() {
                 return Ok(cached);
@@ -129,7 +152,7 @@ impl StreamResolver {
         }
 
         let resolved = self
-            .resolve_uncached(api, track, priority, verify_stream)
+            .resolve_uncached(api, track, priority, verify_stream, verify_probe)
             .await?;
         let ttl = if resolved.is_hls || resolved.source == "soundcloud" {
             RELAY_CACHE_TTL
@@ -146,6 +169,7 @@ impl StreamResolver {
         track: &Track,
         priority: PlatformPriority,
         verify_stream: bool,
+        verify_probe: bool,
     ) -> Result<ResolvedRelayStream, String> {
         let id_lower = track.id.to_ascii_lowercase();
 
@@ -158,7 +182,7 @@ impl StreamResolver {
                         "resolver",
                         format!("SC relay failed for {} ({relay_err}), trying YT Music", track.id),
                     );
-                    return resolve_via_youtube_music_search(api, track, verify_stream, None)
+                    return resolve_via_youtube_music_search(api, track, verify_probe, None)
                         .await
                         .map_err(|yt_err| source_errors(yt_err, relay_err));
                 }
@@ -176,7 +200,7 @@ impl StreamResolver {
                             "resolver",
                             format!("Preferred SC failed for {} ({relay_err}), trying YT Music", track.id),
                         );
-                        return resolve_via_youtube_music_search(api, track, verify_stream, None)
+                        return resolve_via_youtube_music_search(api, track, verify_probe, None)
                             .await
                             .map_err(|yt_err| source_errors(yt_err, relay_err));
                     }
@@ -189,7 +213,7 @@ impl StreamResolver {
             };
             let yt_err = match tokio::time::timeout(
                 timeout_dur,
-                resolve_via_youtube_music_search(api, track, verify_stream, None),
+                resolve_via_youtube_music_search(api, track, verify_probe, None),
             )
             .await
             {
@@ -225,7 +249,7 @@ impl StreamResolver {
                             "resolver",
                             format!("Preferred SC failed for {} ({relay_err}), trying YT", track.id),
                         );
-                        resolve_youtube_recording(api, track, verify_stream)
+                        resolve_youtube_recording_with_probe(api, track, verify_stream, verify_probe)
                             .await
                             .map_err(|yt_err| source_errors(yt_err, relay_err))
                     }
@@ -239,7 +263,7 @@ impl StreamResolver {
                 };
                 match tokio::time::timeout(
                     yt_timeout,
-                    resolve_youtube_recording(api, track, verify_stream),
+                    resolve_youtube_recording_with_probe(api, track, verify_stream, verify_probe),
                 )
                 .await
                 {
@@ -268,14 +292,20 @@ impl StreamResolver {
                 if self.is_prefer_relay_active() {
                     return match api.resolve_stream(track).await {
                         Ok(s) => Ok(s),
-                        Err(relay_err) => resolve_youtube_recording(api, track, verify_stream)
-                            .await
-                            .map_err(|yt_err| source_errors(yt_err, relay_err)),
+                        Err(relay_err) => resolve_youtube_recording_with_probe(
+                            api,
+                            track,
+                            verify_stream,
+                            verify_probe,
+                        )
+                        .await
+                        .map_err(|yt_err| source_errors(yt_err, relay_err)),
                     };
                 }
 
                 // 600ms head-start for direct YT; if slower, hedge with Worker relay in parallel.
-                let yt_fut = resolve_youtube_recording(api, track, verify_stream);
+                let yt_fut =
+                    resolve_youtube_recording_with_probe(api, track, verify_stream, verify_probe);
                 tokio::pin!(yt_fut);
 
                 match tokio::time::timeout(RACE_HEAD_START, &mut yt_fut).await {
@@ -371,11 +401,25 @@ pub async fn resolve_youtube_recording(
     track: &Track,
     verify_stream: bool,
 ) -> Result<ResolvedRelayStream, String> {
+    resolve_youtube_recording_with_probe(api, track, verify_stream, verify_stream).await
+}
+
+pub async fn resolve_youtube_recording_with_probe(
+    api: &LinerApi,
+    track: &Track,
+    await_visitor: bool,
+    verify_probe: bool,
+) -> Result<ResolvedRelayStream, String> {
     let Ok(video_id) = innertube::normalize_video_id(&track.id) else {
-        return resolve_via_youtube_music_search(api, track, verify_stream, None).await;
+        return resolve_via_youtube_music_search(api, track, verify_probe, None).await;
     };
-    let direct =
-        innertube::resolve_youtube_audio_with_options(api.http(), video_id, verify_stream).await;
+    let direct = innertube::resolve_youtube_audio_with_probe(
+        api.http(),
+        video_id,
+        await_visitor,
+        verify_probe,
+    )
+    .await;
     let error = match direct {
         Ok(stream) => match check_duration(track.duration_ms, stream.duration_ms) {
             Ok(()) => return Ok(stream),
@@ -386,7 +430,7 @@ pub async fn resolve_youtube_recording(
     };
 
     logger::log("resolver", format!("Rejected YouTube {video_id}: {error}"));
-    resolve_alternate_youtube_recording(api, track, verify_stream, video_id)
+    resolve_alternate_youtube_recording_with_probe(api, track, await_visitor, verify_probe, video_id)
         .await
         .map_err(|alternate_err| format!("{error} ({alternate_err})"))
 }
@@ -407,9 +451,26 @@ pub async fn resolve_alternate_youtube_recording(
     verify_stream: bool,
     rejected_id: &str,
 ) -> Result<ResolvedRelayStream, String> {
+    resolve_alternate_youtube_recording_with_probe(
+        api,
+        track,
+        verify_stream,
+        verify_stream,
+        rejected_id,
+    )
+    .await
+}
+
+pub async fn resolve_alternate_youtube_recording_with_probe(
+    api: &LinerApi,
+    track: &Track,
+    await_visitor: bool,
+    verify_probe: bool,
+    rejected_id: &str,
+) -> Result<ResolvedRelayStream, String> {
     tokio::time::timeout(
-        Duration::from_secs(if verify_stream { 10 } else { 4 }),
-        resolve_via_youtube_music_search(api, track, verify_stream, Some(rejected_id)),
+        Duration::from_secs(if await_visitor { 10 } else { 4 }),
+        resolve_via_youtube_music_search(api, track, verify_probe, Some(rejected_id)),
     )
     .await
     .map_err(|_| "Истекло время поиска альбомной записи".to_string())?

@@ -27,7 +27,24 @@ static YT_IPV4_CLIENT: OnceLock<Client> = OnceLock::new();
 static PREFER_YT_IPV4: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PREFERRED_PROFILE_IDX: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
+static VISITOR_HEALTHY: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 const PROFILE_HEDGE_DELAY: Duration = Duration::from_millis(700);
+
+pub fn is_visitor_healthy() -> bool {
+    VISITOR_HEALTHY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn mark_visitor_healthy() {
+    VISITOR_HEALTHY.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn prefetch_visitor_data(client: &Client) {
+    let client_clone = client.clone();
+    tokio::spawn(async move {
+        let _ = get_visitor_data(&client_clone).await;
+    });
+}
 
 pub fn deprioritize_preferred_profile() {
     let cur = PREFERRED_PROFILE_IDX.load(std::sync::atomic::Ordering::Relaxed);
@@ -165,8 +182,17 @@ pub async fn resolve_youtube_audio_with_options(
     track_id: &str,
     verify_stream: bool,
 ) -> Result<ResolvedRelayStream, String> {
+    resolve_youtube_audio_with_probe(client, track_id, verify_stream, verify_stream).await
+}
+
+pub async fn resolve_youtube_audio_with_probe(
+    client: &Client,
+    track_id: &str,
+    await_visitor: bool,
+    verify_probe: bool,
+) -> Result<ResolvedRelayStream, String> {
     let video_id = normalize_video_id(track_id)?;
-    let visitor_data = if verify_stream {
+    let visitor_data = if await_visitor {
         get_visitor_data(client).await
     } else {
         get_cached_visitor_data_or_prefetch(client).await
@@ -240,7 +266,7 @@ pub async fn resolve_youtube_audio_with_options(
                 profile,
                 vd.as_deref(),
                 None,
-                verify_stream,
+                verify_probe,
             )
             .await;
             (idx, res)
@@ -374,6 +400,7 @@ fn extract_visitor_data(text: &str) -> Option<String> {
 }
 
 pub fn invalidate_visitor_data() {
+    VISITOR_HEALTHY.store(false, std::sync::atomic::Ordering::Relaxed);
     if let Some(mutex) = VISITOR_STATE.get() {
         if let Ok(mut state) = mutex.try_lock() {
             state.value = None;

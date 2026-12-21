@@ -8,15 +8,15 @@ mod output;
 mod streaming;
 
 #[cfg(feature = "desktop-audio")]
-pub use decoder::SymphoniaSource;
+pub use decoder::{ProgressiveBuffer, SymphoniaSource};
 #[cfg(feature = "desktop-audio")]
 pub use engine::AudioEngine;
 pub use loudness::{effective_audio_volume, measure_bytes_loudness_db, normalization_gain};
 #[cfg(feature = "desktop-audio")]
 pub use streaming::{
     play_cached_bytes, play_cached_bytes_fade, play_from_source, play_from_source_with_autoplay,
-    prefetch_progressive_bytes, prepare_and_play, prepare_and_play_fade, ActiveStreamSource,
-    HlsSegment,
+    prefetch_progressive_bytes, prepare_and_play, prepare_and_play_fade,
+    prepare_and_play_fade_stream, ActiveStreamSource, HlsSegment, LiveBytesReceiver,
 };
 #[cfg(all(test, feature = "desktop-audio"))]
 pub(crate) use streaming::download_progressive_bytes;

@@ -1,4 +1,4 @@
-use super::decoder::SymphoniaSource;
+use super::decoder::{ProgressiveBuffer, SymphoniaSource};
 use super::engine::AudioEngine;
 use super::loudness::measure_bytes_loudness_db;
 use crate::logger;
@@ -20,6 +20,10 @@ pub enum ActiveStreamSource {
         bytes: Arc<Vec<u8>>,
         duration_ms: u64,
     },
+    ProgressiveLive {
+        buffer: Arc<ProgressiveBuffer>,
+        duration_ms: u64,
+    },
     Hls {
         init_bytes: Option<Arc<Vec<u8>>>,
         segments: Vec<HlsSegment>,
@@ -30,7 +34,8 @@ pub enum ActiveStreamSource {
 impl ActiveStreamSource {
     pub fn duration_ms(&self) -> u64 {
         match self {
-            ActiveStreamSource::Progressive { duration_ms, .. } => *duration_ms,
+            ActiveStreamSource::Progressive { duration_ms, .. }
+            | ActiveStreamSource::ProgressiveLive { duration_ms, .. } => *duration_ms,
             ActiveStreamSource::Hls {
                 total_duration_ms, ..
             } => *total_duration_ms,
@@ -216,6 +221,7 @@ pub(crate) async fn download_progressive_bytes(
                 "stream",
                 format!("Downloaded googlevideo {total} bytes in {chunk_count} chunks"),
             );
+            crate::innertube::mark_visitor_healthy();
             return Ok(output);
         }
     }
@@ -275,6 +281,172 @@ pub async fn prepare_and_play(
     .await
 }
 
+pub type LiveBytesReceiver = tokio::sync::oneshot::Receiver<Arc<Vec<u8>>>;
+
+const PROGRESSIVE_FIRST_START_BYTES: usize = 256 * 1024;
+const PROGRESSIVE_CHUNK_SIZE: u64 = 1024 * 1024;
+
+/// Spawns sequential keep-alive download for a `googlevideo` stream into a `ProgressiveBuffer`.
+/// Signals `ready_rx` as soon as the first `256 KiB` (or full file) arrives so playback can start
+/// before the entire track finishes downloading, and signals `done_rx` when all bytes are cached.
+async fn start_progressive_live_download(
+    client: Client,
+    engine: AudioEngine,
+    stream: &ResolvedRelayStream,
+    epoch: u64,
+    total: u64,
+) -> Result<(Arc<ProgressiveBuffer>, LiveBytesReceiver), String> {
+    let buffer = ProgressiveBuffer::new(total);
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel::<Arc<Vec<u8>>>();
+
+    let url = stream.url.clone();
+    let user_agent = stream.user_agent.clone();
+    let buf_task = Arc::clone(&buffer);
+    let ready_threshold = (PROGRESSIVE_FIRST_START_BYTES as u64).min(total) as usize;
+
+    tokio::spawn(async move {
+        let mut ready_tx = Some(ready_tx);
+        let mut start = 0u64;
+        let mut chunk_idx = 0usize;
+
+        while start < total {
+            if engine.current_epoch() != epoch {
+                buf_task.cancel();
+                if let Some(tx) = ready_tx.take() {
+                    let _ = tx.send(Err("Прервано переключением трека".to_string()));
+                }
+                return;
+            }
+            let end = (start + PROGRESSIVE_CHUNK_SIZE).min(total) - 1;
+            let chunk_url = crate::innertube::url_with_range(&url, start, end);
+            let mut req = client.get(&chunk_url).timeout(Duration::from_secs(15));
+            if let Some(ref ua) = user_agent {
+                req = req.header("User-Agent", ua.as_str());
+            }
+
+            let mut resp = match req.send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    let err = format!("Ошибка загрузки чанка {start}-{end}: {e}");
+                    buf_task.fail(err.clone());
+                    if let Some(tx) = ready_tx.take() {
+                        let _ = tx.send(Err(err));
+                    }
+                    return;
+                }
+            };
+
+            let status = resp.status();
+            if !status.is_success() {
+                let err = format!(
+                    "HTTP ошибка аудио: HTTP status client error ({status}) for url ({})",
+                    resp.url()
+                );
+                if status.as_u16() == 403 && ready_tx.is_none() {
+                    logger::log(
+                        "stream",
+                        format!("Live progressive hit HTTP 403 at offset {start}; invalidating visitorData"),
+                    );
+                    crate::innertube::invalidate_visitor_data();
+                    crate::innertube::deprioritize_preferred_profile();
+                }
+                buf_task.fail(err.clone());
+                if let Some(tx) = ready_tx.take() {
+                    let _ = tx.send(Err(err));
+                }
+                return;
+            }
+
+            let expected = (end - start + 1) as usize;
+            let mut received = 0usize;
+            loop {
+                match resp.chunk().await {
+                    Ok(Some(slice)) => {
+                        if engine.current_epoch() != epoch {
+                            buf_task.cancel();
+                            if let Some(tx) = ready_tx.take() {
+                                let _ = tx.send(Err("Прервано переключением трека".to_string()));
+                            }
+                            return;
+                        }
+                        buf_task.append(&slice);
+                        received += slice.len();
+                        if ready_tx.is_some() && buf_task.loaded_len() >= ready_threshold {
+                            if let Some(tx) = ready_tx.take() {
+                                let _ = tx.send(Ok(()));
+                            }
+                        }
+                    }
+                    Ok(None) => break,
+                    Err(e) => {
+                        let err = format!("Ошибка чтения чанка {start}-{end}: {e}");
+                        buf_task.fail(err.clone());
+                        if let Some(tx) = ready_tx.take() {
+                            let _ = tx.send(Err(err));
+                        }
+                        return;
+                    }
+                }
+            }
+
+            if received != expected {
+                let retry_start = start + received as u64;
+                if retry_start <= end {
+                    let tail = fetch_chunk_with_retry(
+                        client.clone(),
+                        url.clone(),
+                        user_agent.clone(),
+                        retry_start,
+                        end,
+                    )
+                    .await;
+                    match tail {
+                        Ok((_, tail_bytes)) => {
+                            buf_task.append(&tail_bytes);
+                        }
+                        Err(err) => {
+                            buf_task.fail(err.clone());
+                            if let Some(tx) = ready_tx.take() {
+                                let _ = tx.send(Err(err));
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
+
+            if ready_tx.is_some() && buf_task.loaded_len() >= ready_threshold {
+                if let Some(tx) = ready_tx.take() {
+                    let _ = tx.send(Ok(()));
+                }
+            }
+
+            chunk_idx += 1;
+            start = end + 1;
+        }
+
+        buf_task.finish();
+        crate::innertube::mark_visitor_healthy();
+        if let Some(tx) = ready_tx.take() {
+            let _ = tx.send(Ok(()));
+        }
+        logger::log(
+            "stream",
+            format!("Live progressive finished googlevideo {total} bytes in {chunk_idx} chunks"),
+        );
+        if let Some(full) = buf_task.complete_bytes() {
+            let _ = done_tx.send(full);
+        }
+    });
+
+    match ready_rx.await {
+        Ok(Ok(())) => Ok((buffer, done_rx)),
+        Ok(Err(e)) => Err(e),
+        Err(_) => Err("Прервана загрузка аудио".to_string()),
+    }
+}
+
 pub async fn prepare_and_play_fade(
     client: Client,
     engine: AudioEngine,
@@ -285,6 +457,39 @@ pub async fn prepare_and_play_fade(
     need_loudness: bool,
     fade_in_ms: u16,
 ) -> Result<(ActiveStreamSource, u64, Option<f32>, Option<Arc<Vec<u8>>>), String> {
+    let (src, dur, loudness, prog_bytes, _) = prepare_and_play_fade_stream(
+        client,
+        engine,
+        stream,
+        epoch,
+        effective_volume,
+        fallback_duration_ms,
+        need_loudness,
+        fade_in_ms,
+    )
+    .await?;
+    Ok((src, dur, loudness, prog_bytes))
+}
+
+pub async fn prepare_and_play_fade_stream(
+    client: Client,
+    engine: AudioEngine,
+    stream: ResolvedRelayStream,
+    epoch: u64,
+    effective_volume: f32,
+    fallback_duration_ms: u64,
+    need_loudness: bool,
+    fade_in_ms: u16,
+) -> Result<
+    (
+        ActiveStreamSource,
+        u64,
+        Option<f32>,
+        Option<Arc<Vec<u8>>>,
+        Option<LiveBytesReceiver>,
+    ),
+    String,
+> {
     check_duration(fallback_duration_ms, stream.duration_ms)?;
     logger::log(
         "stream",
@@ -294,6 +499,62 @@ pub async fn prepare_and_play_fade(
         ),
     );
     if !stream.is_hls {
+        let total_opt = stream
+            .content_length
+            .or_else(|| crate::innertube::parse_clen_from_url(&stream.url))
+            .filter(|&n| n > 0 && n <= 128 * 1024 * 1024);
+
+        // When the current visitorData session is already proven healthy, stream live starting
+        // from the first 256 KiB instead of waiting for all 2-4 chunks to finish downloading.
+        if is_googlevideo_url(&stream.url) && crate::innertube::is_visitor_healthy() {
+            if let Some(total) = total_opt {
+                let (buffer, done_rx) =
+                    start_progressive_live_download(client.clone(), engine.clone(), &stream, epoch, total)
+                        .await?;
+                if engine.current_epoch() != epoch {
+                    buffer.cancel();
+                    return Err("Прервано переключением трека".to_string());
+                }
+                let open_buf = Arc::clone(&buffer);
+                let source_stream = tokio::task::spawn_blocking(move || {
+                    SymphoniaSource::open_progressive(open_buf, 0)
+                })
+                .await
+                .map_err(|e| format!("Ошибка потока декодирования: {e}"))??;
+                if engine.current_epoch() != epoch {
+                    buffer.cancel();
+                    return Err("Прервано переключением трека".to_string());
+                }
+                let decoded_dur = source_stream.duration_ms();
+                check_duration(fallback_duration_ms, decoded_dur)?;
+                let dur = if decoded_dur > 0 {
+                    decoded_dur
+                } else {
+                    fallback_duration_ms.max(stream.duration_ms)
+                };
+                engine
+                    .start_with_decoded_fade(
+                        epoch,
+                        source_stream,
+                        effective_volume,
+                        0,
+                        true,
+                        true,
+                        fade_in_ms,
+                    )
+                    .await?;
+                let source = ActiveStreamSource::ProgressiveLive {
+                    buffer,
+                    duration_ms: dur,
+                };
+                logger::log(
+                    "stream",
+                    format!("Started live progressive playback at {PROGRESSIVE_FIRST_START_BYTES}B (total={total}B)"),
+                );
+                return Ok((source, dur, None, None, Some(done_rx)));
+            }
+        }
+
         let bytes = Arc::new(download_progressive_bytes(&client, &stream).await?);
 
         logger::log("stream", format!("Downloaded progressive {} bytes", bytes.len()));
@@ -329,7 +590,7 @@ pub async fn prepare_and_play_fade(
             bytes: Arc::clone(&bytes),
             duration_ms: dur,
         };
-        return Ok((source, dur, measured, Some(bytes)));
+        return Ok((source, dur, measured, Some(bytes), None));
     }
 
     let playlist = client
@@ -430,7 +691,7 @@ pub async fn prepare_and_play_fade(
     )
     .await?;
     let dur = source.duration_ms();
-    Ok((source, dur, measured, None))
+    Ok((source, dur, measured, None, None))
 }
 
 pub async fn play_from_source(
@@ -519,6 +780,34 @@ async fn play_from_source_inner(
                 None
             };
             Ok((measured, dur))
+        }
+        ActiveStreamSource::ProgressiveLive { buffer, .. } => {
+            if engine.current_epoch() != epoch {
+                return Ok((None, 0));
+            }
+            let open_buf = Arc::clone(buffer);
+            let source_stream = tokio::task::spawn_blocking(move || {
+                SymphoniaSource::open_progressive(open_buf, target_ms)
+            })
+            .await
+            .map_err(|e| format!("Ошибка потока декодирования: {e}"))??;
+            if engine.current_epoch() != epoch {
+                return Ok((None, 0));
+            }
+            let dur = source_stream.duration_ms();
+            check_duration(expected_duration_ms, dur)?;
+            engine
+                .start_with_decoded_fade(
+                    epoch,
+                    source_stream,
+                    effective_volume,
+                    target_ms,
+                    true,
+                    auto_play,
+                    fade_in_ms,
+                )
+                .await?;
+            Ok((None, dur))
         }
         ActiveStreamSource::Hls {
             init_bytes,
