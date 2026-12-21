@@ -8,7 +8,9 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheSpan
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -40,6 +42,9 @@ class LinerPlaybackService : MediaSessionService() {
     private var serviceScope: CoroutineScope? = null
     private var exoPlayerListener: Player.Listener? = null
     private var playerControllerRef: PlayerController? = null
+    private var downloadManagerRef: TrackDownloadManager? = null
+    private var activeCacheKey: String? = null
+    private var activeCacheListener: Cache.Listener? = null
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -57,6 +62,9 @@ class LinerPlaybackService : MediaSessionService() {
             StandaloneDatabaseProvider(this),
         )
         audioCache = cache
+        val downloadManager = container.downloadManager
+        downloadManagerRef = downloadManager
+        downloadManager.attachAudioCache { audioCache }
 
         val dataSourceFactory = ChunkedGoogleVideoDataSource.Factory()
         chunkedDataSourceFactory = dataSourceFactory
@@ -132,6 +140,48 @@ class LinerPlaybackService : MediaSessionService() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         serviceScope = scope
         scope.launch {
+            var previousTrack = playerController.state.value.currentTrack
+            playerController.state
+                .map { it.currentTrack }
+                .distinctUntilChanged { a, b -> a?.id == b?.id }
+                .collect { track ->
+                    val prev = previousTrack
+                    previousTrack = track
+                    if (prev != null && container.likedTrackIds.value.contains(prev.id)) {
+                        downloadManager.promoteFromCacheIfAvailable(prev)
+                    }
+                    detachActiveCacheListener()
+                    if (track != null && track.id.isNotBlank()) {
+                        if (container.likedTrackIds.value.contains(track.id)) {
+                            downloadManager.promoteFromCacheIfAvailable(track)
+                        }
+                        val key = "track_${track.id}"
+                        val listener = object : Cache.Listener {
+                            override fun onSpanAdded(cache: Cache, span: CacheSpan) {
+                                if (container.likedTrackIds.value.contains(track.id) &&
+                                    !downloadManager.isDownloaded(track.id)
+                                ) {
+                                    downloadManager.promoteFromCacheIfAvailable(track)
+                                }
+                            }
+
+                            override fun onSpanRemoved(cache: Cache, span: CacheSpan) = Unit
+
+                            override fun onSpanTouched(
+                                cache: Cache,
+                                oldSpan: CacheSpan,
+                                newSpan: CacheSpan,
+                            ) = Unit
+                        }
+                        runCatching {
+                            cache.addListener(key, listener)
+                            activeCacheKey = key
+                            activeCacheListener = listener
+                        }
+                    }
+                }
+        }
+        scope.launch {
             combine(
                 lanConnectManager.remoteState,
                 playerController.state.map { it.isBuffering }.distinctUntilChanged()
@@ -196,7 +246,22 @@ class LinerPlaybackService : MediaSessionService() {
         }
     }
 
+    @OptIn(UnstableApi::class)
+    private fun detachActiveCacheListener() {
+        val key = activeCacheKey
+        val listener = activeCacheListener
+        activeCacheKey = null
+        activeCacheListener = null
+        if (key != null && listener != null) {
+            runCatching { audioCache?.removeListener(key, listener) }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
     override fun onDestroy() {
+        detachActiveCacheListener()
+        downloadManagerRef?.attachAudioCache(null)
+        downloadManagerRef = null
         serviceScope?.cancel()
         serviceScope = null
         playerControllerRef?.onBeforeLocalPlayback = null

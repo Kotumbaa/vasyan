@@ -174,6 +174,9 @@ class AppContainer(context: Context) {
         val currentlyLiked = _likedTrackIds.value.contains(track.id)
         val targetLiked = !currentlyLiked
         markTrackLiked(track.id, targetLiked)
+        if (targetLiked) {
+            downloadManager.promoteFromCacheIfAvailable(track)
+        }
 
         appScope.launch(Dispatchers.IO) {
             runCatching {

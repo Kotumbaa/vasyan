@@ -56,6 +56,7 @@ liner-android\
 - **Адаптивные чанки и офлайн:**
   - `ChunkedGoogleVideoDataSource` меняет размер чанка по запасу буфера впереди: `64 KB` → `128 KB` → `256 KB` → `512 KB` → `1 MB` → `2 MB`.
   - `TrackDownloadManager` поддерживает `sp:*`/`sc:*` через Worker relay + `downloadHls()` (включая `#EXT-X-MAP:URI="..."` init-сегмент для fMP4 и автоочистку битых `styp`-файлов без заголовка при старте), сериализует удаление под `downloadSemaphore`, а `redownloadAll()` перекачивает все офлайн-треки.
+  - **Автосохранение лайкнутых треков из `SimpleCache` (`TrackDownloadManager.promoteFromCacheIfAvailable`):** если трек находится в «Понравившемся» и полностью закеширован в `SimpleCache` (непрерывное покрытие `[0, contentLength)`), он атомарно копируется в постоянные загрузки `filesDir/downloads/<id>.audio` без повторного скачивания из сети (с замером громкости BS.1770). Срабатывает при нажатии лайка (`AppContainer.toggleLike`), при загрузке списка лайков (`LibraryViewModel.refresh`), а также автоматически по `Cache.Listener.onSpanAdded` и при переходе трека в `LinerPlaybackService`.
   - `LinerPlaybackService` использует `bufferForPlaybackMs = 250 ms` и освобождает `chunkedDataSourceFactory` в `onDestroy()`.
 - **Нормализация громкости:**
   - Статическая нормализация на уровне трека через `player.volume` (`10^(-loudnessDb/20)` в `[0.25, 1.0]`, либо `0.90f` при отсутствии `loudnessDb`), без real-time DSP (`LoudnessEnhancer` / `DynamicsProcessing`), чтобы не искажать динамику.

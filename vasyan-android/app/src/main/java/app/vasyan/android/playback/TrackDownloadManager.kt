@@ -3,6 +3,10 @@ package app.vasyan.android.playback
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.cache.ContentMetadata
+import androidx.media3.datasource.cache.SimpleCache
 import app.vasyan.android.core.RustCoreBridge
 import app.vasyan.android.core.model.SearchResult
 import app.vasyan.android.core.model.Track
@@ -67,6 +71,16 @@ class TrackDownloadManager(
     private val indexMutex = Mutex()
     private val downloadSemaphore = Semaphore(1)
     private val jobs = ConcurrentHashMap<String, Job>()
+    private val promotingIds = ConcurrentHashMap.newKeySet<String>()
+
+    @OptIn(UnstableApi::class)
+    @Volatile
+    private var audioCacheProvider: (() -> SimpleCache?)? = null
+
+    @OptIn(UnstableApi::class)
+    fun attachAudioCache(provider: (() -> SimpleCache?)?) {
+        audioCacheProvider = provider
+    }
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -144,6 +158,157 @@ class TrackDownloadManager(
 
     fun downloadAll(tracks: List<Track>) {
         tracks.forEach { download(it) }
+    }
+
+    /**
+     * Promotes any completely cached tracks in [tracks] from ExoPlayer's evictable
+     * `SimpleCache` into permanent offline storage without using network bandwidth.
+     */
+    fun promoteCachedTracks(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            for (track in tracks) {
+                if (track.id.isNotBlank() && !isDownloaded(track.id)) {
+                    promoteFromCacheNow(track)
+                }
+            }
+        }
+    }
+
+    /**
+     * If [track] is already completely present in `SimpleCache`, copies it atomically into
+     * permanent offline downloads (`filesDir/downloads/<id>.audio`).
+     */
+    fun promoteFromCacheIfAvailable(track: Track) {
+        if (track.id.isBlank() || isDownloaded(track.id) || jobs[track.id]?.isActive == true) {
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            promoteFromCacheNow(track)
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private suspend fun promoteFromCacheNow(track: Track): Boolean {
+        if (isDownloaded(track.id) || jobs[track.id]?.isActive == true) return false
+        val cache = audioCacheProvider?.invoke() ?: return false
+        val cacheKey = "track_${track.id}"
+        if (!hasCompleteCachedEntry(cache, cacheKey)) return false
+        if (!promotingIds.add(track.id)) return false
+        try {
+            return downloadSemaphore.withPermit {
+                if (isDownloaded(track.id)) return@withPermit true
+                val part = partFile(track.id)
+                val copiedBytes = copyCompleteCachedTrack(cache, cacheKey, part)
+                if (copiedBytes <= 0L) {
+                    part.delete()
+                    return@withPermit false
+                }
+                val target = audioFile(track.id)
+                target.delete()
+                if (!part.renameTo(target)) {
+                    part.delete()
+                    return@withPermit false
+                }
+                val measuredLoudnessDb = withContext(Dispatchers.Default) {
+                    AudioLoudnessAnalyzer.measureLoudnessDb(target)
+                }
+                if (measuredLoudnessDb != null) {
+                    loudnessStore?.put(track.id, measuredLoudnessDb)
+                }
+                indexMutex.withLock {
+                    val updated = listOf(track) + _downloadedTracks.value.filterNot { it.id == track.id }
+                    indexFile.writeText(json.encodeToString(indexSerializer, updated))
+                    _downloadedTracks.value = updated
+                }
+                setState(track.id, TrackDownloadState.Downloaded)
+                Log.i(TAG, "Promoted cached liked track ${track.id} ($copiedBytes B) to permanent downloads")
+                true
+            }
+        } catch (e: CancellationException) {
+            partFile(track.id).delete()
+            throw e
+        } catch (e: Throwable) {
+            Log.w(TAG, "Failed to promote cached track ${track.id}: ${e.message}")
+            partFile(track.id).delete()
+            return false
+        } finally {
+            promotingIds.remove(track.id)
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun hasCompleteCachedEntry(cache: SimpleCache, cacheKey: String): Boolean {
+        val contentLength = runCatching {
+            ContentMetadata.getContentLength(cache.getContentMetadata(cacheKey))
+        }.getOrDefault(-1L)
+        if (contentLength <= 0L) return false
+        val spans = runCatching {
+            cache.getCachedSpans(cacheKey).toList()
+        }.getOrDefault(emptyList()).sortedBy { it.position }
+        if (spans.isEmpty()) return false
+        var cursor = 0L
+        for (span in spans) {
+            val file = span.file
+            if (!span.isCached || file == null || !file.exists() || span.length <= 0L) return false
+            if (span.position > cursor) return false
+            val end = span.position + span.length
+            if (end > cursor) cursor = end
+        }
+        return cursor >= contentLength
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun copyCompleteCachedTrack(cache: SimpleCache, cacheKey: String, dest: File): Long {
+        val contentLength = runCatching {
+            ContentMetadata.getContentLength(cache.getContentMetadata(cacheKey))
+        }.getOrDefault(-1L)
+        if (contentLength <= 0L) return -1L
+        val spans = runCatching {
+            cache.getCachedSpans(cacheKey).toList()
+        }.getOrDefault(emptyList()).sortedBy { it.position }
+        if (spans.isEmpty()) return -1L
+
+        val buffer = ByteArray(64 * 1024)
+        var cursor = 0L
+        dest.parentFile?.mkdirs()
+        val copiedOk = runCatching {
+            dest.outputStream().buffered().use { out ->
+                for (span in spans) {
+                    val file = span.file ?: return@use false
+                    if (!span.isCached || !file.exists() || span.length <= 0L) return@use false
+                    if (span.position > cursor) return@use false
+                    val spanEnd = (span.position + span.length).coerceAtMost(contentLength)
+                    if (spanEnd <= cursor) continue
+                    val skipBytes = cursor - span.position
+                    var remaining = spanEnd - cursor
+                    file.inputStream().buffered().use { input ->
+                        var skipped = 0L
+                        while (skipped < skipBytes) {
+                            val s = input.skip(skipBytes - skipped)
+                            if (s <= 0L) return@use false
+                            skipped += s
+                        }
+                        while (remaining > 0L) {
+                            val toRead = minOf(remaining, buffer.size.toLong()).toInt()
+                            val n = input.read(buffer, 0, toRead)
+                            if (n <= 0) return@use false
+                            out.write(buffer, 0, n)
+                            remaining -= n.toLong()
+                            cursor += n.toLong()
+                        }
+                    }
+                    if (cursor >= contentLength) break
+                }
+                cursor == contentLength
+            }
+        }.getOrDefault(false)
+
+        if (!copiedOk || dest.length() != contentLength || isCorruptHeaderlessFmp4(dest)) {
+            dest.delete()
+            return -1L
+        }
+        return cursor
     }
 
     /**

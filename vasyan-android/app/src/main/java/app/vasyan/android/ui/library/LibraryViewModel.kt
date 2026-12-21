@@ -123,6 +123,7 @@ class LibraryViewModel(
                     .distinctBy { it.id }
 
                 container.seedLikedTrackIds(likedTracks, replace = false)
+                container.downloadManager.promoteCachedTracks(likedTracks)
 
                 _state.update {
                     it.copy(
