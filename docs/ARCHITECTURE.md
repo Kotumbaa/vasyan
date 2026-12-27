@@ -4,11 +4,13 @@
 
 ## 1. Data flow
 
-The desktop and Android clients share an account and library through the Worker. Playback commands travel directly between devices on the local network. An audio stream can go straight to a client or through the Worker relay.
+The desktop, iPhone and Android clients share an account and library through the Worker. Playback commands travel directly between devices on the local network. An audio stream can go straight to a client or through the Worker relay.
 
 ```mermaid
 flowchart TD
-    D["Desktop · Electron"] <-->|LAN Connect| A["Android · Media3"]
+    D["Windows / macOS · Rust + GPUI"] <-->|LAN Connect| A["Android · Media3"]
+    D <-->|Bonjour + LAN Connect| I["iPhone · SwiftUI"]
+    I -->|HTTPS| W
     D -->|HTTPS| W["Vasyan Worker"]
     A -->|HTTPS| W
     W <--> DB["D1 · Account and library"]
@@ -17,13 +19,13 @@ flowchart TD
     W --> S["SoundCloud · Audio relay"]
 ```
 
-The diagram shows the shared backend and LAN link. Both clients also make direct requests to media providers. Spotify import brings in track metadata, and playback depends on finding an available audio source.
+The diagram shows the shared backend and LAN link. The clients also make direct requests to media providers. Spotify import brings in track metadata, and playback depends on finding an available audio source.
 
-**Release scope.** The Electron client in `main` is the source of the [Apple Silicon beta](https://github.com/Kotumbaa/vasyan/releases/tag/macos-v0.2.12-beta.1). Desktop and Android use separate version numbers. See the [download table](../README.md#скачать) for available builds.
+The iPhone client in `liner-ios` uses SwiftUI, AVFoundation and URLSession. The desktop client in `vasyan-desktop` uses GPUI and the Rust core shared with Android. Each platform has its own release tags. [Downloads](../README.md#скачать)
 
 ---
 
-## 2. Backend (`liner-worker`)
+## 2. Backend (`vasyan-worker`)
 - **Hosting:** Cloudflare Workers + Cloudflare D1 (`liner-db`, region `EEUR`) + Workers AI (`AI` binding).
 - **Auth & Edge:**
   - `POST /v1/auth/challenge` returns `mode: "off"` and `turnstile.mode: "off"` so clients do not require PoW or Cloudflare Turnstile.
@@ -44,7 +46,7 @@ The diagram shows the shared backend and LAN link. Both clients also make direct
 
 ---
 
-## 3. Desktop Client (`liner-desktop`)
+## 3. Archived Electron Client (`liner-desktop`)
 - **Main process (`electron/main.ts`):**
   - Packaged clients load the bundled `dist/index.html`. The separate Electron updater checks for app updates. An update check does not guarantee that a signed update is available.
   - Hosts `LanConnectManager` (`electron/lan-connect.ts`) and exposes `window.linerElectron.lanConnect` via `electron/preload.ts`.
@@ -55,7 +57,7 @@ The diagram shows the shared backend and LAN link. Both clients also make direct
 
 ---
 
-## 4. Android Client (`liner-android`)
+## 4. Android Client (`vasyan-android`)
 - **Networking (`:core:network`):**
   - `LinerApiClient.kt` targets `BuildConfig.LINER_API_BASE_URL` (configured in `gradle.properties` / `app/build.gradle.kts`).
   - `InnertubeClient.kt` resolves direct `*.googlevideo.com` audio stream URLs locally on the device.

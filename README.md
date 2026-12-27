@@ -1,61 +1,74 @@
 <p align="center">
-  <img src="docs/vasyan.svg" alt="vasyan" width="100%">
+  <img src="docs/vasyan.svg" width="100%" alt="Васян">
 </p>
-
 <p align="center">
-  <strong>Музыкальный плеер для компьютера и Android</strong><br>
-  Слушай музыку на компьютере, управляй ею с телефона и продолжай слушать на Android.
+  <strong>Музыкальный плеер для iPhone, Mac, Android и Windows</strong><br>
+  Собирайте плейлисты, читайте текст в такт музыке и передавайте очередь с компьютера на телефон.
 </p>
-
 <p align="center">
-  <a href="#скачать"><strong>Скачать</strong></a> &nbsp;·&nbsp;
-  <a href="#два-устройства-один-плеер">LAN Connect</a> &nbsp;·&nbsp;
-  <a href="docs/DEVELOPMENT.md">Собрать из исходников</a> &nbsp;·&nbsp;
-  <a href="docs/ARCHITECTURE.md">Архитектура</a>
+  <a href="#скачать">Скачать</a>　·　<a href="#lan-connect">LAN Connect</a>　·　<a href="#разработка">Разработка</a>　·　<a href="https://github.com/Kotumbaa/vasyan/releases">Все версии</a>
 </p>
 
 ## Скачать
 
-| Устройство | Сборка | Скачать |
+| Платформа | Версия | Установка |
 | --- | --- | --- |
-| **Windows** · 10/11 x64 (Rust + GPUI) | [0.3.2](https://github.com/Kotumbaa/vasyan/releases/tag/win-v0.3.2) | [**EXE**](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.3.2/vasyan-gpui.exe) · [ZIP](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.3.2/Vasyan-0.3.2-win-x64.zip) |
-| **Android** · 8.0+ (`arm64-v8a`, Rust core) | [0.4.0](https://github.com/Kotumbaa/vasyan/releases/tag/v0.4.0) | [**APK**](https://github.com/Kotumbaa/vasyan/releases/download/v0.4.0/app-debug.apk) |
-| **Mac с Apple Silicon** · macOS 13+ (архив) | [0.2.12 beta 1](https://github.com/Kotumbaa/vasyan/releases/tag/macos-v0.2.12-beta.1) | [**DMG**](https://github.com/Kotumbaa/vasyan/releases/download/macos-v0.2.12-beta.1/Vasyan-0.2.12-arm64.dmg) · [ZIP](https://github.com/Kotumbaa/vasyan/releases/download/macos-v0.2.12-beta.1/Vasyan-0.2.12-arm64.zip) |
+| **iPhone** · iOS 17+ | [1.0.0](https://github.com/Kotumbaa/vasyan/releases/tag/ios-v1.0.0) | [Скачать IPA](https://github.com/Kotumbaa/vasyan/releases/download/ios-v1.0.0/Vasyan-1.0.0-unsigned.ipa) · [Как подписать](liner-ios/README.md#установка-из-ipa) |
+| **Mac** · Apple Silicon, macOS 13+ | [0.3.4](https://github.com/Kotumbaa/vasyan/releases/tag/macos-v0.3.4) | [Скачать ZIP](https://github.com/Kotumbaa/vasyan/releases/download/macos-v0.3.4/Vasyan-0.3.4-macos-arm64.zip) |
+| **Windows** · 10/11 x64 | [0.3.2](https://github.com/Kotumbaa/vasyan/releases/tag/win-v0.3.2) | [Скачать EXE](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.3.2/vasyan-gpui.exe) · [ZIP](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.3.2/Vasyan-0.3.2-win-x64.zip) |
+| **Android** · 8.0+, arm64 | [0.4.0](https://github.com/Kotumbaa/vasyan/releases/tag/v0.4.0) | [Скачать APK](https://github.com/Kotumbaa/vasyan/releases/download/v0.4.0/app-debug.apk) |
 
-**На Windows** закройте старую версию и замените EXE вручную. Начиная с 0.3.0 приложение проверяет обновления при запуске. Выбрать стабильный или бета-канал можно в «Настройки → Обновления». При первом запуске нажмите «Регистрация» или войдите с данными аккаунта на телефоне.
+**На iPhone** подпишите IPA своим Apple Account на компьютере или откройте проект в Xcode. Для обновления используйте прежние Team и Bundle Identifier. [Инструкция для Xcode](liner-ios/README.md#установка-через-xcode)
 
-**На Android** открой скачанный APK на телефоне. Встроенная проверка обновлений сама уведомит о новых релизах на GitHub (также доступна в «Медиатека → Настройки»).
+**На Mac** распакуйте ZIP и перенесите приложение в «Программы». Сборка подписана локально, без нотариализации Apple. Следующие версии можно проверять в настройках Васяна.
 
-**На Mac** открой DMG и перетащи Vasyan в «Программы». Бета подписана локально и не прошла нотаризацию Apple. [Проверки и ограничения беты](https://github.com/Kotumbaa/vasyan/releases/tag/macos-v0.2.12-beta.1).
-
-Версии для iPhone пока нет, но Swift-биндинги общего Rust-ядра уже генерируются в `vasyan-desktop/bindings/swift/`.
-
-## Возможности
-
-- **Единое Rust-ядро (`vasyan-core` + `vasyan-ffi`):** один общий движок для ПК, Android (через UniFFI) и будущего iOS — API, резолв потоков (`YouTube Music` + `SoundCloud` fallback), YouTube TV OAuth (`google.com/device`), скачивание треков, замер громкости (ITU-R BS.1770) и логика очереди.
-- **«Моя волна»:** персональный поток с балансом exploitation/exploration на базе **UCT/UCB1 + Thompson Sampling** по лайкам, дослушиваниям, повторам и скипам. Режимы: «Для меня», «Любимое», «Незнакомое», «Бодрое», «Спокойное».
-- **Медиатека и офлайн:** избранное, плейлисты, импорт плейлистов из Spotify, офлайн-загрузки с нормализацией громкости и синхронизированные тексты песен (LRC).
+## В плеере
 
 <p align="center">
-  <a href="docs/assets/home.png"><img src="docs/assets/home.png" width="48%" alt="Главная: Моя волна и персональные миксы"></a>
-  <a href="docs/assets/now-playing.png"><img src="docs/assets/now-playing.png" width="48%" alt="Полноэкранный плеер с текстом песни"></a>
-  <br><sub>Главная страница и полноэкранный плеер нативного клиента Vasyan для Windows (Rust + GPUI).</sub>
+  <a href="docs/assets/home.png"><img src="docs/assets/home.png" width="49%" alt="Главная страница Васяна на Windows"></a>
+  <a href="docs/assets/now-playing.png"><img src="docs/assets/now-playing.png" width="49%" alt="Текст песни в полноэкранном плеере на Windows"></a><br>
+  <sub>Windows · Главная и синхронный текст</sub>
 </p>
 
-## Два устройства, один плеер
+- **Моя волна** подбирает следующие песни с учётом лайков, повторов и пропусков. На главной также доступны персональные миксы и чарт «Сейчас слушают».
+- **Поиск** на iPhone и Mac обновляется по мере ввода, учитывает транслитерацию и объединяет совпадающие записи. В карточке трека можно выбрать исполнителя дуэта.
+- **Медиатека** хранит избранное, историю и плейлисты в аккаунте. На iPhone можно добавить свои записи из «Файлов».
+- **Звук** на iPhone и Mac автоматически выравнивается по воспринимаемой громкости. Плавность перехода между песнями можно настроить в плеере.
 
-1. Подключи компьютер и Android к одной доверенной сети и войди в один аккаунт Vasyan на обоих устройствах.
-2. Запусти трек на компьютере. Когда телефон обнаружит его через **LAN Connect**, в плеере появится панель удалённого управления.
-3. С телефона можно поставить трек на паузу, переключить его, изменить громкость или перехватить воспроизведение на телефон.
+## LAN Connect
 
-Управление работает по локальной сети (UDP `45788` / WebSocket `45789`). Избранное, плейлисты и история синхронизируются через сервер проекта. [Что проверить, если устройства не видят друг друга](docs/DEVELOPMENT.md#lan-connect).
+1. Подключите телефон и компьютер к одной локальной сети и войдите в один аккаунт Васяна.
+2. Разрешите доступ к локальной сети и запустите трек на компьютере.
+3. Выберите компьютер в плеере телефона. Можно управлять паузой, громкостью и переключением песен или продолжить прослушивание на телефоне.
 
-## Код и документация
+При передаче с Mac на iPhone исходный плеер ждёт подтверждения запуска. Вместе с текущей позицией передаётся очередь до 500 записей. Локальные файлы остаются на своём устройстве. [Обнаружение устройств и диагностика](docs/LAN_CONNECT.md)
 
-| Компонент | Назначение |
-| --- | --- |
-| [`vasyan-desktop`](vasyan-desktop/) | Нативный клиент на Rust + GPUI (`vasyan-gpui`), общее ядро `vasyan-core` и UniFFI-слой `vasyan-ffi` (Kotlin + Swift) |
-| [`vasyan-android`](vasyan-android/) | Android-приложение (`app.vasyan.android`) на Kotlin, Jetpack Compose, Media3 и нативном `vasyan-ffi` |
-| [`vasyan-worker`](vasyan-worker/) | Self-hosted бэкенд на Cloudflare Workers, D1 и Workers AI |
+## Разработка
 
-[Настройка и сборка](docs/DEVELOPMENT.md) · [Схема и API](docs/ARCHITECTURE.md) · [Все релизы](https://github.com/Kotumbaa/vasyan/releases)
+| Компонент | Стек | С чего начать |
+| --- | --- | --- |
+| [iPhone](liner-ios/) | SwiftUI, AVFoundation, URLSession | [Xcode и сборка IPA](liner-ios/README.md) |
+| [Mac и Windows](vasyan-desktop/) | Rust, GPUI, Symphonia | [macOS](docs/MACOS.md) · [Настольный клиент](docs/DESKTOP.md) |
+| [Android](vasyan-android/) | Kotlin, Compose, Media3, UniFFI | [Android](docs/ANDROID.md) |
+| [Сервер](vasyan-worker/) | TypeScript, Cloudflare Workers, D1 | [API и публикация](docs/WORKER.md) |
+
+Настольный клиент и Android используют общее ядро Rust. У iPhone собственный аудиоплеер на Swift. Клиенты синхронизируют медиатеку через HTTPS, а команды LAN Connect передают напрямую по локальной сети.
+
+<details>
+<summary><strong>Собрать приложения Apple из исходников</strong></summary>
+
+Запускайте команды из корня репозитория на Mac. Для iPhone нужен Xcode 26.1+, для настольного клиента также понадобится стабильный Rust.
+
+```sh
+# iPhone
+bash liner-ios/ci.sh
+
+# Mac
+(cd vasyan-desktop && bash scripts/package-macos.sh)
+```
+
+IPA и контрольная сумма появятся в `liner-ios/build/unsigned/`, архив Mac и его контрольная сумма — в `vasyan-desktop/dist/`.
+
+</details>
+
+[Руководство разработчика](docs/DEVELOPMENT.md) · [Архитектура](docs/ARCHITECTURE.md) · [Сообщить об ошибке](https://github.com/Kotumbaa/vasyan/issues)
