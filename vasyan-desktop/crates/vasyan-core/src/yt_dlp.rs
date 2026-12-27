@@ -40,6 +40,10 @@ mod desktop {
         }
 
         let found = locate_yt_dlp_uncached();
+        match &found {
+            Some(p) => logger::log("yt-dlp", format!("Using binary: {}", p.display())),
+            None => logger::log("yt-dlp", "Binary not found in env, app dir, or PATH"),
+        }
         if let Ok(mut guard) = cache.lock() {
             *guard = Some(LookupCache {
                 path: found.clone(),
@@ -47,6 +51,22 @@ mod desktop {
             });
         }
         found
+    }
+
+    pub(crate) fn parse_path_entries(raw: &std::ffi::OsStr) -> Vec<PathBuf> {
+        #[cfg(windows)]
+        {
+            raw.to_string_lossy()
+                .split(';')
+                .map(|entry| entry.trim().trim_matches('"').trim())
+                .filter(|entry| !entry.is_empty())
+                .map(PathBuf::from)
+                .collect()
+        }
+        #[cfg(not(windows))]
+        {
+            std::env::split_paths(raw).collect()
+        }
     }
 
     fn locate_yt_dlp_uncached() -> Option<PathBuf> {
@@ -72,7 +92,7 @@ mod desktop {
             return Some(app_bin);
         }
         if let Some(paths) = std::env::var_os("PATH") {
-            for dir in std::env::split_paths(&paths) {
+            for dir in parse_path_entries(&paths) {
                 let candidate = dir.join(EXE_NAME);
                 if candidate.is_file() {
                     return Some(candidate);
@@ -331,5 +351,25 @@ mod tests {
             "acodec": "mp4a.40.2"
         }"#;
         assert!(parse_yt_dlp_json("54TahBv6q2U", json).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn parses_windows_path_with_unclosed_quote() {
+        let raw = std::ffi::OsStr::new(
+            r#"C:\Program Files\NVIDIA Corporation\Nsight Compute 2026.4.0";C:\Users\svyat\AppData\Local\Programs\Python\Python313\Scripts"#,
+        );
+        let entries = desktop::parse_path_entries(raw);
+        assert!(entries.contains(&std::path::PathBuf::from(
+            r#"C:\Users\svyat\AppData\Local\Programs\Python\Python313\Scripts"#,
+        )));
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    #[ignore = "requires yt-dlp installed locally"]
+    fn finds_local_yt_dlp_binary() {
+        let bin = find_yt_dlp_binary().expect("yt-dlp should be found");
+        assert!(bin.is_file(), "{}", bin.display());
     }
 }
