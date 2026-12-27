@@ -84,3 +84,33 @@ test('three days SoundCloud URL resolves exactly or reports unavailable', async 
   record.streamable = false;
   assert.equal((await search(q)).status, 404);
 });
+
+test('SoundCloud artist search and details stay on the uploader ID without YouTube', async t => {
+  const user = { id: 42, username: 'SC only', description: 'Bio', avatar_url: 'https://i.test/a-large.jpg', followers_count: 7 };
+  const upload = { id: 12, title: 'Song', user, duration: 123000,
+    media: { transcodings: [{ url: 'https://audio.test/12', format: { protocol: 'progressive' } }] } };
+  const unexpected = [];
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input);
+    if (url.href === 'https://soundcloud.com/') return new Response('<script src="//a-v2.sndcdn.com/assets/test.js"></script>');
+    if (url.pathname === '/assets/test.js') return new Response(`client_id:"${'x'.repeat(24)}"`);
+    if (url.pathname === '/search/users') return Response.json({ collection: [user] });
+    if (url.pathname === '/users/42') return Response.json(user);
+    if (url.pathname === '/users/42/tracks') return Response.json({ collection: [
+      upload, upload, { ...upload, id: 13, user: { ...user, id: 43 } }, { ...upload, id: 14, policy: 'BLOCK' },
+    ] });
+    unexpected.push(url.pathname);
+    return new Response(null, { status: 400 });
+  });
+  const result = await request(handleCatalogRequest, '/v1/catalog/search', { q: 'SC only', type: 'artist', source: 'soundcloud' });
+  assert.equal(result.data.items[0].id, 'sc:user:42');
+  const { status, data } = await request(handleCatalogRequest, '/v1/catalog/artists/sc%3Auser%3A42');
+  assert.equal(status, 200);
+  assert.equal(data.name, user.username);
+  assert.equal(data.cover.url, 'https://i.test/a-t500x500.jpg');
+  assert.equal(data.followers, 7);
+  assert.deepEqual(data.tracks.map(track => track.id), ['sc:12']);
+  assert.equal(data.tracks[0].artists[0].id, 'sc:user:42');
+  assert.equal((await request(handleCatalogRequest, '/v1/catalog/artists/sc:user:bad')).status, 400);
+  assert.deepEqual(unexpected, []);
+});

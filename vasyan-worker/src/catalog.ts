@@ -8,6 +8,8 @@ import {
 } from "./spotifyCatalog";
 import { importSpotifyEntity } from "./spotifyImport";
 import {
+  getSoundCloudArtist,
+  searchSoundCloudArtists,
   resolveSoundCloudDirectUrl,
   searchSoundCloudCatalog,
 } from "./streamProxy";
@@ -953,7 +955,7 @@ function applySpotifyArtistCovers(
 ): SearchResult[] {
   if (spCoverMap.size === 0) return items;
   return items.map((item) => {
-    if (item.type !== "artist") return item;
+    if (item.type !== "artist" || item.id.startsWith("sc:user:")) return item;
     const spCover = spCoverMap.get(item.name.trim().toLowerCase());
     return spCover ? { ...item, cover: spCover } : item;
   });
@@ -984,7 +986,9 @@ async function handleCatalogSearch(reqCtx: RequestContext): Promise<Response> {
   }
 
   if (source === "soundcloud") {
-    const items = dedupeResults(await searchSoundCloudCatalog(query, 20));
+    const items = dedupeResults(type === "artist"
+      ? await searchSoundCloudArtists(query)
+      : await searchSoundCloudCatalog(query, 20, type === "all"));
     return jsonResponse<SearchResponse>({ items }, reqCtx.requestId);
   }
 
@@ -1023,7 +1027,7 @@ async function handleCatalogSearch(reqCtx: RequestContext): Promise<Response> {
     const [mixedRes, tracksRes, scRes, spAllRes, spMapRes] = await Promise.allSettled([
       searchRaw(query),
       searchRaw(query, "track"),
-      searchSoundCloudCatalog(query, 10),
+      searchSoundCloudCatalog(query, 10, true),
       searchSpotifyCatalog(query, "track", 8),
       fetchSpotifyArtistCoverMap(query, 6),
     ]);
@@ -1077,12 +1081,14 @@ async function handleCatalogSearch(reqCtx: RequestContext): Promise<Response> {
     return jsonResponse<SearchResponse>({ items }, reqCtx.requestId);
   }
 
-  const [mixedRes, typedRes, spMapRes] = await Promise.allSettled([
+  const [mixedRes, typedRes, spMapRes, scArtists] = await Promise.allSettled([
     searchRaw(query),
     searchRaw(query, type),
     type === "artist" ? fetchSpotifyArtistCoverMap(query, 8) : Promise.resolve(new Map<string, Cover>()),
+    type === "artist" ? searchSoundCloudArtists(query) : Promise.resolve([]),
   ]);
-  if (mixedRes.status === "rejected" && typedRes.status === "rejected") {
+  const sc = scArtists.status === "fulfilled" ? scArtists.value : [];
+  if (!sc.length && mixedRes.status === "rejected" && typedRes.status === "rejected") {
     return errorResponse(502, "Catalog search upstream failed.", reqCtx.requestId, "UPSTREAM_ERROR");
   }
   const mixed = mixedRes.status === "fulfilled" ? mixedRes.value : [];
@@ -1092,6 +1098,7 @@ async function handleCatalogSearch(reqCtx: RequestContext): Promise<Response> {
     dedupeResults([
       ...(mixed[0]?.type === type ? [mixed[0]] : []),
       ...typed.filter((item) => item.type === type),
+      ...sc,
     ]),
     spMap,
   );
@@ -1288,12 +1295,17 @@ async function handleExplorePopular(reqCtx: RequestContext): Promise<Response> {
     : 50;
 
   const cutoff = windowCutoffIso(window);
+  // A daily chart never borrows older plays or likes to reach the page size.
+  const daily = window === "24h" || window === "1d";
+  const ranking = daily
+    ? "play_count DESC, MAX(listened_at) DESC, unique_listeners DESC, track_id ASC"
+    : "play_count DESC, unique_listeners DESC";
   const sql = cutoff
     ? `SELECT track_id, MAX(track_snapshot) AS track_snapshot, COUNT(*) AS play_count, COUNT(DISTINCT user_id) AS unique_listeners
        FROM playback_history
        WHERE listened_at >= ?
        GROUP BY track_id
-       ORDER BY play_count DESC, unique_listeners DESC
+       ORDER BY ${ranking}
        LIMIT ?`
     : `SELECT track_id, MAX(track_snapshot) AS track_snapshot, COUNT(*) AS play_count, COUNT(DISTINCT user_id) AS unique_listeners
        FROM playback_history
@@ -1328,7 +1340,7 @@ async function handleExplorePopular(reqCtx: RequestContext): Promise<Response> {
     });
   }
 
-  if (items.length < limit && cutoff) {
+  if (!daily && items.length < limit && cutoff) {
     try {
       const { results: allTimeRows } = await reqCtx.env.DB.prepare(
         `SELECT track_id, MAX(track_snapshot) AS track_snapshot, COUNT(*) AS play_count, COUNT(DISTINCT user_id) AS unique_listeners
@@ -1362,7 +1374,7 @@ async function handleExplorePopular(reqCtx: RequestContext): Promise<Response> {
     }
   }
 
-  if (items.length < limit) {
+  if (!daily && items.length < limit) {
     try {
       const { results: likedRows } = await reqCtx.env.DB.prepare(
         `SELECT track_id, MAX(track_snapshot) AS track_snapshot, COUNT(DISTINCT user_id) AS like_count
@@ -1804,6 +1816,19 @@ export const handleCatalogRequest: SubRouterHandler = async (reqCtx) => {
       return errorResponse(400, "Invalid artist id.", reqCtx.requestId, "BAD_REQUEST");
     }
     if (artistId && !artistId.includes("/")) {
+      if (artistId.startsWith("sc:")) {
+        const id = /^sc:user:([1-9]\d*)$/.exec(artistId)?.[1];
+        if (!id || !Number.isSafeInteger(Number(id))) {
+          return errorResponse(400, "Некорректный ID исполнителя SoundCloud.", reqCtx.requestId, "BAD_REQUEST");
+        }
+        try {
+          const artist = await getSoundCloudArtist(id);
+          return artist ? jsonResponse(artist, reqCtx.requestId)
+            : errorResponse(404, "Исполнитель SoundCloud не найден.", reqCtx.requestId, "NOT_FOUND");
+        } catch {
+          return errorResponse(502, "Не удалось загрузить исполнителя из SoundCloud.", reqCtx.requestId, "UPSTREAM_ERROR");
+        }
+      }
       if (artistId.startsWith("sp:artist:")) {
         try {
           const data = await getSpotifyArtist(artistId.slice("sp:artist:".length));

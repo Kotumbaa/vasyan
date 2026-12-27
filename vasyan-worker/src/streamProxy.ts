@@ -6,7 +6,7 @@ import {
   readJsonObject,
   readOptionalString,
 } from "./http";
-import type { Cover, RequestContext, SearchResult, SubRouterHandler } from "./types";
+import type { ArtistDetails, Cover, RequestContext, SearchResult, SubRouterHandler } from "./types";
 import { normalizeSearchText } from "./recordings";
 
 interface CachedStream {
@@ -119,6 +119,16 @@ function isPlayableTranscoding(t: ScTranscoding): boolean {
   return false;
 }
 
+interface ScUser {
+  id?: number;
+  username?: string;
+  verified?: boolean;
+  avatar_url?: string | null;
+  description?: string | null;
+  followers_count?: number;
+  track_count?: number;
+}
+
 interface ScSearchTrack {
   id?: number;
   kind?: string;
@@ -128,12 +138,7 @@ interface ScSearchTrack {
   artwork_url?: string | null;
   policy?: string;
   streamable?: boolean;
-  user?: {
-    id?: number;
-    username?: string;
-    verified?: boolean;
-    avatar_url?: string | null;
-  };
+  user?: ScUser;
   publisher_metadata?: { artist?: string };
   media?: { transcodings?: ScTranscoding[] };
 }
@@ -195,36 +200,84 @@ function mapSoundCloudTrackToSearchResult(item: ScSearchTrack): SearchResult | n
   };
 }
 
+async function soundCloudJson<T>(path: string, clientId: string): Promise<T | null> {
+  const url = new URL(path, "https://api-v2.soundcloud.com");
+  url.searchParams.set("client_id", clientId);
+  const response = await fetch(url.href, {
+    headers: { "User-Agent": BROWSER_UA, Accept: "application/json" },
+    signal: AbortSignal.timeout(SC_API_TIMEOUT_MS),
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error("SoundCloud недоступен.");
+  return await response.json() as T;
+}
+
+export async function getSoundCloudArtist(id: string): Promise<ArtistDetails | null> {
+  const clientId = await getSoundCloudClientId();
+  if (!clientId) throw new Error("SoundCloud недоступен.");
+  const [user, page] = await Promise.all([
+    soundCloudJson<ScUser>(`/users/${id}`, clientId),
+    soundCloudJson<{ collection: ScSearchTrack[] }>(`/users/${id}/tracks?limit=100`, clientId),
+  ]);
+  if (!user || String(user.id) !== id || !user.username?.trim()) return null;
+  if (!Array.isArray(page?.collection)) throw new Error("Нет списка треков.");
+  const tracks: ArtistDetails["tracks"] = [];
+  const seen = new Set<number>();
+  for (const track of page.collection) {
+    if (track.user?.id !== user.id || !track.id || seen.has(track.id)) continue;
+    if (!isSoundCloudTrackPlayable(track)) continue;
+    const mapped = mapSoundCloudTrackToSearchResult({ ...track, user });
+    if (mapped?.type !== "track") continue;
+    seen.add(track.id);
+    tracks.push(mapped);
+  }
+  return {
+    type: "artist", id: `sc:user:${id}`, name: user.username.trim(),
+    bio: user.description?.trim() || null, cover: upgradeSoundCloudArtwork(user.avatar_url),
+    followers: user.followers_count ?? null, verified: user.verified === true,
+    tracks, albums: [], singles: [],
+  };
+}
+
+export async function searchSoundCloudArtists(query: string, clientId?: string): Promise<SearchResult[]> {
+  const key = clientId ?? await getSoundCloudClientId();
+  if (!key) return [];
+  const page = await soundCloudJson<{ collection: ScUser[] }>(
+    `/search/users?q=${encodeURIComponent(query)}&limit=6`, key,
+  ).catch(() => null);
+  const results: SearchResult[] = [];
+  for (const user of page?.collection ?? []) {
+    if (!user.id || !Number.isSafeInteger(user.id) || !user.username?.trim() || user.track_count === 0) continue;
+    results.push({ type: "artist", id: `sc:user:${user.id}`, name: user.username.trim(),
+      cover: upgradeSoundCloudArtwork(user.avatar_url) });
+  }
+  return results;
+}
+
 export async function searchSoundCloudCatalog(
   query: string,
   limit = 12,
+  includeArtists = false,
 ): Promise<SearchResult[]> {
   const cleanQuery = query.trim();
   if (!cleanQuery) return [];
   const clientId = await getSoundCloudClientId();
   if (!clientId) return [];
 
-  try {
-    const clampedLimit = Math.max(1, Math.min(limit, 25));
-    const searchUrl =
-      `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(cleanQuery)}` +
-      `&client_id=${encodeURIComponent(clientId)}&limit=${clampedLimit}`;
-    const res = await fetch(searchUrl, {
-      headers: { "User-Agent": BROWSER_UA, Accept: "application/json" },
-      signal: AbortSignal.timeout(SC_API_TIMEOUT_MS),
-    });
-    if (!res.ok) return [];
-    const data = (await res.json()) as { collection?: ScSearchTrack[] };
-    const results: SearchResult[] = [];
-    for (const item of data.collection ?? []) {
-      if (!isSoundCloudTrackPlayable(item)) continue;
-      const mapped = mapSoundCloudTrackToSearchResult(item);
-      if (mapped) results.push(mapped);
-    }
-    return results;
-  } catch {
-    return [];
+  const clampedLimit = Math.max(1, Math.min(limit, 25));
+  const [page, artists] = await Promise.all([
+    soundCloudJson<{ collection: ScSearchTrack[] }>(
+      `/search/tracks?q=${encodeURIComponent(cleanQuery)}&limit=${clampedLimit}`, clientId,
+    ).catch(() => null),
+    includeArtists ? searchSoundCloudArtists(cleanQuery, clientId) : [],
+  ]);
+  const results: SearchResult[] = [];
+  for (const item of page?.collection ?? []) {
+    if (!isSoundCloudTrackPlayable(item)) continue;
+    const mapped = mapSoundCloudTrackToSearchResult(item);
+    if (mapped) results.push(mapped);
   }
+  return [...results, ...artists];
 }
 
 export interface DirectUrlResolveResult {

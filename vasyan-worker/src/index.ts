@@ -8,7 +8,7 @@ import { handleStreamProxyRequest } from "./streamProxy";
 import type { Env, RequestContext } from "./types";
 
 function routeNeedsAuth(method: string, pathname: string): boolean {
-  if (pathname.startsWith("/v1/me/")) return true;
+  if (pathname === "/v1/me" || pathname.startsWith("/v1/me/")) return true;
   if (pathname === "/v1/auth/me" || pathname === "/v1/users/me") return true;
   if (method === "POST" && pathname === "/v1/stream/loudness") return true;
   if (method === "GET" && pathname.startsWith("/v1/catalog/tracks/")) return true;
