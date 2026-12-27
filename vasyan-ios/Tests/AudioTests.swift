@@ -51,9 +51,11 @@ private final class StreamStub: URLProtocol {
         let a = Worker.Stream(url: URL(string: "https://example.org/a")!, loudnessDb: nil)
         let b = Worker.Stream(url: URL(string: "https://example.org/b")!, loudnessDb: nil)
         let fast = try await AudioSource.firstStream(direct: { a }, relay: { b })
-        let slow = try await AudioSource.firstStream(delay: .zero, direct: {
+        let started = ContinuousClock.now
+        let slow = try await AudioSource.firstStream(direct: {
             try await Task.sleep(for: .seconds(2)); return a
         }, relay: { b })
+        print("Synthetic slow primary, instant fallback:", started.duration(to: .now))
         let failed = try await AudioSource.firstStream(delay: .milliseconds(5),
             direct: { throw URLError(.badServerResponse) }, relay: { b })
         precondition(fast.url == a.url && slow.url == b.url && failed.url == b.url && failed.alternateFailed && !slow.alternateFailed)
@@ -121,6 +123,7 @@ private final class StreamStub: URLProtocol {
                          candidate("bbbbbbbbbbb", "A Song - Live", 180000),
                          candidate("ccccccccccc", "A Song", 180000, artist: "Other"),
                          candidate("ddddddddddd", "A Song", 200000),
+                         candidate("ggggggggggg", "A Song", 189000),
                          candidate("eeeeeeeeeee", "Different", 180000),
                          candidate("fffffffffff", "A Song About Time", 180000)]
         precondition(AudioSource.match(imported, among: unrelated) == nil)

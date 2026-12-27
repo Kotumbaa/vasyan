@@ -170,6 +170,7 @@ import Network
                 self.streams = StreamCache()
                 self.cancelMix()
                 self.ahead?.cancel()
+                self.prepareSecond(nil)
                 self.nextSong = nil
                 guard path.status == .satisfied else { return }
                 self.account?.flushHistory()
@@ -577,6 +578,23 @@ import Network
         return source == .automatic ? Offline.shared.savedAlternative(for: song) : nil
     }
 
+    private func upcomingStream(_ song: Track) async throws -> Worker.Stream? {
+        guard prefetch, !song.local, song.id != track?.id else { return nil }
+        if let hit = streams.lookup(song.id) { return hit }
+        let path = network.currentPath
+        guard path.status == .satisfied, !path.isConstrained,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled else { return nil }
+        let choice = source
+        let owner = queueOwner
+        let stream = try await AudioSource.resolve(song, source: choice,
+                                                   preferRelay: streams.preferRelayUntil > Date(),
+                                                   collection: Bandcamp.saved(owner: owner))
+        try Task.checkCancellation()
+        guard prefetch, owner == queueOwner, choice == source, song.id != track?.id else { return nil }
+        streams.store(stream, for: song.id)
+        return stream
+    }
+
     private func prepareSecond(_ song: Track?) {
         guard secondSong != song else { return }
         secondTask?.cancel()
@@ -585,9 +603,15 @@ import Network
         guard let song else { return }
         secondTask = Task {
             do {
-                try await Task.sleep(for: .seconds(2))
-                guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
-                guard let stream = localStream(song, source: source) else { return }
+                try await Task.sleep(for: .milliseconds(750))
+                guard secondSong == song, playlist.secondUpcoming == song, prefetch,
+                      !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+                guard let stream = localStream(song, source: source) else {
+                    // Only prepare a short-lived URL for the second slot.
+                    guard !network.currentPath.isExpensive else { return }
+                    _ = try await upcomingStream(song)
+                    return
+                }
                 let url = stream.url
                 let db = stream.loudnessDb
                 guard url.isFileURL, try await AVURLAsset(url: url).load(.isPlayable) else { return }
@@ -621,23 +645,16 @@ import Network
         }
         ahead = Task {
             do {
-                try await Task.sleep(for: .milliseconds(400))
+                try await Task.sleep(for: .milliseconds(180))
                 if let cached = localStream(next, source: source) {
                     await stageFile(next, url: cached.url, db: cached.loudnessDb)
                     return
                 }
-                guard !next.local, next.id != track?.id, network.currentPath.status == .satisfied,
-                      !network.currentPath.isConstrained, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
-                let stream: Worker.Stream
-                if let hit = streams.lookup(next.id) {
-                    stream = hit
-                } else {
-                    stream = try await AudioSource.resolve(next, source: source, preferRelay: streams.preferRelayUntil > Date(),
-                                                           collection: Bandcamp.saved(owner: queueOwner))
-                    try Task.checkCancellation()
-                    streams.store(stream, for: next.id)
-                }
-                guard normalized || crossfade, cacheMB > 0, prefetch, !network.currentPath.isExpensive else { return }
+                guard let stream = try await upcomingStream(next) else { return }
+                try Task.checkCancellation()
+                let path = network.currentPath
+                guard cacheMB > 0, prefetch, !path.isExpensive, !path.isConstrained,
+                      !ProcessInfo.processInfo.isLowPowerModeEnabled, stream.url.host != Bandcamp.host else { return }
                 let epoch = cacheEpoch
                 let owner = queueOwner
                 let choice = source

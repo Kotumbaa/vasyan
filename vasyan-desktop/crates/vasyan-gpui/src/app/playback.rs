@@ -46,6 +46,7 @@ impl VasyanApp {
 
     pub fn set_preferred_platform(&mut self, platform: String, cx: &mut Context<Self>) {
         self.preferred_platform = platform;
+        self.refresh_streams();
         self.save_settings();
         cx.notify();
     }
@@ -62,6 +63,7 @@ impl VasyanApp {
         }
         self.use_railway_server = enabled;
         self.api.set_railway_mode(enabled);
+        self.refresh_streams();
         self.cover_failed.clear();
         self.save_settings();
         self.enqueue_missing_covers(cx);
@@ -69,32 +71,34 @@ impl VasyanApp {
     }
 
     pub fn prefetch_upcoming_from(&self, index: usize) {
-        let mut upcoming = Vec::with_capacity(3);
+        let mut upcoming = Vec::with_capacity(2);
         let len = self.queue.len();
-        if len <= 1 {
-            return;
-        }
-        for offset in 1..=3 {
-            let next_idx = index + offset;
-            if next_idx < len {
-                upcoming.push(self.queue[next_idx].clone());
-            } else if self.repeat_mode == super::RepeatMode::All {
-                let wrapped = next_idx % len;
-                if wrapped != index {
-                    upcoming.push(self.queue[wrapped].clone());
+        if index < len && self.repeat_mode != super::RepeatMode::One {
+            for offset in 1..len.min(3) {
+                let next = index + offset;
+                if next >= len && self.repeat_mode != super::RepeatMode::All {
+                    break;
+                }
+                let song = &self.queue[next % len];
+                if song.id != self.queue[index].id {
+                    upcoming.push(song.clone());
                 }
             }
         }
-        if !upcoming.is_empty() {
-            playback::schedule_prefetch_upcoming(
-                self.api.clone(),
-                upcoming,
-                self.preferred_platform.clone(),
-                self.cache_max_mb,
-            );
-        }
+        playback::schedule_prefetch_upcoming(
+            self.api.clone(),
+            upcoming,
+            self.preferred_platform.clone(),
+            self.cache_max_mb,
+        );
     }
 
+    fn refresh_streams(&self) {
+        playback::clear_streams();
+        if let Some(index) = self.current_index {
+            self.prefetch_upcoming_from(index);
+        }
+    }
 
     pub(super) fn try_transition(&mut self, cx: &mut Context<Self>) {
         if !self.smooth_transition || self.dragging_seek || self.duration_ms < 10000 || !self.audio.fully_queued()

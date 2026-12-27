@@ -38,7 +38,6 @@ fn stream_label(source: &str) -> String {
 
 static PREFETCH_GEN: AtomicU64 = AtomicU64::new(0);
 static PREFETCH_HANDLES: OnceLock<Mutex<Vec<AbortHandle>>> = OnceLock::new();
-static PREFETCH_INFLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static HOVER_RESOLVE_GEN: AtomicU64 = AtomicU64::new(0);
 static HOVER_RESOLVE_TRACK: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 static PRE_RESOLVE_INFLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -130,7 +129,7 @@ pub fn schedule_hover_pre_resolve(api: VasyanApi, track: Track, preferred_platfo
     });
 }
 
-/// Ensures `track_id` is always removed from `PREFETCH_INFLIGHT`, even when the task is aborted.
+/// Ensures `track_id` is always removed from the in-flight set, even when the task is aborted.
 struct InflightGuard<'a> {
     lock: &'a Mutex<HashSet<String>>,
     track_id: String,
@@ -170,8 +169,12 @@ pub fn cancel_prefetches() {
     }
 }
 
-/// Prefetches up to 3 upcoming tracks sequentially on the Tokio runtime.
-/// Cancels any previous stale prefetch batch and skips already cached/in-flight tracks.
+pub fn clear_streams() {
+    cancel_prefetches();
+    shared_stream_resolver().clear_cache();
+}
+
+/// Cache the next track and independently resolve only the URL of its successor.
 pub fn schedule_prefetch_upcoming(
     api: VasyanApi,
     tracks: Vec<Track>,
@@ -179,97 +182,48 @@ pub fn schedule_prefetch_upcoming(
     cache_max_mb: u64,
 ) {
     cancel_prefetches();
-    let prefetch_gen = PREFETCH_GEN.load(Ordering::SeqCst);
-
+    let generation = PREFETCH_GEN.load(Ordering::SeqCst);
     let mut seen = HashSet::new();
-    let batch: Vec<Track> = tracks
-        .into_iter()
+    let batch = tracks.into_iter()
         .filter(|t| !t.id.is_empty() && seen.insert(t.id.clone()))
-        .take(3)
-        .collect();
-    if batch.is_empty() {
-        return;
-    }
-
-    let handle = crate::runtime::tokio_runtime().spawn(async move {
-        let inflight_lock = PREFETCH_INFLIGHT.get_or_init(|| Mutex::new(HashSet::new()));
-        for track in batch {
-            if PREFETCH_GEN.load(Ordering::SeqCst) != prefetch_gen {
+        .take(2);
+    for (slot, track) in batch.enumerate() {
+        let api = api.clone();
+        let preferred = preferred_platform.clone();
+        let handle = crate::runtime::tokio_runtime().spawn(async move {
+            if slot == 1 {
+                tokio::time::sleep(Duration::from_millis(750)).await;
+            }
+            let id = track.id.clone();
+            let cached = tokio::task::spawn_blocking(move || {
+                if !storage::has_cached_audio(&id) { return false; }
+                if slot == 1 { return true; }
+                if let Some(bytes) = storage::load_cached_audio(&id) {
+                    cached_track_level(&bytes, true);
+                    return true;
+                }
+                false
+            }).await.unwrap_or(false);
+            if cached || PREFETCH_GEN.load(Ordering::SeqCst) != generation {
                 return;
             }
-            let track_id = track.id.clone();
-            let already_cached = tokio::task::spawn_blocking({
-                let id = track_id.clone();
-                move || {
-                    if !storage::has_cached_audio(&id) { return false; }
-                    if let Some(bytes) = storage::load_cached_audio(&id) {
-                        cached_track_level(&bytes, true);
-                    }
-                    true
-                }
-            })
-            .await
-            .unwrap_or(false);
-            if already_cached {
-                continue;
-            }
-            let acquired = inflight_lock
-                .lock()
-                .map(|mut s| s.insert(track_id.clone()))
-                .unwrap_or(false);
-            if !acquired {
-                continue;
-            }
-            let _guard = InflightGuard {
-                lock: inflight_lock,
-                track_id: track_id.clone(),
-            };
-
-            let t0 = Instant::now();
-            let res = resolve_with_priority(&api, &track, &preferred_platform).await;
-            if PREFETCH_GEN.load(Ordering::SeqCst) != prefetch_gen {
+            let start = Instant::now();
+            let Ok(stream) = resolve_with_priority(&api, &track, &preferred).await else { return };
+            if slot == 1 || stream.is_hls || PREFETCH_GEN.load(Ordering::SeqCst) != generation {
                 return;
             }
-            if let Ok(stream) = res {
-                if !stream.is_hls {
-                    if let Ok(bytes) =
-                        prefetch_progressive_bytes(api.http(), &stream, track.duration_ms).await
-                    {
-                        if PREFETCH_GEN.load(Ordering::SeqCst) == prefetch_gen {
-                            let save_id = track_id.clone();
-                            let _ = tokio::task::spawn_blocking(move || {
-                                storage::save_cached_audio(&save_id, &bytes, cache_max_mb);
-                                cached_track_level(&bytes, true);
-                            })
-                            .await;
-                            logger::log(
-                                "perf",
-                                format!(
-                                    "Prefetched {track_id} ({}) to cache in {}ms",
-                                    stream.source,
-                                    t0.elapsed().as_millis()
-                                ),
-                            );
-                        }
-                    }
-                } else {
-                    logger::log(
-                        "perf",
-                        format!(
-                            "Pre-resolved HLS {track_id} ({}) in {}ms",
-                            stream.source,
-                            t0.elapsed().as_millis()
-                        ),
-                    );
-                }
+            if let Ok(bytes) = prefetch_progressive_bytes(api.http(), &stream, track.duration_ms).await {
+                tokio::task::spawn_blocking(move || {
+                    if PREFETCH_GEN.load(Ordering::SeqCst) != generation { return; }
+                    storage::save_cached_audio(&track.id, &bytes, cache_max_mb);
+                    cached_track_level(&bytes, true);
+                    logger::log("perf", format!("Prefetched {} in {}ms", track.id, start.elapsed().as_millis()));
+                });
             }
-            drop(_guard);
+        });
+        if let Ok(mut handles) = PREFETCH_HANDLES.get_or_init(|| Mutex::new(Vec::new())).lock() {
+            handles.push(handle.abort_handle());
         }
-    });
-
-    let handles = PREFETCH_HANDLES.get_or_init(|| Mutex::new(Vec::new()));
-    if let Ok(mut guard) = handles.lock() {
-        guard.push(handle.abort_handle());
     }
 }
 

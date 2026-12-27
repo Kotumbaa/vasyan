@@ -187,6 +187,11 @@ impl VasyanApp {
         self.playback_core.add_to_queue(track.clone());
         self.queue.push(track.clone());
         self.original_queue.push(track);
+        if let Some(cur) = self.current_index {
+            if self.queue.len().saturating_sub(cur) <= 3 {
+                self.prefetch_upcoming_from(cur);
+            }
+        }
         cx.notify();
     }
 

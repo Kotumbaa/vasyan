@@ -12,7 +12,7 @@ const CACHE_EXPIRY_MARGIN: Duration = Duration::from_secs(60);
 const YT_CACHE_TTL: Duration = Duration::from_secs(5 * 3600);
 const RELAY_CACHE_TTL: Duration = Duration::from_secs(12 * 60);
 const RELAY_PREFERENCE_TTL: Duration = Duration::from_secs(5 * 60);
-const RACE_HEAD_START: Duration = Duration::from_millis(400);
+const RACE_HEAD_START: Duration = Duration::from_millis(160);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlatformPriority {
@@ -176,187 +176,57 @@ impl StreamResolver {
         verify_stream: bool,
         verify_probe: bool,
     ) -> Result<ResolvedRelayStream, String> {
-        let id_lower = track.id.to_ascii_lowercase();
-
-        // Native SoundCloud track IDs: relay first, YouTube Music search fallback.
-        if id_lower.starts_with("sc:") && priority != PlatformPriority::Auto {
-            match api.resolve_stream(track).await {
-                Ok(s) => return Ok(s),
-                Err(relay_err) => {
-                    logger::log(
-                        "resolver",
-                        format!("SC relay failed for {} ({relay_err}), trying YT Music", track.id),
-                    );
-                    return resolve_via_youtube_music_search(api, track, verify_probe, None)
-                        .await
-                        .map_err(|yt_err| source_errors(yt_err, relay_err));
-                }
-            }
-        }
-
-        // Spotify-imported track IDs: respect SoundCloud priority if explicitly selected,
-        // otherwise prefer YouTube Music (official audio, avoids SC remixes/covers).
-        if id_lower.starts_with("sp:") && priority != PlatformPriority::Auto {
-            if priority == PlatformPriority::SoundCloud {
-                match api.resolve_stream(track).await {
-                    Ok(s) => return Ok(s),
-                    Err(relay_err) => {
-                        logger::log(
-                            "resolver",
-                            format!("Preferred SC failed for {} ({relay_err}), trying YT Music", track.id),
-                        );
-                        return resolve_via_youtube_music_search(api, track, verify_probe, None)
-                            .await
-                            .map_err(|yt_err| source_errors(yt_err, relay_err));
-                    }
-                }
-            }
-            let timeout_dur = if verify_stream {
-                Duration::from_secs(10)
-            } else {
-                Duration::from_secs(4)
-            };
-            let yt_err = match tokio::time::timeout(
-                timeout_dur,
-                resolve_via_youtube_music_search(api, track, verify_probe, None),
-            )
-            .await
-            {
-                Ok(Ok(yt)) => return Ok(yt),
-                Ok(Err(e)) => {
-                    logger::log(
-                        "resolver",
-                        format!("YT Music match failed for {} ({e}), falling back to relay", track.id),
-                    );
-                    e
-                }
-                Err(_) => {
-                    logger::log(
-                        "resolver",
-                        format!("YT Music match timed out for {}, falling back to relay", track.id),
-                    );
-                    "Истекло время проверки YouTube Music".to_string()
-                }
-            };
-            return api
-                .resolve_stream(track)
-                .await
-                .map_err(|relay_err| source_errors(yt_err, relay_err));
-        }
-
-        // Standard YouTube video ID.
-        match priority {
-            PlatformPriority::SoundCloud => {
-                match api.resolve_stream(track).await {
-                    Ok(s) => Ok(s),
-                    Err(relay_err) => {
-                        logger::log(
-                            "resolver",
-                            format!("Preferred SC failed for {} ({relay_err}), trying YT", track.id),
-                        );
-                        resolve_youtube_recording_with_probe(api, track, verify_stream, verify_probe)
-                            .await
-                            .map_err(|yt_err| source_errors(yt_err, relay_err))
-                    }
-                }
-            }
-            PlatformPriority::YouTube => {
-                let yt_timeout = if verify_stream {
-                    Duration::from_secs(10)
-                } else {
-                    Duration::from_secs(3)
-                };
-                match tokio::time::timeout(
-                    yt_timeout,
-                    resolve_youtube_recording_with_probe(api, track, verify_stream, verify_probe),
-                )
-                .await
+        let automatic = priority == PlatformPriority::Auto;
+        let relay_first = track.id.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("sc:"))
+            || priority == PlatformPriority::SoundCloud
+            || (automatic && self.is_prefer_relay_active());
+        let delay = if automatic { RACE_HEAD_START } else { Duration::from_millis(350) };
+        let youtube = async {
+            let result = tokio::time::timeout(
+                Duration::from_secs(if verify_stream { 10 } else { 4 }),
+                resolve_youtube_recording_with_probe(api, track, verify_stream, verify_probe),
+            ).await.unwrap_or_else(|_| Err("Истекло время проверки YouTube".to_string()));
+            if let Err(error) = &result {
+                let lower = error.to_ascii_lowercase();
+                if automatic && ["timed out", "timeout", "unreachable", "network:", "Истекло время"]
+                    .iter().any(|message| lower.contains(*message))
                 {
-                    Ok(Ok(yt)) => Ok(yt),
-                    Ok(Err(e)) => {
-                        logger::log(
-                            "resolver",
-                            format!("Preferred YT failed for {} ({e}), falling back to relay", track.id),
-                        );
-                        api.resolve_stream(track)
-                            .await
-                            .map_err(|relay_err| source_errors(e, relay_err))
-                    }
-                    Err(_) => {
-                        logger::log(
-                            "resolver",
-                            format!("Preferred YT timed out for {}, falling back to relay", track.id),
-                        );
-                        api.resolve_stream(track).await.map_err(|relay_err| {
-                            source_errors("Истекло время проверки YouTube".to_string(), relay_err)
-                        })
-                    }
+                    self.mark_prefer_relay();
                 }
             }
-            PlatformPriority::Auto => {
-                // Keep native SC IDs first, but don't block a matching recording on a slow relay.
-                if id_lower.starts_with("sc:") || self.is_prefer_relay_active() {
-                    let relay = api.resolve_stream(track);
-                    tokio::pin!(relay);
-                    let yt = resolve_youtube_recording_with_probe(api, track, verify_stream, verify_probe);
-                    tokio::pin!(yt);
-                    match tokio::time::timeout(RACE_HEAD_START, &mut relay).await {
-                        Ok(Ok(stream)) => return Ok(stream),
-                        Ok(Err(err)) => return yt.await.map_err(|e| source_errors(e, err)),
-                        Err(_) => {}
-                    }
-                    return tokio::select! {
-                        result = &mut relay => match result {
-                            Ok(stream) => Ok(stream),
-                            Err(err) => yt.await.map_err(|e| source_errors(e, err)),
-                        },
-                        result = &mut yt => match result {
-                            Ok(stream) => Ok(stream),
-                            Err(err) => relay.await.map_err(|e| source_errors(err, e)),
-                        },
-                    };
-                }
+            result
+        };
+        let relay = api.resolve_stream(track);
+        if relay_first {
+            first_success(delay, relay, youtube, |sc, yt| source_errors(yt, sc)).await
+        } else {
+            first_success(delay, youtube, relay, source_errors).await
+        }
+    }
+}
 
-                let yt_fut =
-                    resolve_youtube_recording_with_probe(api, track, verify_stream, verify_probe);
-                tokio::pin!(yt_fut);
-
-                match tokio::time::timeout(RACE_HEAD_START, &mut yt_fut).await {
-                    Ok(Ok(yt)) => Ok(yt),
-                    Ok(Err(err)) => {
-                        let lower = err.to_ascii_lowercase();
-                        if lower.contains("timed out")
-                            || lower.contains("timeout")
-                            || lower.contains("unreachable")
-                            || lower.contains("network:")
-                        {
-                            self.mark_prefer_relay();
-                        }
-                        api.resolve_stream(track)
-                            .await
-                            .map_err(|relay_err| source_errors(err, relay_err))
-                    }
-                    Err(_) => {
-                        let relay_fut = api.resolve_stream(track);
-                        tokio::pin!(relay_fut);
-                        tokio::select! {
-                            yt_res = &mut yt_fut => match yt_res {
-                                Ok(yt) => Ok(yt),
-                                Err(yt_err) => relay_fut.await.map_err(|relay_err| source_errors(yt_err, relay_err)),
-                            },
-                            relay_res = &mut relay_fut => match relay_res {
-                                Ok(r) => {
-                                    self.mark_prefer_relay();
-                                    Ok(r)
-                                }
-                                Err(relay_err) => {
-                                    yt_fut.await.map_err(|yt_err| source_errors(yt_err, relay_err))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+// Keep the primary alive after its head start. Dropping the losing future cancels it.
+async fn first_success<T>(
+    delay: Duration,
+    primary: impl std::future::Future<Output = Result<T, String>>,
+    backup: impl std::future::Future<Output = Result<T, String>>,
+    combine: impl FnOnce(String, String) -> String,
+) -> Result<T, String> {
+    tokio::pin!(primary, backup);
+    match tokio::time::timeout(delay, &mut primary).await {
+        Ok(Ok(stream)) => return Ok(stream),
+        Ok(Err(e)) => return backup.await.map_err(|b| combine(e, b)),
+        Err(_) => {}
+    }
+    tokio::select! {
+        biased;
+        result = &mut primary => match result {
+            Ok(stream) => Ok(stream),
+            Err(e) => backup.await.map_err(|b| combine(e, b)),
+        },
+        result = &mut backup => match result {
+            Ok(stream) => Ok(stream),
+            Err(b) => primary.await.map_err(|e| combine(e, b)),
         }
     }
 }
@@ -399,12 +269,14 @@ fn youtube_recording_candidates(
         .collect();
     matched.sort_by_key(|candidate| {
         let same_album = candidate.album.as_ref().is_some_and(|album| {
-            track.album.as_ref().is_some_and(|reference| reference.id == album.id)
+            track.album.as_ref().is_some_and(|reference| !album.id.is_empty() && reference.id == album.id)
                 || album_name
                     .as_ref()
                     .is_some_and(|name| !name.is_empty() && *name == normalize_name(&album.title))
         });
-        (!same_album, track.duration_ms.abs_diff(candidate.duration_ms))
+        let same_artists = track.artists.iter().map(|a| normalize_name(&a.name))
+            .eq(candidate.artists.iter().map(|a| normalize_name(&a.name)));
+        (!same_artists, !same_album, track.duration_ms.abs_diff(candidate.duration_ms))
     });
     matched
 }
@@ -520,6 +392,21 @@ async fn resolve_via_youtube_music_search(
 mod tests {
     use super::*;
     use crate::models::TrackArtist;
+
+    #[tokio::test]
+    async fn staggered_sources() {
+        let delay = Duration::from_secs(60);
+        let fast = first_success(delay, async { Ok(1) }, async { panic!("unexpected backup") }, source_errors);
+        assert_eq!(fast.await, Ok(1));
+        let fail = first_success(delay, async { Err("a".into()) }, async { Ok(2) }, source_errors);
+        assert_eq!(tokio::time::timeout(Duration::from_secs(1), fail).await.unwrap(), Ok(2));
+        let start = Instant::now();
+        let slow = first_success(RACE_HEAD_START, std::future::pending(), async { Ok(3) }, source_errors);
+        assert_eq!(tokio::time::timeout(Duration::from_secs(2), slow).await.unwrap(), Ok(3));
+        println!("Synthetic slow primary: {:?}", start.elapsed());
+        let both = first_success::<()>(delay, async { Err("a".into()) }, async { Err("b".into()) }, source_errors);
+        assert_eq!(both.await, Err(source_errors("a".into(), "b".into())));
+    }
 
     fn mk_track(id: &str, title: &str, duration_ms: u64) -> Track {
         Track {

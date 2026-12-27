@@ -138,7 +138,7 @@ enum AudioSource: String, CaseIterable {
             var delta = 15_000.0
             if let a = song.durationMs, let b = candidate.durationMs, a > 0, b > 0 {
                 delta = abs(a - b)
-                guard delta <= 12_000 else { continue }
+                guard delta <= 5_000 else { continue }
             }
             let cost = delta + (name == title ? 0 : 4_000)
             if cost < (best?.cost ?? .infinity) { best = (id, cost) }
@@ -173,30 +173,32 @@ enum AudioSource: String, CaseIterable {
 
     private static func findRecording(_ song: Track, worker: Worker) async throws -> String {
         let query = song.artist + " " + song.title
-        let hits = (try? await worker.deviceSearch(query)) ?? []
-        try Task.checkCancellation()
-        if let id = match(song, among: hits) { return id }
-
-        // A server catalogue error should not discard a valid device result.
-        return try await withThrowingTaskGroup(of: String?.self) { group in
+        // Race catalogue metadata. A lyrics video is only a last resort.
+        let recording: String? = try await withThrowingTaskGroup(of: String?.self) { group in
+            group.addTask {
+                let hits = (try? await worker.deviceSearch(query)) ?? []
+                return match(song, among: hits)
+            }
             group.addTask {
                 let tracks = (try? await worker.search(query, timeout: 5)) ?? []
                 return match(song, among: tracks)
-            }
-            if !song.publicBandcamp, (song.durationMs ?? 0) > 0 {
-                group.addTask {
-                    let text = song.title + " " + song.artist + " lyrics"
-                    let videos = (try? await worker.deviceSearch(text, videos: true)) ?? []
-                    return matchLyricVideo(song, among: videos)
-                }
             }
             defer { group.cancelAll() }
             for try await id in group {
                 try Task.checkCancellation()
                 if let id { return id }
             }
-            throw URLError(.resourceUnavailable)
+            return nil
         }
+        try Task.checkCancellation()
+        if let recording { return recording }
+        if !song.publicBandcamp, (song.durationMs ?? 0) > 0 {
+            let text = song.title + " " + song.artist + " lyrics"
+            let videos = (try? await worker.deviceSearch(text, videos: true)) ?? []
+            try Task.checkCancellation()
+            if let id = matchLyricVideo(song, among: videos) { return id }
+        }
+        throw URLError(.resourceUnavailable)
     }
 
     enum Route {
@@ -318,8 +320,7 @@ enum AudioSource: String, CaseIterable {
         if failed == .relay { return try await direct() }
         if source == .automatic {
             let relayFirst = soundCloud || song.matchedSoundCloud != nil || preferRelay
-            return try await firstStream(delay: .milliseconds(400),
-                                         direct: relayFirst ? relay : direct,
+            return try await firstStream(direct: relayFirst ? relay : direct,
                                          relay: relayFirst ? direct : relay)
         }
         do { return try await direct() }
@@ -348,7 +349,7 @@ enum AudioSource: String, CaseIterable {
     }
 
     // Start the relay immediately on a direct failure, or after the head start expires.
-    static func firstStream(delay: Duration = .milliseconds(600),
+    static func firstStream(delay: Duration = .milliseconds(160),
                             direct: @escaping @Sendable () async throws -> Worker.Stream,
                             relay: @escaping @Sendable () async throws -> Worker.Stream) async throws -> Worker.Stream {
         try await withThrowingTaskGroup(of: Worker.Stream?.self) { group in
