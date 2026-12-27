@@ -128,15 +128,10 @@ fn track_items(app: &VasyanApp, menu: &TrackContextMenu, cx: &Context<VasyanApp>
     let track = &menu.track;
     let track_for_next = track.clone();
     let track_for_queue = track.clone();
-    let track_for_artist = track.clone();
     let track_for_album = track.clone();
     let track_for_pl = track.clone();
 
-    let has_artist = track
-        .artists
-        .first()
-        .map(|a| !a.name.trim().is_empty())
-        .unwrap_or(false);
+    let artists: Vec<_> = track.artists.iter().filter(|a| !a.name.trim().is_empty()).collect();
     let has_album = track
         .album
         .as_ref()
@@ -277,20 +272,21 @@ fn track_items(app: &VasyanApp, menu: &TrackContextMenu, cx: &Context<VasyanApp>
         ));
     }
 
-    if has_artist || has_album {
+    if !artists.is_empty() || has_album {
         items = items.child(div().w_full().h(px(1.0)).my_1().bg(theme::hex_alpha(0xFFFFFF, 0.08)));
     }
-    if has_artist {
+    for (index, artist) in artists.iter().enumerate() {
+        let artist = (**artist).clone();
         items = items.child(menu_row(
             app,
-            "ctx-go-artist",
+            format!("ctx-go-artist-{index}"),
             icons::SEARCH,
-            "Перейти к артисту",
+            format!("К артисту · {}", artist.name),
             false,
             cx,
             cx.listener(move |this, _, _, cx| {
                 this.close_context_menu(cx);
-                this.open_artist_for_track(track_for_artist.clone(), cx);
+                this.open_artist_for_ref(artist.id.clone(), artist.name.clone(), cx);
             }),
         ));
     }

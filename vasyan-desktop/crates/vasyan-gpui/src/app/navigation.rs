@@ -26,7 +26,7 @@ pub(crate) fn volume_delta_from_wheel(delta: ScrollDelta) -> f32 {
         }
         ScrollDelta::Pixels(p) => {
             let dy = f32::from(p.y);
-            if dy.abs() < 0.5 {
+            if dy.abs() < 0.5 || f32::from(p.x).abs() > dy.abs() {
                 0.0
             } else {
                 (dy / 240.0).clamp(-0.15, 0.15)
@@ -116,6 +116,11 @@ impl VasyanApp {
             self.page_anim_gen = self.page_anim_gen.wrapping_add(1);
         }
         self.page = page;
+        if page == Page::Home { self.refresh_popular(cx); }
+        if page == Page::Library {
+            self.refresh_library(false, cx);
+            if self.library_tab == LibraryTab::History { self.load_history(false, cx); }
+        }
         self.detail_stack.clear();
         self.detail_return_to_now_playing = false;
         if self.now_playing_open {
@@ -130,7 +135,10 @@ impl VasyanApp {
     }
 
     pub fn set_library_tab(&mut self, tab: LibraryTab, cx: &mut Context<Self>) {
+        if tab != self.library_tab { self.library_scroll.reset(); }
         self.library_tab = tab;
+        if tab == LibraryTab::History { self.load_history(false, cx); }
+        else { self.refresh_library(false, cx); }
         self.detail_stack.clear();
         self.detail_return_to_now_playing = false;
         self.enqueue_missing_covers(cx);
@@ -140,6 +148,7 @@ impl VasyanApp {
     pub fn open_liked_from_sidebar(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Library;
         self.library_tab = LibraryTab::Liked;
+        self.refresh_library(false, cx);
         self.selected_playlist = None;
         self.detail_stack.clear();
         self.detail_return_to_now_playing = false;
@@ -402,6 +411,11 @@ impl VasyanApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(any(windows, target_os = "macos"))]
+        if ev.keystroke.key == "escape" && self.updates.spring.target > 0.0 {
+            self.dismiss_update(cx);
+            return;
+        }
         match ev.keystroke.key.as_str() {
             "space" if self.logged_in => {
                 self.toggle_play_pause(cx);
@@ -444,6 +458,7 @@ mod tests {
     fn volume_wheel_delta_steps_cleanly() {
         assert!((volume_delta_from_wheel(ScrollDelta::Lines(point(0.0, 1.0))) - 0.05).abs() < 1e-6);
         assert!((volume_delta_from_wheel(ScrollDelta::Lines(point(0.0, -1.0))) + 0.05).abs() < 1e-6);
+        assert_eq!(volume_delta_from_wheel(ScrollDelta::Pixels(point(px(20.0), px(2.0)))), 0.0);
         assert!(volume_delta_from_wheel(ScrollDelta::Pixels(point(px(0.0), px(24.0)))) > 0.0);
         assert!(volume_delta_from_wheel(ScrollDelta::Pixels(point(px(0.0), px(-24.0)))) < 0.0);
     }

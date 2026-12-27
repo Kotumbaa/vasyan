@@ -18,6 +18,7 @@ use vasyan_core::models::Track;
 pub enum TrackClickAction {
     PlayPopular(usize),
     PlayLiked(usize),
+    PlayHistory(usize),
     PlayPlaylist(usize),
     PlaySearch(usize),
     PlayMix(usize, usize),
@@ -169,6 +170,38 @@ impl BackHeader {
     }
 }
 
+pub fn artist_links(
+    app: &VasyanApp, cx: &Context<VasyanApp>, key: &str, track: &Track, size: f32,
+) -> gpui::Div {
+    let mut row = div().flex().min_w_0().items_center().overflow_hidden()
+        .font_family(FONT_META).text_size(px(size)).text_color(theme::text_secondary());
+    let mut count = 0;
+    for artist in track.artists.iter().filter(|a| !a.name.trim().is_empty()) {
+        let id = format!("{key}-{count}");
+        let hk = motion::hover_key(&id);
+        let artist = artist.clone();
+        let name = artist.name.clone();
+        if count > 0 { row = row.child(div().flex_none().mr(px(3.0)).child(",")); }
+        count += 1;
+        row = row.child(div().id(SharedString::from(id)).min_w_0().overflow_hidden()
+            .whitespace_nowrap().cursor_pointer()
+            .when(app.hover_val(hk) > 0.3, |el| el.text_color(theme::text_primary()).underline())
+            .on_hover(cx.listener(move |this, hovered, window, cx| {
+                this.set_hover(hk, *hovered, window, cx);
+            }))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                if this.mini_player_mode { this.toggle_mini_player(window, cx); }
+                this.queue_open = false;
+                this.open_artist_for_ref(artist.id.clone(), artist.name.clone(), cx);
+            }))
+            .child(name));
+    }
+    if count == 0 { row = row.child(track.artist_names()); }
+    row
+}
+
 pub fn render_track_row(
     app: &VasyanApp,
     track: &Track,
@@ -203,18 +236,10 @@ pub fn render_track_row(
     let like_hk = motion::hover_key(&like_id);
     let like_h = app.hover_val(like_hk);
     let artist_link_id = format!("{row_id}-artist");
-    let artist_hk = motion::hover_key(&artist_link_id);
-    let artist_h = app.hover_val(artist_hk);
     let album_link_id = format!("{row_id}-album");
     let album_hk = motion::hover_key(&album_link_id);
     let album_h = app.hover_val(album_hk);
 
-    let primary_artist = track.artists.first().cloned();
-    let artist_display = track.artist_names();
-    let artist_clickable = primary_artist
-        .as_ref()
-        .map(|a| !a.name.trim().is_empty())
-        .unwrap_or(false);
     let album_info = track
         .album
         .as_ref()
@@ -323,50 +348,8 @@ pub fn render_track_row(
                         .gap_1p5()
                         .overflow_hidden()
                         .font_family(FONT_META)
-                        .child(if artist_clickable {
-                            let a = primary_artist.unwrap();
-                            let a_id = a.id;
-                            let a_name = a.name;
-                            let base = div()
-                                .id(SharedString::from(artist_link_id))
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .cursor_pointer()
-                                .text_xs()
-                                .text_color(if artist_h > 0.35 {
-                                    theme::text_primary()
-                                } else {
-                                    theme::text_secondary()
-                                })
-                                .on_hover(cx.listener(move |this, hovered, window, cx| {
-                                    this.set_hover(artist_hk, *hovered, window, cx);
-                                }))
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.open_artist_for_ref(a_id.clone(), a_name.clone(), cx);
-                                }))
-                                .child(artist_display);
-                            if has_album {
-                                base.flex_none().max_w(px(220.0)).into_any_element()
-                            } else {
-                                base.into_any_element()
-                            }
-                        } else {
-                            let base = div()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_xs()
-                                .text_color(theme::text_secondary())
-                                .child(artist_display);
-                            if has_album {
-                                base.flex_none().max_w(px(220.0)).into_any_element()
-                            } else {
-                                base.into_any_element()
-                            }
-                        })
+                        .child(artist_links(app, cx, &artist_link_id, &track, theme::TEXT_CAPTION)
+                            .when(has_album, |el| el.max_w(px(220.0))))
                         .when_some(album_info, |row, alb| {
                             let alb_id = alb.id;
                             let alb_title = alb.title.clone();

@@ -45,6 +45,7 @@ cat > "$contents/Info.plist" <<PLIST
     <key>CFBundleDevelopmentRegion</key><string>ru</string>
     <key>LSMinimumSystemVersion</key><string>$MACOSX_DEPLOYMENT_TARGET</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSBonjourServices</key><array><string>_vasyan._tcp</string></array>
     <key>NSLocalNetworkUsageDescription</key><string>Для управления музыкой с телефона через LAN Connect в локальной сети.</string>
 </dict></plist>
 PLIST

@@ -11,7 +11,7 @@ mod streaming;
 pub use decoder::{ProgressiveBuffer, SymphoniaSource};
 #[cfg(feature = "desktop-audio")]
 pub use engine::AudioEngine;
-pub use loudness::{effective_audio_volume, measure_bytes_loudness_db, normalization_gain};
+pub use loudness::{cached_track_level, effective_audio_volume, measure_bytes_loudness_db, normalization_gain};
 #[cfg(feature = "desktop-audio")]
 pub use streaming::{
     download_progressive_bytes as download_bytes_for_recovery, play_cached_bytes,

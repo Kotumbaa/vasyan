@@ -31,6 +31,8 @@ pub struct LanTrackPayload {
     pub title: String,
     #[serde(default)]
     pub artist: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artists: Vec<TrackArtist>,
     #[serde(default)]
     pub cover_url: String,
     #[serde(default)]
@@ -43,6 +45,7 @@ impl From<&Track> for LanTrackPayload {
             id: track.id.clone(),
             title: track.title.clone(),
             artist: track.artist_names(),
+            artists: track.artists.clone(),
             cover_url: track
                 .cover
                 .as_ref()
@@ -55,7 +58,9 @@ impl From<&Track> for LanTrackPayload {
 
 impl LanTrackPayload {
     pub fn into_track(self) -> Track {
-        let artists = if self.artist.trim().is_empty() {
+        let artists = if !self.artists.is_empty() {
+            self.artists
+        } else if self.artist.trim().is_empty() {
             Vec::new()
         } else {
             self.artist
@@ -92,6 +97,7 @@ impl LanTrackPayload {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LanPlaybackStatePayload {
+    pub handoff_id: Option<String>,
     pub is_playing: bool,
     pub position_ms: u64,
     pub duration_ms: u64,
@@ -106,6 +112,11 @@ pub struct LanPlaybackStatePayload {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LanRemoteState {
+    pub handoff_id: Option<String>,
+    #[serde(default)]
+    pub supports_queue_handoff: bool,
+    #[serde(default)]
+    pub supports_handoff_ack: bool,
     pub device_id: String,
     pub device_name: String,
     pub platform: String,
@@ -137,12 +148,14 @@ pub enum LanCommandAction {
     Prev,
     Seek,
     Handoff,
+    RequestHandoff,
     SetVolume,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LanCommandPayload {
+    pub handoff_id: Option<String>,
     pub action: LanCommandAction,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub position_ms: Option<u64>,
@@ -163,6 +176,7 @@ pub struct LanCommandPayload {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LanRemoteCommand {
+    pub handoff_id: Option<String>,
     pub action: LanCommandAction,
     pub position_ms: Option<u64>,
     pub volume: Option<f32>,
@@ -263,7 +277,58 @@ struct AuthenticatedPeer {
     connected_at: u64,
 }
 
+#[cfg(target_os = "macos")]
+mod bonjour {
+    use std::ffi::{c_char, c_void};
+    use std::ptr::{null, null_mut};
+
+    // dns_sd.h, provided by macOS. No TXT data, account ID or callback.
+    // macOS exports these symbols through libSystem, already linked by Rust.
+    extern "C" {
+        fn DNSServiceRegister(
+            service: *mut *mut c_void, flags: u32, interface: u32,
+            name: *const c_char, kind: *const c_char, domain: *const c_char,
+            host: *const c_char, port: u16, length: u16, txt: *const c_void,
+            callback: Option<unsafe extern "C" fn(*mut c_void, u32, i32, *const c_char,
+                *const c_char, *const c_char, *mut c_void)>, context: *mut c_void,
+        ) -> i32;
+        fn DNSServiceRefDeallocate(service: *mut c_void);
+    }
+
+    pub(super) struct Registration(*mut c_void);
+    // One owner under SharedState's mutex. No callbacks or run loop.
+    unsafe impl Send for Registration {}
+
+    impl Registration {
+        pub(super) fn publish() -> Option<Self> {
+            let mut handle = null_mut();
+            // SAFETY: static C strings and a valid out parameter. No callback.
+            let code = unsafe {
+                DNSServiceRegister(&mut handle, 0, 0, c"Vasyan".as_ptr(), c"_vasyan._tcp".as_ptr(),
+                    c"local.".as_ptr(), null(), super::LAN_WS_PORT.to_be(), 0, null(), None, null_mut())
+            };
+            if code != 0 || handle.is_null() {
+                super::logger::log("LAN", format!("Bonjour registration failed: {code}"));
+                return None;
+            }
+            super::logger::log("LAN", "Bonjour registered _vasyan._tcp".to_string());
+            Some(Self(handle))
+        }
+    }
+
+    impl Drop for Registration {
+        fn drop(&mut self) {
+            // SAFETY: only constructed for a successful, non-null registration.
+            unsafe { DNSServiceRefDeallocate(self.0) };
+        }
+    }
+}
+
 struct SharedState {
+    #[cfg(target_os = "macos")]
+    ws_ready: bool,
+    #[cfg(target_os = "macos")]
+    bonjour: Option<bonjour::Registration>,
     device_id: String,
     device_name: String,
     user_id: Option<String>,
@@ -275,6 +340,15 @@ struct SharedState {
 }
 
 impl SharedState {
+    #[cfg(target_os = "macos")]
+    fn sync_bonjour(&mut self) {
+        if !self.ws_ready || self.user_id.is_none() {
+            self.bonjour = None;
+        } else if self.bonjour.is_none() {
+            self.bonjour = bonjour::Registration::publish();
+        }
+    }
+
     fn list_peers(&self) -> Vec<LanPeerInfo> {
         self.peers
             .values()
@@ -307,6 +381,9 @@ impl SharedState {
             "deviceId": self.device_id,
             "deviceName": self.device_name,
             "platform": "desktop",
+            "supportsQueueHandoff": true,
+            "supportsHandoffAck": true,
+            "handoffId": state.handoff_id,
             "isPlaying": state.is_playing,
             "positionMs": state.position_ms,
             "durationMs": state.duration_ms,
@@ -349,6 +426,10 @@ impl LanConnectHandle {
         let normalized_user = initial_user_id.filter(|s| !s.trim().is_empty());
 
         let shared = Arc::new(Mutex::new(SharedState {
+            #[cfg(target_os = "macos")]
+            ws_ready: false,
+            #[cfg(target_os = "macos")]
+            bonjour: None,
             device_id: device_id.clone(),
             device_name: device_name.clone(),
             user_id: normalized_user,
@@ -433,6 +514,11 @@ impl LanConnectHandle {
                 }
             };
             logger::log("LAN", format!("WebSocket server listening on {bind_addr}"));
+            #[cfg(target_os = "macos")]
+            if let Ok(mut state) = ws_shared.lock() {
+                state.ws_ready = true;
+                state.sync_bonjour();
+            }
             let next_conn_id = Arc::new(AtomicU64::new(1));
 
             loop {
@@ -475,6 +561,8 @@ impl LanConnectHandle {
         }
         let had_prev = state.user_id.is_some();
         state.user_id = normalized.clone();
+        #[cfg(target_os = "macos")]
+        state.sync_bonjour();
 
         if had_prev {
             let mut cleared: HashSet<String> = state.remote_states.keys().cloned().collect();
@@ -534,6 +622,7 @@ impl LanConnectHandle {
             "fromDeviceName": state.device_name,
             "action": cmd.action,
         });
+        if let Some(id) = cmd.handoff_id { obj["handoffId"] = json!(id); }
         if let Some(pos) = cmd.position_ms {
             obj["positionMs"] = json!(pos);
         }
@@ -786,6 +875,9 @@ async fn handle_ws_connection(
                 .map(|v| (v as f32).clamp(0.0, 1.0));
 
             let remote = LanRemoteState {
+                handoff_id: parsed.get("handoffId").and_then(|v| v.as_str()).filter(|s| !s.is_empty() && s.len() <= 64).map(str::to_owned),
+                supports_handoff_ack: parsed.get("supportsHandoffAck").and_then(|v| v.as_bool()).unwrap_or(false),
+                supports_queue_handoff: parsed.get("supportsQueueHandoff").and_then(|v| v.as_bool()).unwrap_or(false),
                 device_id: peer_device_id.clone(),
                 device_name: peer_device_name,
                 platform: peer_platform,
@@ -832,6 +924,7 @@ async fn handle_ws_connection(
                 .get("queue")
                 .and_then(|v| serde_json::from_value::<Vec<LanTrackPayload>>(v.clone()).ok());
             let cmd = LanRemoteCommand {
+                handoff_id: parsed.get("handoffId").and_then(|v| v.as_str()).filter(|s| !s.is_empty() && s.len() <= 64).map(str::to_owned),
                 action,
                 position_ms: parsed.get("positionMs").and_then(|v| v.as_u64()),
                 volume: parsed
@@ -911,6 +1004,7 @@ mod tests {
     #[test]
     fn test_lan_protocol_serialization() {
         let cmd = LanCommandPayload {
+            handoff_id: None,
             action: LanCommandAction::SetVolume,
             position_ms: Some(12_345),
             volume: Some(0.5),

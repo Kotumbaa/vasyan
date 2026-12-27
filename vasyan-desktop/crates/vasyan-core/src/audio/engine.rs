@@ -128,7 +128,8 @@ impl AudioEngine {
             let mut sink: Option<Sink> = None;
             let mut active_epoch: u64 = 0;
             let mut base_pos_ms: u64 = 0;
-            let played_samples = Arc::new(AtomicU64::new(0));
+            let mut played_samples = Arc::new(AtomicU64::new(0));
+            let mut tail: Option<(Sink, f32, std::time::Instant, u16)> = None;
             let mut active_sample_rate: u32 = 44_100;
             let mut active_channels: u16 = 2;
 
@@ -137,7 +138,7 @@ impl AudioEngine {
                 let recv_res = if is_idle {
                     rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
                 } else {
-                    rx.recv_timeout(Duration::from_millis(200))
+                    rx.recv_timeout(Duration::from_millis(if tail.is_some() { 16 } else { 100 }))
                 };
                 match recv_res {
                     Ok(cmd) => match cmd {
@@ -151,12 +152,19 @@ impl AudioEngine {
                             fade_in_ms,
                             reply,
                         } => {
+                            tail = None;
                             if let Some(old) = sink.take() {
-                                old.stop();
+                                if fade_in_ms >= 400 && auto_play && !old.is_paused() && !old.empty() {
+                                    let gain = old.volume();
+                                    tail = Some((old, gain, std::time::Instant::now(), fade_in_ms));
+                                } else {
+                                    old.stop();
+                                }
                             }
+                            // The outgoing decoder continues counting until the end of the fade.
+                            played_samples = Arc::new(AtomicU64::new(0));
                             active_epoch = epoch;
                             base_pos_ms = start_base_ms;
-                            played_samples.store(0, Ordering::Relaxed);
                             active_sample_rate = decoded.sample_rate().max(1);
                             active_channels = decoded.channels().max(1);
                             position_ms_thread.store(base_pos_ms, Ordering::Relaxed);
@@ -164,7 +172,7 @@ impl AudioEngine {
                             finished_thread.store(false, Ordering::SeqCst);
 
                             let new_sink = output.new_sink();
-                            new_sink.set_volume(volume.clamp(0.0, 1.0));
+                            new_sink.set_volume(volume.clamp(0.0, 2.0));
                             let counting =
                                 CountingSource::new(decoded, Arc::clone(&played_samples));
                             new_sink.append(FadeInSource::new(counting, fade_in_ms));
@@ -205,6 +213,7 @@ impl AudioEngine {
                             }
                         }
                         AudioCmd::Pause => {
+                            tail = None;
                             if let Some(ref s) = sink {
                                 s.pause();
                             }
@@ -215,6 +224,7 @@ impl AudioEngine {
                             }
                         }
                         AudioCmd::Stop => {
+                            tail = None;
                             active_epoch = 0;
                             base_pos_ms = 0;
                             played_samples.store(0, Ordering::Relaxed);
@@ -227,8 +237,11 @@ impl AudioEngine {
                             }
                         }
                         AudioCmd::SetVolume(vol) => {
+                            if let Some((_, gain, _, _)) = &mut tail {
+                                *gain = gain.min(vol.max(0.0));
+                            }
                             if let Some(ref s) = sink {
-                                s.set_volume(vol.clamp(0.0, 1.0));
+                                s.set_volume(vol.clamp(0.0, 2.0));
                             }
                         }
                     },
@@ -236,6 +249,11 @@ impl AudioEngine {
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
 
+                if let Some((old, gain, start, ms)) = &tail {
+                    let progress = start.elapsed().as_secs_f32() * 1000.0 / f32::from(*ms);
+                    old.set_volume(*gain * (1.0 - progress).max(0.0));
+                    if progress >= 1.0 || old.empty() { tail = None; }
+                }
                 if !boost_logged {
                     let flags = output.boost_flags.load(Ordering::Acquire);
                     if flags & BOOST_DONE != 0 {
@@ -281,6 +299,10 @@ impl AudioEngine {
             all_loaded,
             finished,
         }
+    }
+
+    pub fn fully_queued(&self) -> bool {
+        self.all_loaded.load(Ordering::Acquire)
     }
 
     pub fn queued_len(&self) -> usize {

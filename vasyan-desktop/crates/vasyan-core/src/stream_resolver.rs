@@ -12,7 +12,7 @@ const CACHE_EXPIRY_MARGIN: Duration = Duration::from_secs(60);
 const YT_CACHE_TTL: Duration = Duration::from_secs(5 * 3600);
 const RELAY_CACHE_TTL: Duration = Duration::from_secs(12 * 60);
 const RELAY_PREFERENCE_TTL: Duration = Duration::from_secs(5 * 60);
-const RACE_HEAD_START: Duration = Duration::from_millis(600);
+const RACE_HEAD_START: Duration = Duration::from_millis(400);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlatformPriority {
@@ -158,10 +158,8 @@ impl StreamResolver {
             self.invalidate(&track.id);
         }
 
-        let resolved = self
-            .resolve_uncached(api, track, priority, verify_stream, verify_probe)
-            .await?;
-        let ttl = if resolved.is_hls || resolved.source == "soundcloud" {
+        let resolved = self.resolve_uncached(api, track, priority, verify_stream, verify_probe).await?;
+        let ttl = if resolved.is_hls || resolved.source != "youtube" {
             RELAY_CACHE_TTL
         } else {
             YT_CACHE_TTL
@@ -181,7 +179,7 @@ impl StreamResolver {
         let id_lower = track.id.to_ascii_lowercase();
 
         // Native SoundCloud track IDs: relay first, YouTube Music search fallback.
-        if id_lower.starts_with("sc:") {
+        if id_lower.starts_with("sc:") && priority != PlatformPriority::Auto {
             match api.resolve_stream(track).await {
                 Ok(s) => return Ok(s),
                 Err(relay_err) => {
@@ -198,7 +196,7 @@ impl StreamResolver {
 
         // Spotify-imported track IDs: respect SoundCloud priority if explicitly selected,
         // otherwise prefer YouTube Music (official audio, avoids SC remixes/covers).
-        if id_lower.starts_with("sp:") {
+        if id_lower.starts_with("sp:") && priority != PlatformPriority::Auto {
             if priority == PlatformPriority::SoundCloud {
                 match api.resolve_stream(track).await {
                     Ok(s) => return Ok(s),
@@ -296,21 +294,29 @@ impl StreamResolver {
                 }
             }
             PlatformPriority::Auto => {
-                if self.is_prefer_relay_active() {
-                    return match api.resolve_stream(track).await {
-                        Ok(s) => Ok(s),
-                        Err(relay_err) => resolve_youtube_recording_with_probe(
-                            api,
-                            track,
-                            verify_stream,
-                            verify_probe,
-                        )
-                        .await
-                        .map_err(|yt_err| source_errors(yt_err, relay_err)),
+                // Keep native SC IDs first, but don't block a matching recording on a slow relay.
+                if id_lower.starts_with("sc:") || self.is_prefer_relay_active() {
+                    let relay = api.resolve_stream(track);
+                    tokio::pin!(relay);
+                    let yt = resolve_youtube_recording_with_probe(api, track, verify_stream, verify_probe);
+                    tokio::pin!(yt);
+                    match tokio::time::timeout(RACE_HEAD_START, &mut relay).await {
+                        Ok(Ok(stream)) => return Ok(stream),
+                        Ok(Err(err)) => return yt.await.map_err(|e| source_errors(e, err)),
+                        Err(_) => {}
+                    }
+                    return tokio::select! {
+                        result = &mut relay => match result {
+                            Ok(stream) => Ok(stream),
+                            Err(err) => yt.await.map_err(|e| source_errors(e, err)),
+                        },
+                        result = &mut yt => match result {
+                            Ok(stream) => Ok(stream),
+                            Err(err) => relay.await.map_err(|e| source_errors(err, e)),
+                        },
                     };
                 }
 
-                // 600ms head-start for direct YT; if slower, hedge with Worker relay in parallel.
                 let yt_fut =
                     resolve_youtube_recording_with_probe(api, track, verify_stream, verify_probe);
                 tokio::pin!(yt_fut);

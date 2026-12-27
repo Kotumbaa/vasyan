@@ -38,8 +38,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
         .font_family(FONT_FAMILY)
         .bg(linear_gradient(
             145.0,
-            linear_color_stop(backdrop.opacity(theme::WINDOW_ALPHA), 0.0),
-            linear_color_stop(theme::base_bg().opacity(theme::WINDOW_ALPHA), 0.85),
+            linear_color_stop(backdrop.opacity(app.window_alpha.value), 0.0),
+            linear_color_stop(theme::base_bg().opacity(app.window_alpha.value), 0.85),
         ))
         .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _, cx| {
             cx.stop_propagation();
@@ -204,14 +204,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                                 .render(app, cx),
                                             )
                                             .child(
-                                                MarqueeText::new(
-                                                    "mini-artist",
-                                                    track.artist_names(),
-                                                    theme::TEXT_CAPTION,
-                                                    theme::text_secondary(),
-                                                )
-                                                .font_family(theme::FONT_META)
-                                                .render(app, cx),
+                                                crate::views::components::artist_links(app, cx, "mini-artist", &track, theme::TEXT_CAPTION),
                                             ),
                                     )
                                     .child(

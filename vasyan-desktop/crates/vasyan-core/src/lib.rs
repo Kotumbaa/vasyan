@@ -1,4 +1,5 @@
 pub mod api;
+pub mod catalog_search;
 pub mod audio;
 pub mod cover;
 pub mod download;
@@ -11,6 +12,6 @@ pub mod playback_core;
 pub mod recording;
 pub mod storage;
 pub mod stream_resolver;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod updater;
 pub mod youtube_auth;

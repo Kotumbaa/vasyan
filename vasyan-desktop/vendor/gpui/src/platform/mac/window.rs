@@ -1505,6 +1505,14 @@ impl PlatformWindow for MacWindow {
             .detach()
     }
 
+    fn prefers_reduced_transparency(&self) -> bool {
+        unsafe {
+            let workspace: id = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let reduced: BOOL = msg_send![workspace, accessibilityDisplayShouldReduceTransparency];
+            reduced == YES
+        }
+    }
+
     fn prefers_reduced_motion(&self) -> bool {
         unsafe {
             let workspace: id = msg_send![class!(NSWorkspace), sharedWorkspace];

@@ -167,12 +167,9 @@ fn render_queue_row(
                         .child(track.title.clone()),
                 )
                 .child(
-                    div()
-                        .text_xs()
-                        .font_family(FONT_META)
-                        .text_color(theme::text_secondary())
-                        .line_clamp(1)
-                        .child(track.artist_names()),
+                    crate::views::components::artist_links(
+                        app, cx, &format!("queue-artist-{idx}"), &track, theme::TEXT_CAPTION,
+                    ),
                 ),
         )
         .child(

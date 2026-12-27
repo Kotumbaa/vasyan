@@ -11,9 +11,9 @@ use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let (cache_count, cache_bytes) = app.cache_stats;
     let cache_mb = cache_bytes as f64 / (1024.0 * 1024.0);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let update_card = Some(super::updates::settings(app, cx));
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let update_card: Option<AnyElement> = None;
 
     smooth_scroll_container(
@@ -43,6 +43,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .child("Настройки"),
                 )
                 .children(update_card)
+                .when(cfg!(target_os = "macos"), |el| el.child(mac_material(app, cx)))
                 .child(render_server_mode_card(app, cx))
                 .when(cfg!(windows), |el| el.child(render_liquid_glass_tuner_card(app, cx)))
                 .child(
@@ -110,7 +111,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                                     .text_sm()
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(theme::text_primary())
-                                                    .child("Плавный переход между треками"),
+                                                    .child("Переход между треками"),
                                             )
                                             .child(
                                                 div()
@@ -118,9 +119,9 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                                     .text_color(theme::text_secondary())
                                                     .child(match app.last_startup_ms {
                                                         Some(ms) => format!(
-                                                            "Мягкое нарастание при переключении · последний старт: {ms} мс"
+                                                            "Плавное сведение соседних треков · старт за {ms} мс"
                                                         ),
-                                                        None => "Мягкое нарастание громкости при старте и переключении треков".to_string(),
+                                                        None => "Плавное сведение соседних треков".to_string(),
                                                     }),
                                             ),
                                     )
@@ -129,7 +130,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                             .flex()
                                             .gap_2()
                                             .child(
-                                                GlassButton::new("fade-on", "Включён")
+                                                GlassButton::new("fade-on", "Crossfade")
                                                     .selected(app.smooth_transition)
                                                     .render(
                                                         app,
@@ -791,4 +792,33 @@ fn render_server_mode_card(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyEleme
                 ),
         )
         .into_any_element()
+}
+
+fn mac_material(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
+    let description = if app.system_opaque {
+        "В macOS включено уменьшение прозрачности. Фон окна остаётся плотным."
+    } else {
+        "Системное стекло macOS пропускает цвет рабочего стола. Плотный фон оставляет только оттенки обложки."
+    };
+    GlassSurface::settings_card(16.0).w_full().render(
+        app,
+        div().p_5().flex().flex_col().gap_3()
+            .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).text_color(theme::text_primary()).child("Фон окна"))
+            .child(div().text_xs().text_color(theme::text_secondary()).child(description))
+            .child(div().flex().flex_wrap().gap_2().children(
+                [("system-glass", "Стекло macOS", false), ("opaque", "Плотный", true)]
+                    .into_iter().map(|(id, label, opaque)| {
+                        GlassButton::new(id, label).selected(app.opaque_background == opaque)
+                            .size(crate::views::button::ButtonSize::Sm)
+                            .render(app, cx, cx.listener(move |this, _, window, cx| {
+                                this.opaque_background = opaque;
+                                this.system_opaque = window.prefers_reduced_transparency();
+                                let alpha = if opaque || this.system_opaque { 1.0 } else { theme::WINDOW_ALPHA };
+                                this.window_alpha.set_target(alpha, this.reduced_motion);
+                                this.save_settings();
+                                cx.notify();
+                            }))
+                    })
+            )),
+    )
 }

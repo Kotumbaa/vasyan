@@ -43,10 +43,13 @@ fn default_smooth_transition() -> bool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
-    #[cfg(windows)]
+    #[cfg(target_os = "macos")]
+    #[serde(default)]
+    pub opaque_background: bool,
+    #[cfg(any(windows, target_os = "macos"))]
     #[serde(default)]
     pub update_channel: crate::updater::UpdateChannel,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[serde(default)]
     pub dismissed_version: Option<String>,
     #[serde(default = "default_volume")]
@@ -68,10 +71,12 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             update_channel: Default::default(),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             dismissed_version: None,
+            #[cfg(target_os = "macos")]
+            opaque_background: false,
             volume: default_volume(),
             wave_vibe: default_vibe(),
             wave_exploration: 0.5,
@@ -208,6 +213,25 @@ pub fn save_session(session: Option<&AuthSession>) {
         None => {
             let _ = fs::remove_file(path);
         }
+    }
+}
+
+fn searches_path(uid: &str) -> PathBuf {
+    app_data_dir().join(format!("searches-{:x}.json", Sha256::digest(uid.as_bytes())))
+}
+
+pub fn load_searches(uid: &str) -> Vec<String> {
+    fs::read(searches_path(uid)).ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+pub fn save_searches(uid: &str, queries: &[String]) {
+    let path = searches_path(uid);
+    if queries.is_empty() {
+        let _ = fs::remove_file(path);
+    } else if let Ok(bytes) = serde_json::to_vec(queries) {
+        let _ = fs::create_dir_all(app_data_dir());
+        let _ = fs::write(path, bytes);
     }
 }
 

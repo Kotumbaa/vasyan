@@ -267,6 +267,8 @@ impl VasyanApp {    pub fn cover_for_track(&self, track: &Track) -> Option<Arc<R
                 Page::Library => {
                     let tracks = if self.library_tab == super::LibraryTab::Playlists && self.selected_playlist.is_some() {
                         &self.playlist_tracks
+                    } else if self.library_tab == super::LibraryTab::History {
+                        &self.history_tracks
                     } else {
                         &self.liked_tracks
                     };

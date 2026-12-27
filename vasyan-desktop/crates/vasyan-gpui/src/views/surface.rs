@@ -174,6 +174,14 @@ impl GlassSurface {
                 .child(content)
                 .into_any_element(),
             SurfaceVariant::LiquidGlass => {
+                // AppKit blurs the desktop, not other GPUI layers. Keep the text
+                // behind floating controls from competing with their labels.
+                let tint_alpha = if cfg!(target_os = "macos") && self.occlude_id.is_some() {
+                    let density = ((app.window_alpha.value - 0.78) / 0.22).clamp(0.0, 1.0);
+                    self.tint_alpha.max(0.94 + 0.06 * density)
+                } else {
+                    self.tint_alpha
+                };
                 let tint_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, self.tint_mix);
                 let top_rgb = theme::blend_rgb(tint_rgb, app.accent_rgb, 0.12);
                 let bottom_rgb = theme::blend_rgb(theme::BASE_BG_RGB, app.backdrop_rgb, 0.40);
@@ -212,7 +220,7 @@ impl GlassSurface {
                             .inset_0()
                             .rounded(px(r))
                             .bg(gpui::backdrop_blur(
-                                theme::rgb_f32(tint_rgb, self.tint_alpha),
+                                theme::rgb_f32(tint_rgb, tint_alpha),
                                 self.blur_radius,
                             )),
                     )

@@ -91,15 +91,12 @@ pub fn render(
 
     let title_hk = motion::hover_key("np-title-btn");
     let title_h = app.hover_val(title_hk);
-    let artist_hk = motion::hover_key("np-artist-btn");
-    let artist_h = app.hover_val(artist_hk);
     let album_label = track
         .album
         .as_ref()
         .map(|a| a.title.trim().to_string())
         .filter(|s| !s.is_empty());
     let track_for_album = track.clone();
-    let track_for_artist = track.clone();
 
     div()
         .size_full()
@@ -209,37 +206,9 @@ pub fn render(
                                         ),
                                 )
                                 .child(
-                                    div()
-                                        .id("np-track-artist")
-                                        .w_full()
-                                        .min_w_0()
-                                        .cursor_pointer()
-                                        .on_hover(cx.listener(
-                                            move |this, hovered, window, cx| {
-                                                this.set_hover(artist_hk, *hovered, window, cx);
-                                            },
-                                        ))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.open_artist_for_track(
-                                                track_for_artist.clone(),
-                                                cx,
-                                            );
-                                        }))
-                                        .child(
-                                            MarqueeText::new(
-                                                "np-artist",
-                                                track.artist_names(),
-                                                theme::TEXT_SUBTITLE,
-                                                if artist_h > 0.3 {
-                                                    theme::text_primary()
-                                                } else {
-                                                    theme::text_secondary()
-                                                },
-                                            )
-                                            .font_family(theme::FONT_META)
-                                            .line_height(theme::LEADING_NORMAL)
-                                            .render(app, cx),
-                                        ),
+                                    crate::views::components::artist_links(
+                                        app, cx, "np-artist", &track, theme::TEXT_SUBTITLE,
+                                    ),
                                 )
                                 .when_some(album_label, |col, alb| {
                                     let tr = track.clone();

@@ -34,7 +34,16 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         this.set_library_tab(LibraryTab::Playlists, cx);
                     }),
                 ),
-        );
+        )
+        .child(GlassButton::new("lib-tab-history", "История")
+            .selected(app.library_tab == LibraryTab::History)
+            .render(app, cx, cx.listener(|this, _, _, cx| this.set_library_tab(LibraryTab::History, cx))))
+        .child(div().flex_1())
+        .child(GlassButton::new("lib-refresh", "Обновить").size(ButtonSize::Sm)
+            .render(app, cx, cx.listener(|this, _, _, cx| {
+                if this.library_tab == LibraryTab::History { this.load_history(false, cx); }
+                else { this.refresh_library(true, cx); }
+            })));
 
     let body: AnyElement = match app.library_tab {
         LibraryTab::Liked => div()
@@ -59,6 +68,25 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                     cx,
                 ))
             })
+            .into_any_element(),
+        LibraryTab::History => div()
+            .flex().flex_col().flex_1().w_full().overflow_hidden().gap_2()
+            .when(app.history_error, |el| el.child(StatusMessage::muted("Не удалось обновить историю")))
+            .when(app.history_loading && app.history_tracks.is_empty(), |el| el.child(components::loading_tracks(8, None)))
+            .when(!app.history_loading && !app.history_error && app.history_tracks.is_empty(), |el| {
+                el.child(StatusMessage::muted("Здесь появятся треки, которые ты слушал"))
+            })
+            .when(!app.history_tracks.is_empty(), |el| el.child(div().flex_1().overflow_hidden().child(
+                components::virtual_track_list(
+                    "lib-history-scroll", app.history_tracks.len(), &app.library_scroll,
+                    |this| &mut this.library_scroll, |this| &this.history_tracks,
+                    "history", TrackClickAction::PlayHistory, cx,
+                )
+            )))
+            .when(app.history_cursor.is_some() && !app.history_loading, |el| el.child(
+                GlassButton::new("history-more", "Загрузить ещё").size(ButtonSize::Sm)
+                    .render(app, cx, cx.listener(|this, _, _, cx| this.load_history(true, cx)))
+            ))
             .into_any_element(),
         LibraryTab::Playlists => {
             if let Some(pl) = &app.selected_playlist {
@@ -305,6 +333,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
         .gap_4()
         .font_family(FONT_FAMILY)
         .child(tabs)
+        .when_some(app.library_issue.as_ref(), |el, msg| el.child(StatusMessage::muted(msg.clone())))
         .child(body)
         .into_any_element()
 }

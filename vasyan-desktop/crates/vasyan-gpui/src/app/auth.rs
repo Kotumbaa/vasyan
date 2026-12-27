@@ -22,10 +22,12 @@ pub(super) fn settings_writer() -> tokio::sync::watch::Sender<Option<AppSettings
 impl VasyanApp {
     pub(crate) fn save_settings(&self) {
         let settings = AppSettings {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             update_channel: self.updates.channel,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             dismissed_version: self.updates.dismissed_version.clone(),
+            #[cfg(target_os = "macos")]
+            opaque_background: self.opaque_background,
             volume: self.volume,
             wave_vibe: self.wave_vibe.clone(),
             wave_exploration: self.wave_exploration,
@@ -173,7 +175,9 @@ impl VasyanApp {
                         app.username_input.update(cx, |input, cx| input.set_value(String::new(), cx));
                         app.email_input.update(cx, |input, cx| input.set_value(String::new(), cx));
                         app.logged_in = true;
-                        app.lan.set_user_id(extract_user_id_from_session(&session));
+                        app.search_owner = extract_user_id_from_session(&session);
+                        app.recent_queries = app.search_owner.as_deref().map(storage::load_searches).unwrap_or_default();
+                        app.lan.set_user_id(app.search_owner.clone());
                         app.load_initial_data(cx);
                     }
                     Err(e) => {
@@ -193,7 +197,11 @@ impl VasyanApp {
         crate::playback::cancel_prefetches();
         self.cancel_wave();
         self.account_generation = self.account_generation.wrapping_add(1);
+        self.popular_timer = None;
+        self.popular_loading = false;
+        self.home_loading = false;
         self.search_generation = self.search_generation.wrapping_add(1);
+        self.search_task = None;
         self.search_loading = false;
         self.search_results.clear();
         self.library_scroll.reset();
@@ -202,6 +210,18 @@ impl VasyanApp {
         self.listening = Default::default();
         self.playback_core = vasyan_core::playback_core::PlaybackCore::new();
         self.liked_tracks.clear();
+        self.pending_likes.clear();
+        self.history_tracks.clear();
+        self.history_loading = false;
+        self.history_error = false;
+        self.history_cursor = None;
+        self.last_library_sync = None;
+        self.library_issue = None;
+        self.library_notice = None;
+        self.library_loading = false;
+        self.playlist_loading = false;
+        self.playlist_mutating = false;
+        self.playlist_item_ids.clear();
         self.liked_ids.clear();
         self.mixes.clear();
         self.playlists.clear();
@@ -218,6 +238,10 @@ impl VasyanApp {
         {
             buffer.cancel();
         }
+        self.search_owner = None;
+        self.recent_queries.clear();
+        self.show_queries = true;
+        self.search_input.update(cx, |input, cx| input.set_value(String::new(), cx));
         self.logged_in = false;
         self.now_playing_open = false;
         self.queue_open = false;
@@ -226,6 +250,8 @@ impl VasyanApp {
         self.seek_preview_ms = None;
         self.dragging_vol = false;
         self.lan_is_local_slave = false;
+        self.lan_incoming = None;
+        self.lan_outgoing = None;
         self.lan_pending_seek = None;
         self.lan.set_user_id(None);
         self.detail_stack.clear();
@@ -247,47 +273,57 @@ impl VasyanApp {
         cx.notify();
     }
 
-    pub fn load_initial_data(&mut self, cx: &mut Context<Self>) {
-        let generation = self.account_generation;
-        self.home_loading = true;
+    pub(super) fn refresh_popular(&mut self, cx: &mut Context<Self>) {
+        if !self.logged_in { return; }
+        // Replacing the task cancels the previous timer on focus and navigation.
+        self.popular_timer = Some(cx.spawn(async move |this, cx| {
+            loop {
+                gpui::Timer::after(std::time::Duration::from_secs(300)).await;
+                if this.update(cx, |app, cx| {
+                    if app.page == super::Page::Home { app.fetch_popular(cx); }
+                }).is_err() { break; }
+            }
+        }));
+        self.fetch_popular(cx);
+    }
+
+    fn fetch_popular(&mut self, cx: &mut Context<Self>) {
+        if self.popular_loading || !self.logged_in { return; }
+        self.popular_loading = true;
         self.home_error = None;
-        self.library_loading = true;
+        let generation = self.account_generation;
         let api = self.api.clone();
-
         cx.spawn(async move |this, cx| {
-            let (pop, mixes, liked, playlists) = runtime::run_tokio(async move {
-                tokio::join!(
-                    api.get_popular(),
-                    api.get_daily_mixes(),
-                    api.list_liked_tracks(),
-                    api.list_playlists()
-                )
-            })
-            .await;
-
+            let result = runtime::run_tokio(async move { api.get_popular().await }).await;
             let _ = this.update(cx, |app, cx| {
                 if generation != app.account_generation { return; }
-                app.home_loading = false;
-                app.library_loading = false;
-                match pop {
+                app.popular_loading = false;
+                match result {
                     Ok(tracks) => app.popular = tracks,
                     Err(e) => app.home_error = Some(e),
-                }
-                if let Ok(m) = mixes {
-                    app.mixes = m;
-                }
-                if let Ok(l) = liked {
-                    app.liked_ids = l.iter().map(|t| t.id.clone()).collect();
-                    app.liked_tracks = l;
-                }
-                if let Ok(p) = playlists {
-                    app.playlists = p;
                 }
                 app.enqueue_missing_covers(cx);
                 cx.notify();
             });
-        })
-        .detach();
+        }).detach();
+    }
+
+    pub fn load_initial_data(&mut self, cx: &mut Context<Self>) {
+        let generation = self.account_generation;
+        self.home_loading = true;
+        self.refresh_popular(cx);
+        self.refresh_library(true, cx);
+        let api = self.api.clone();
+        cx.spawn(async move |this, cx| {
+            let mixes = runtime::run_tokio(async move { api.get_daily_mixes().await }).await;
+            let _ = this.update(cx, |app, cx| {
+                if generation != app.account_generation { return; }
+                app.home_loading = false;
+                if let Ok(m) = mixes { app.mixes = m; }
+                app.enqueue_missing_covers(cx);
+                cx.notify();
+            });
+        }).detach();
     }
 
     pub fn start_youtube_oauth(&mut self, cx: &mut Context<Self>) {

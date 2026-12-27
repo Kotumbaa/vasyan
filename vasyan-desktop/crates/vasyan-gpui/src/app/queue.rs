@@ -126,6 +126,9 @@ impl VasyanApp {
             TrackClickAction::PlayPopular(idx) => {
                 self.play_list(self.popular.clone(), idx, cx);
             }
+            TrackClickAction::PlayHistory(idx) => {
+                self.play_list(self.history_tracks.clone(), idx, cx);
+            }
             TrackClickAction::PlayLiked(idx) => {
                 self.play_list(self.liked_tracks.clone(), idx, cx);
             }

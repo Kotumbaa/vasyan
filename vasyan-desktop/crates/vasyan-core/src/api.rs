@@ -451,7 +451,7 @@ impl LinerApi {
 
     pub async fn get_popular(&self) -> Result<Vec<Track>, String> {
         let resp: PopularTracksResponse =
-            self.get_json("/v1/explore/popular?window=7d&limit=25").await?;
+            self.get_json("/v1/explore/popular?window=24h&limit=30").await?;
         Ok(resp.items.into_iter().map(|i| i.track).collect())
     }
 
@@ -545,6 +545,18 @@ impl LinerApi {
                 _ => {}
             }
         }
+        // Older servers only include SoundCloud tracks in mixed search.
+        let wanted = query.trim().to_lowercase();
+        for track in &bundle.tracks {
+            for artist in &track.artists {
+                let Some(id) = artist.id.as_ref().filter(|id| id.starts_with("sc:user:")) else { continue };
+                if artist.name.trim().to_lowercase() == wanted && !bundle.artists.iter().any(|a| a.id == *id) {
+                    bundle.artists.push(crate::models::ArtistSearchHit {
+                        id: id.clone(), name: artist.name.clone(), cover: track.cover.clone(),
+                    });
+                }
+            }
+        }
         Ok(bundle)
     }
 
@@ -571,6 +583,17 @@ impl LinerApi {
     pub async fn get_artist(&self, artist_id: &str) -> Result<ArtistDetails, String> {
         self.get_json(&format!("/v1/catalog/artists/{}", url_encode(artist_id)))
             .await
+    }
+
+    /// Compatibility with servers that still send sc:user IDs to YouTube Music.
+    pub async fn soundcloud_artist_tracks(&self, id: &str, name: &str) -> Result<Vec<Track>, String> {
+        let response: SearchResponse = self.get_json(&format!(
+            "/v1/catalog/search?q={}&type=track&source=soundcloud", url_encode(name)
+        )).await?;
+        Ok(response.items.into_iter().filter_map(|item| item.into_track())
+            .filter(|track| track.id.starts_with("sc:") &&
+                track.artists.iter().any(|a| a.id.as_deref() == Some(id)))
+            .collect())
     }
 
     pub async fn get_album(&self, album_id: &str) -> Result<AlbumDetails, String> {
@@ -665,8 +688,25 @@ impl LinerApi {
     }
 
     pub async fn list_liked_tracks(&self) -> Result<Vec<Track>, String> {
-        let resp: LikedTracksPage = self.get_json("/v1/me/library/tracks?limit=200").await?;
-        Ok(resp.items.into_iter().map(|i| i.track).collect())
+        let mut tracks = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut cursors = std::collections::HashSet::new();
+        let base = "/v1/me/library/tracks?limit=200";
+        let mut path = base.to_owned();
+        loop {
+            let page: LikedTracksPage = self.get_json(&path).await?;
+            tracks.extend(page.items.into_iter().map(|i| i.track).filter(|t| seen.insert(t.id.clone())));
+            let Some(next) = page.next_cursor.filter(|c| !c.is_empty()) else { return Ok(tracks) };
+            if !cursors.insert(next.clone()) { return Err("Повтор страницы избранного".into()); }
+            path = format!("{base}&cursor={}", url_encode(&next));
+        }
+    }
+
+    pub async fn listening_history(&self, cursor: Option<&str>) -> Result<(Vec<Track>, Option<String>), String> {
+        let mut path = "/v1/me/history?limit=100".to_owned();
+        if let Some(value) = cursor { path.push_str(&format!("&cursor={}", url_encode(value))); }
+        let page: LikedTracksPage = self.get_json(&path).await?;
+        Ok((page.items.into_iter().map(|i| i.track).collect(), page.next_cursor))
     }
 
     pub async fn list_playlists(&self) -> Result<Vec<UserPlaylist>, String> {

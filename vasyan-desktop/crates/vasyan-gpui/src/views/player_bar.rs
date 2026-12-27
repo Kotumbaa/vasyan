@@ -137,14 +137,7 @@ pub fn render(app: &VasyanApp, window: &gpui::Window, cx: &Context<VasyanApp>) -
                                                     .gap_1p5()
                                                     .child(
                                                         div().flex_1().min_w_0().child(
-                                                            MarqueeText::new(
-                                                                "bar-artist",
-                                                                track.artist_names(),
-                                                                theme::TEXT_CAPTION,
-                                                                theme::text_secondary(),
-                                                            )
-                                                            .font_family(theme::FONT_META)
-                                                            .render(app, cx),
+                                                            crate::views::components::artist_links(app, cx, "bar-artist", &track, theme::TEXT_CAPTION),
                                                         ),
                                                     )
                                                     .when(!app.stream_source_label.is_empty(), |el| {

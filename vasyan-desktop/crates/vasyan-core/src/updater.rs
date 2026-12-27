@@ -1,4 +1,4 @@
-//! Windows portable updates from the official repository.
+//! Desktop updates from the official repository.
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
@@ -15,8 +15,12 @@ use semver::Version;
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 
+#[cfg(windows)]
 mod install;
-#[cfg(test)]
+#[cfg(target_os = "macos")]
+#[path = "updater/mac.rs"]
+mod install;
+#[cfg(all(test, windows))]
 mod tests;
 pub use install::prepare_restart;
 
@@ -26,6 +30,13 @@ const MAX_PACKAGE: u64 = 128 * 1024 * 1024;
 const MAX_MANIFEST: u64 = 64 * 1024;
 const BAD_HASH: &str = "Не совпала контрольная сумма SHA-256. Обновление отменено.";
 const NO_HASH: &str = "У пакета нет проверяемой суммы SHA-256.";
+#[cfg(target_os = "macos")]
+const PREFIX: &str = "macos-v";
+#[cfg(windows)]
+const PREFIX: &str = "win-v";
+#[cfg(target_os = "macos")]
+const BAD_PACKAGE: &str = "Пакет повреждён или не подходит для этого Mac.";
+#[cfg(windows)]
 const BAD_PACKAGE: &str = "Пакет повреждён или не подходит для этой версии Windows.";
 const NETWORK: &str = "Не удалось связаться с GitHub. Проверьте подключение и повторите попытку.";
 
@@ -78,7 +89,7 @@ fn select(
     let mut candidates: Vec<_> = releases
         .into_iter()
         .filter_map(|release| {
-            let version = Version::parse(release.tag_name.strip_prefix("win-v")?).ok()?;
+            let version = Version::parse(release.tag_name.strip_prefix(PREFIX)?).ok()?;
             if release.draft
                 || (channel == UpdateChannel::Stable
                     && (release.prerelease || !version.pre.is_empty()))
@@ -86,8 +97,19 @@ fn select(
             {
                 return None;
             }
+            #[cfg(target_os = "macos")]
+            let package = {
+                let name = format!("Vasyan-{version}-macos-{arch}.zip");
+                let mut matches = release.assets.iter().filter(|a| a.name == name);
+                let package = matches.next()?.clone();
+                if matches.next().is_some() { return None; }
+                package
+            };
+            #[cfg(windows)]
             let base = format!("vasyan-{version}-win-{arch}");
+            #[cfg(windows)]
             let short = format!("vasyan-win-{arch}");
+            #[cfg(windows)]
             let package = ["zip", "exe"]
                 .into_iter()
                 .find_map(|ext| {
@@ -246,7 +268,7 @@ async fn download(
     timeout: u64,
     progress: impl FnMut(u64),
 ) -> Result<Vec<u8>, String> {
-    let url = format!("{PACKAGES}/win-v{version}/{}", asset.name);
+    let url = format!("{PACKAGES}/{PREFIX}{version}/{}", asset.name);
     let response = get(client, &url, timeout).await?;
     let bytes = read_bounded(response, asset.size, progress).await?;
     if bytes.len() as u64 != asset.size {
@@ -255,6 +277,7 @@ async fn download(
     Ok(bytes)
 }
 
+#[cfg(windows)]
 async fn unpack(zip: Vec<u8>) -> Result<Vec<u8>, String> {
     use async_zip::base::read::mem::ZipFileReader;
     let archive = ZipFileReader::new(zip).await.map_err(|_| BAD_PACKAGE)?;
@@ -283,6 +306,7 @@ async fn unpack(zip: Vec<u8>) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
+#[cfg(windows)]
 fn validate_pe(bytes: &[u8], arch: &str) -> Result<(), String> {
     let machine = match arch {
         "x86_64" => 0x8664u16,
@@ -309,8 +333,10 @@ fn validate_pe(bytes: &[u8], arch: &str) -> Result<(), String> {
 }
 
 /// Only this module can construct an executable eligible for installation.
+#[cfg(windows)]
 pub struct VerifiedExe(Vec<u8>);
 
+#[cfg(windows)]
 async fn verify(bytes: Vec<u8>, expected: &str, zipped: bool) -> Result<VerifiedExe, String> {
     if hash(&bytes) != expected {
         return Err(BAD_HASH.into());
@@ -320,11 +346,19 @@ async fn verify(bytes: Vec<u8>, expected: &str, zipped: bool) -> Result<Verified
     Ok(VerifiedExe(exe))
 }
 
+#[cfg(windows)]
+pub type VerifiedPackage = VerifiedExe;
+#[cfg(target_os = "macos")]
+pub struct VerifiedPackage {
+    files: Vec<(&'static str, Vec<u8>)>,
+    version: String,
+}
+
 pub async fn fetch(
     client: &Client,
     update: &Update,
     mut progress: impl FnMut(u8),
-) -> Result<VerifiedExe, String> {
+) -> Result<VerifiedPackage, String> {
     let package = &update.package;
     let expected = if let Some(manifest) = &update.checksum {
         let data = download(client, &update.version, manifest, 10, |_| {}).await?;
@@ -350,6 +384,9 @@ pub async fn fetch(
         }
     })
     .await?;
+    #[cfg(target_os = "macos")]
+    return install::verify(bytes, &expected, &update.version).await;
+    #[cfg(windows)]
     verify(
         bytes,
         &expected,

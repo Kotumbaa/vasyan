@@ -536,6 +536,7 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn start_window_move(&self) {}
     fn set_floating(&self, _floating: bool) {}
     fn prefers_reduced_motion(&self) -> bool { false }
+    fn prefers_reduced_transparency(&self) -> bool { false }
     fn start_window_resize(&self, _edge: ResizeEdge) {}
     fn window_decorations(&self) -> Decorations {
         Decorations::Server

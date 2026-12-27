@@ -68,6 +68,7 @@ pub fn settings(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         div()
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::text_primary())
                             .child("Обновления"),
                     )
                     .child(
@@ -105,6 +106,8 @@ pub fn panel(app: &VasyanApp, window: &Window, cx: &Context<VasyanApp>) -> Optio
         16.0
     };
     let title = match &state.status {
+        Status::Checking => "Проверяем обновления…".into(),
+        Status::Current => format!("Установлена последняя версия · {VERSION}"),
         Status::Available(update) => format!("Доступна версия {}", update.version),
         Status::Downloading(100) => "Проверяем пакет…".into(),
         Status::Downloading(percent) => format!("Загрузка обновления · {percent}%"),
@@ -127,6 +130,13 @@ pub fn panel(app: &VasyanApp, window: &Window, cx: &Context<VasyanApp>) -> Optio
                 .child(title),
         );
     match &state.status {
+        Status::Current => {
+            body = body.child(div().flex().justify_end().child(
+                GlassButton::new("update-done", "Готово").render(
+                    app, cx, cx.listener(|app, _, _, cx| app.dismiss_update(cx)),
+                ),
+            ));
+        }
         Status::Available(update) => {
             let subtitle = format!(
                 "{:.1} МБ · После установки vasyan перезапустится",

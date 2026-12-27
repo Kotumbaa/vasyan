@@ -7,7 +7,7 @@ pub mod navigation;
 mod playback;
 mod queue;
 mod search;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub(crate) mod updates;
 
 use crate::input::SimpleInput;
@@ -54,6 +54,7 @@ pub enum Page {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LibraryTab {
     Liked,
+    History,
     Playlists,
 }
 
@@ -107,12 +108,13 @@ pub struct DetailPageEntry {
 }
 
 pub struct VasyanApp {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub(crate) updates: updates::Updates,
     pub api: LinerApi,
     settings_writer: tokio::sync::watch::Sender<Option<storage::AppSettings>>,
     account_generation: u64,
     search_generation: u64,
+    search_task: Option<gpui::Task<()>>,
     pub audio: AudioEngine,
     pub focus_handle: FocusHandle,
     pub logged_in: bool,
@@ -145,6 +147,8 @@ pub struct VasyanApp {
     pub(super) wave_ended_at: Option<usize>,
 
     pub home_loading: bool,
+    pub popular_loading: bool,
+    popular_timer: Option<gpui::Task<()>>,
     pub home_error: Option<String>,
     pub popular: Vec<Track>,
     pub mixes: Vec<DailyMixItem>,
@@ -152,6 +156,9 @@ pub struct VasyanApp {
     pub search_loading: bool,
     pub search_direct: bool,
     pub search_error: Option<String>,
+    pub search_owner: Option<String>,
+    pub recent_queries: Vec<String>,
+    pub show_queries: bool,
     pub search_results: Vec<Track>,
     pub search_artists: Vec<ArtistSearchHit>,
     pub search_albums: Vec<AlbumSearchHit>,
@@ -164,6 +171,15 @@ pub struct VasyanApp {
     pub resolved_artist_ids: HashMap<String, String>,
 
     pub library_loading: bool,
+    last_library_sync: Option<Instant>,
+    pub library_issue: Option<String>,
+    pending_likes: HashSet<String>,
+    likes_revision: u64,
+    lists_revision: u64,
+    pub history_tracks: Vec<Track>,
+    pub history_cursor: Option<String>,
+    pub history_loading: bool,
+    pub history_error: bool,
     pub liked_tracks: Vec<Track>,
     pub liked_ids: HashSet<String>,
     pub playlists: Vec<UserPlaylist>,
@@ -228,6 +244,9 @@ pub struct VasyanApp {
     pub settings_scroll: SmoothScroll,
 
     pub reduced_motion: bool,
+    pub opaque_background: bool,
+    pub system_opaque: bool,
+    pub window_alpha: Spring1D,
     pub ticker_wake: Arc<tokio::sync::Notify>,
     pub queue_spring: Spring1D,
     pub context_menu_spring: Spring1D,
@@ -283,6 +302,8 @@ pub struct VasyanApp {
     pub lan_remote_states: HashMap<String, LanRemoteState>,
     pub lan_is_local_slave: bool,
     pub lan_last_local_claim_at: Option<Instant>,
+    lan_incoming: Option<String>,
+    lan_outgoing: Option<lan_connect::PendingHandoff>,
     lan_pending_seek: Option<(u64, u64)>,
     lan_last_sent_sig: Option<(Option<String>, bool, bool, u64, u32)>,
     lan_last_sent_pos_ms: u64,
@@ -294,11 +315,17 @@ impl VasyanApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let _ = runtime::tokio_runtime();
         let settings = storage::load_settings();
+        #[cfg(target_os = "macos")]
+        let opaque_background = settings.opaque_background;
+        #[cfg(not(target_os = "macos"))]
+        let opaque_background = true;
+        let system_opaque = window.prefers_reduced_transparency();
+        let alpha = if opaque_background || system_opaque { 1.0 } else { theme::WINDOW_ALPHA };
         let session = storage::load_session();
         let logged_in = session.is_some();
         let initial_user_id = session.as_ref().and_then(extract_user_id_from_session);
         let (lan, lan_rx) =
-            LanConnectHandle::start(runtime::tokio_runtime().handle(), initial_user_id);
+            LanConnectHandle::start(runtime::tokio_runtime().handle(), initial_user_id.clone());
         let api = LinerApi::from_settings(settings.use_railway_server, session);
         {
             let _guard = runtime::tokio_runtime().enter();
@@ -325,9 +352,15 @@ impl VasyanApp {
         });
 
         let weak_for_search = cx.entity().downgrade();
+        let weak_for_search_change = weak_for_search.clone();
         let search_input = cx.new(|cx| {
             SimpleInput::new(cx, "Поиск треков, артистов или ссылка (SC / YT / Spotify)...", false)
                 .with_transparent_bg()
+                .on_change(move |q, _, cx| {
+                    let query = q.to_owned();
+                    let _ = weak_for_search_change
+                        .update(cx, |app, cx| app.update_search_query(query, cx));
+                })
                 .on_submit(move |q, _, cx| {
                     let query = q.to_string();
                     let _ = weak_for_search
@@ -360,7 +393,14 @@ impl VasyanApp {
 
         let window_active_sub = cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
+                this.popular_timer = None;
                 this.finish_active_drags(cx);
+            } else if this.logged_in {
+                this.refresh_popular(cx);
+                this.refresh_library(false, cx);
+                if this.page == Page::Library && this.library_tab == LibraryTab::History {
+                    this.load_history(false, cx);
+                }
             }
             cx.notify();
         });
@@ -368,7 +408,7 @@ impl VasyanApp {
         let initial_nonzero_vol = if initial_vol > 0.02 { initial_vol } else { 0.5 };
 
         let mut app = Self {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             updates: updates::Updates::new(&settings),
             api,
             audio,
@@ -394,6 +434,7 @@ impl VasyanApp {
             settings_writer: auth::settings_writer(),
             account_generation: 0,
             search_generation: 0,
+            search_task: None,
             wave_exploration: settings.wave_exploration.clamp(0.0, 1.0),
             wave_error: None,
             wave_generation: 0,
@@ -403,12 +444,17 @@ impl VasyanApp {
             wave_refilling: false,
             wave_ended_at: None,
             home_loading: false,
+            popular_loading: false,
+            popular_timer: None,
             home_error: None,
             popular: Vec::new(),
             mixes: Vec::new(),
             search_loading: false,
             search_direct: false,
             search_error: None,
+            recent_queries: initial_user_id.as_deref().map(storage::load_searches).unwrap_or_default(),
+            search_owner: initial_user_id,
+            show_queries: true,
             search_results: Vec::new(),
             search_artists: Vec::new(),
             search_albums: Vec::new(),
@@ -419,6 +465,15 @@ impl VasyanApp {
             album_cache: HashMap::new(),
             resolved_artist_ids: HashMap::new(),
             library_loading: false,
+            last_library_sync: None,
+            library_issue: None,
+            pending_likes: HashSet::new(),
+            likes_revision: 0,
+            lists_revision: 0,
+            history_tracks: Vec::new(),
+            history_cursor: None,
+            history_loading: false,
+            history_error: false,
             liked_tracks: Vec::new(),
             liked_ids: HashSet::new(),
             playlists: Vec::new(),
@@ -478,6 +533,9 @@ impl VasyanApp {
             playlist_tracks_scroll: SmoothScroll::new(),
             queue_scroll: SmoothScroll::new(),
             settings_scroll: SmoothScroll::new(),
+            opaque_background,
+            system_opaque,
+            window_alpha: Spring1D::critically_damped(alpha, 0.22),
             reduced_motion: window.prefers_reduced_motion() || motion::system_reduced_motion(),
             ticker_wake: Arc::new(tokio::sync::Notify::new()),
             queue_spring: Spring1D::critically_damped(0.0, 0.26),
@@ -530,6 +588,8 @@ impl VasyanApp {
             lan_remote_states: HashMap::new(),
             lan_is_local_slave: false,
             lan_last_local_claim_at: None,
+            lan_incoming: None,
+            lan_outgoing: None,
             lan_pending_seek: None,
             lan_last_sent_sig: None,
             lan_last_sent_pos_ms: 0,
@@ -587,7 +647,7 @@ impl VasyanApp {
     }
 
     fn has_active_animations(&self) -> bool {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if self.updates.spring.is_active() {
             return true;
         }
@@ -596,6 +656,7 @@ impl VasyanApp {
             + (self.accent_rgb[2] - self.target_accent_rgb[2]).abs();
         d_acc > 0.002
             || self.marquee_active.get()
+            || self.window_alpha.is_active()
             || self.queue_spring.is_active()
             || self.context_menu_spring.is_active()
             || self.view_fade_spring.is_active()
@@ -673,8 +734,9 @@ impl VasyanApp {
             }
         }
 
+        self.window_alpha.step(dt, self.reduced_motion);
         // Critically damped overlay springs
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if self.updates.spring.is_active() {
             self.updates.spring.step(dt, self.reduced_motion);
         }
@@ -771,6 +833,8 @@ impl VasyanApp {
                         if app.audio.take_finished() {
                             app.on_track_finished(cx);
                             changed = true;
+                        } else if changed {
+                            app.try_transition(cx);
                         }
                         app.push_lan_state(false);
                     }
@@ -939,9 +1003,9 @@ impl Render for VasyanApp {
             }
         }
 
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let update_panel = crate::views::updates::panel(self, window, cx);
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         let update_panel: Option<AnyElement> = None;
         if !self.logged_in {
             let login = login::render(self, window, cx);
@@ -1080,8 +1144,8 @@ impl Render for VasyanApp {
             .relative()
             .bg(linear_gradient(
                 145.0,
-                linear_color_stop(backdrop.opacity(theme::WINDOW_ALPHA), 0.0),
-                linear_color_stop(theme::base_bg().opacity(theme::WINDOW_ALPHA), grad_stop),
+                linear_color_stop(backdrop.opacity(self.window_alpha.value), 0.0),
+                linear_color_stop(theme::base_bg().opacity(self.window_alpha.value), grad_stop),
             ))
             .font_family(FONT_FAMILY)
             // Soft blurred ambient cover layer behind entire workspace

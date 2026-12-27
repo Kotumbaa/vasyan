@@ -29,3 +29,19 @@ where
     });
     rx.await.expect("tokio task cancelled")
 }
+
+/// Stop the network request when its search task is replaced or dropped.
+pub async fn run_search_request<F, T>(future: F) -> T
+where
+    F: Future<Output = T> + Send + 'static,
+    T: Send + 'static,
+{
+    let (mut sender, receiver) = tokio::sync::oneshot::channel();
+    tokio_runtime().spawn(async move {
+        tokio::select! {
+            result = future => { let _ = sender.send(result); }
+            _ = sender.closed() => {}
+        }
+    });
+    receiver.await.expect("search request task ended without a result")
+}

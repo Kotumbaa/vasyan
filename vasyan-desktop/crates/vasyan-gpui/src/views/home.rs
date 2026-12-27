@@ -279,7 +279,7 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                     .render(),
             ),
         )
-        .when(app.home_loading && app.popular.is_empty(), |el| {
+        .when(app.popular_loading && app.popular.is_empty(), |el| {
             el.child(div().flex().w_full().gap_4()
                 .children((0..if two_col_tracks { 2 } else { 1 }).map(|_| {
                     div().flex_1().min_w_0().child(components::loading_tracks(6, None))

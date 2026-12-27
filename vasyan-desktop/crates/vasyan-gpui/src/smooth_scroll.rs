@@ -31,6 +31,12 @@ impl SmoothScroll {
     }
 
     pub fn on_wheel(&mut self, event: &ScrollWheelEvent, reduced_motion: bool) {
+        if let ScrollDelta::Pixels(p) = event.delta {
+            // Horizontal swipes must not interrupt lyric follow or move vertical lists.
+            if f32::from(p.y).abs() < 0.01 || f32::from(p.x).abs() > f32::from(p.y).abs() {
+                return;
+            }
+        }
         self.last_user_scroll = Some(Instant::now());
         let max_y = f32::from(self.handle.max_offset().height).max(0.0);
 

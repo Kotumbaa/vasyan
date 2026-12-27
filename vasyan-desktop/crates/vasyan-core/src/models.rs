@@ -36,7 +36,7 @@ pub struct Cover {
     pub fallback_url: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackArtist {
     #[serde(default)]
@@ -121,6 +121,7 @@ pub struct LikedTrackEntry {
 pub struct LikedTracksPage {
     #[serde(default)]
     pub items: Vec<LikedTrackEntry>,
+    pub next_cursor: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

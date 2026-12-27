@@ -96,7 +96,11 @@ fn render_loaded_artist(
     let bio_hk = motion::hover_key("artist-bio-btn");
     let bio_h = app.hover_val(bio_hk);
 
+    let soundcloud = artist.id.starts_with("sc:user:");
     let mut meta_parts: Vec<String> = Vec::new();
+    if soundcloud {
+        meta_parts.push("SoundCloud".into());
+    }
     if let Some(listeners) = &artist.monthly_listeners {
         if !listeners.trim().is_empty() {
             meta_parts.push(listeners.trim().to_string());
@@ -282,7 +286,7 @@ fn render_loaded_artist(
                 .flex_col()
                 .gap_3()
                 .child(
-                    SectionHeader::new("Популярные треки")
+                    SectionHeader::new(if soundcloud { "Треки SoundCloud" } else { "Популярные треки" })
                         .size(HeaderSize::Lg)
                         .right_opt((artist.tracks.len() > 5).then(|| {
                             GlassButton::new(
@@ -309,7 +313,7 @@ fn render_loaded_artist(
                         div()
                             .text_sm()
                             .text_color(theme::text_muted())
-                            .child("Популярные треки не найдены"),
+                            .child(if soundcloud { "Нет доступных треков SoundCloud" } else { "Популярные треки не найдены" }),
                     )
                 })
                 .child(

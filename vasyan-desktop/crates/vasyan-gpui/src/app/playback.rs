@@ -96,16 +96,39 @@ impl VasyanApp {
     }
 
 
+    pub(super) fn try_transition(&mut self, cx: &mut Context<Self>) {
+        if !self.smooth_transition || self.dragging_seek || self.duration_ms < 10000 || !self.audio.fully_queued()
+            || self.repeat_mode == super::RepeatMode::One { return; }
+        let remaining = self.duration_ms.saturating_sub(self.position_ms);
+        if !(400..=1600).contains(&remaining) { return; }
+        let Some(i) = self.current_index else { return };
+        let next = if i + 1 < self.queue.len() { i + 1 }
+            else if self.repeat_mode == super::RepeatMode::All && i > 0 { 0 }
+            else { return };
+        let Some(track) = self.queue.get(next) else { return };
+        if let Some(ActiveStreamSource::ProgressiveLive { buffer, .. }) = &self.active_stream {
+            if !buffer.is_finished() { return; }
+        }
+        if !storage::has_cached_audio(&track.id) && !playback::has_prepared_stream(&track.id) { return; }
+        self.start_index(next, Some(remaining as u16), cx);
+    }
+
     pub fn play_index(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.start_index(index, None, cx);
+    }
+
+    fn start_index(&mut self, index: usize, overlap: Option<u16>, cx: &mut Context<Self>) {
         let Some(track) = self.queue.get(index).cloned() else {
             return;
         };
         if matches!(self.context_menu, Some(super::ContextMenu::Lyrics { .. })) {
             self.context_menu = None;
         }
-        self.finish_listening(false, false);
+        self.finish_listening(overlap.is_some(), false);
         self.current_index = Some(index);
         self.claim_local_slave();
+        self.lan_incoming = None;
+        self.lan_outgoing = None;
         self.lan_pending_seek = None;
         self.set_playback_state(false, true);
         self.position_ms = 0;
@@ -113,7 +136,7 @@ impl VasyanApp {
         self.dragging_seek = false;
         self.duration_ms = track.duration_ms;
         if let Some(ActiveStreamSource::ProgressiveLive { buffer, .. }) = self.active_stream.take() {
-            buffer.cancel();
+            if overlap.is_none() { buffer.cancel(); }
         }
         self.stream_source_label.clear();
         self.lyrics_request_gen = self.lyrics_request_gen.wrapping_add(1);
@@ -142,9 +165,11 @@ impl VasyanApp {
         let preferred_platform = self.preferred_platform.clone();
         let cache_max_mb = self.cache_max_mb;
         let known_loudness = self.loudness_map.get(&track.id).copied();
-        let fade_in_ms = if self.smooth_transition { 120 } else { 0 };
+        let fade_in_ms = overlap.unwrap_or(if self.smooth_transition { 120 } else { 0 });
 
         cx.spawn(async move |this, cx| {
+            let (correction, levels) = tokio::sync::oneshot::channel();
+            let id = track.id.clone();
             let outcome = runtime::run_tokio(playback::resolve_and_play_track(
                 api,
                 engine,
@@ -155,6 +180,7 @@ impl VasyanApp {
                 cache_max_mb,
                 known_loudness,
                 fade_in_ms,
+                correction,
             ))
             .await;
 
@@ -197,6 +223,7 @@ impl VasyanApp {
                             format!("Playback error for {}: {e}", outcome.track_id),
                         );
                         app.audio.stop();
+                        app.lan_incoming = None;
                         app.stream_source_label = "Недоступно".to_string();
                         app.set_playback_state(false, false);
                         app.push_lan_state(true);
@@ -204,6 +231,25 @@ impl VasyanApp {
                 }
                 cx.notify();
             });
+
+            // A live download can finish after the next song has already started.
+            let Ok((db, target)) = levels.await else { return };
+            let Ok(start) = this.update(cx, |app, _| {
+                app.loudness_map.insert(id, db);
+                let map = app.loudness_map.clone();
+                runtime::tokio_runtime().spawn_blocking(move || storage::save_loudness_map(&map));
+                app.current_norm_gain
+            }) else { return };
+            for step in 1..=30 {
+                let active = this.update(cx, |app, _| {
+                    if app.audio.current_epoch() != epoch { return false; }
+                    app.current_norm_gain = start * (target / start).powf(step as f32 / 30.);
+                    app.audio.set_volume(effective_audio_volume(app.volume, app.current_norm_gain));
+                    true
+                }).unwrap_or(false);
+                if !active { break; }
+                gpui::Timer::after(std::time::Duration::from_millis(30)).await;
+            }
         })
         .detach();
     }
@@ -401,6 +447,11 @@ impl VasyanApp {
                             app.stream_source_label = new_label;
                         }
                         if let Err(ref err) = res {
+                            // Do not confirm a transfer if the requested position failed.
+                            if app.lan_incoming.take().is_some() {
+                                app.pause_at_current_position();
+                                app.set_playback_state(false, false);
+                            }
                             logger::log(
                                 "seek",
                                 format!("Seek to {clamped_ms}ms failed: {err}"),
@@ -418,6 +469,7 @@ impl VasyanApp {
                             }
                         }
                         app.set_playback_state(playing, false);
+                        app.push_lan_state(true);
                         app.recenter_lyrics();
                         cx.notify();
                     }

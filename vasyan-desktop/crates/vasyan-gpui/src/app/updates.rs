@@ -55,7 +55,12 @@ impl Updates {
                 }
                 Status::Available(update)
             }
-            Ok(None) => Status::Current,
+            Ok(None) => {
+                if manual {
+                    self.spring.set_target(1.0, false);
+                }
+                Status::Current
+            }
             Err(error) => {
                 if manual {
                     self.spring.set_target(1.0, false);
@@ -91,7 +96,7 @@ impl VasyanApp {
         self.updates.generation = self.updates.generation.wrapping_add(1);
         let generation = self.updates.generation;
         self.updates.status = Status::Checking;
-        self.updates.spring.snap(0.0);
+        self.updates.spring.set_target(if manual { 1.0 } else { 0.0 }, self.reduced_motion);
         cx.notify();
         let http = self.api.http().clone();
         cx.spawn(async move |this, cx| {

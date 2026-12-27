@@ -3,7 +3,7 @@ use crate::runtime;
 use crate::smooth_scroll::SmoothScroll;
 use std::sync::Arc;
 use gpui::Context;
-use vasyan_core::models::{AlbumDetails, Track, TrackArtist};
+use vasyan_core::models::{AlbumDetails, ArtistDetails, Track, TrackArtist};
 
 impl VasyanApp {    fn collapse_now_playing_for_detail(&mut self) {
         if self.now_playing_open {
@@ -65,6 +65,7 @@ impl VasyanApp {    fn collapse_now_playing_for_detail(&mut self) {
         }
 
         let target_id = artist_id.clone();
+        let fallback_name = title_hint.clone();
         self.detail_stack.push(DetailPageEntry {
             scroll: self.detail_scroll.clone(),
             kind: DetailKind::Artist,
@@ -84,10 +85,44 @@ impl VasyanApp {    fn collapse_now_playing_for_detail(&mut self) {
         let api = self.api.clone();
         cx.spawn(async move |this, cx| {
             let fetch_id = target_id.clone();
-            let res = runtime::run_tokio(async move { api.get_artist(&fetch_id).await }).await.map(Arc::new);
+            let (result, fallback) = runtime::run_tokio(async move {
+                match api.get_artist(&fetch_id).await {
+                    Err(_) if fetch_id.starts_with("sc:user:") => {
+                        let tracks = api.soundcloud_artist_tracks(&fetch_id, &fallback_name)
+                            .await.unwrap_or_default();
+                        (Ok(ArtistDetails {
+                            id: fetch_id, name: fallback_name, tracks,
+                            bio: None, cover: None, monthly_listeners: None, followers: None,
+                            verified: false, genius_image_url: None, genius_aka: None,
+                            albums: vec![], singles: vec![],
+                        }), true)
+                    }
+                    other => (other, false),
+                }
+            }).await;
             let _ = this.update(cx, |app, cx| {
-                if let Ok(ref details) = res {
-                    app.artist_cache.insert(target_id.clone(), details.clone());
+                let res = result.map(|mut details| {
+                    if fallback {
+                        let mut seen: std::collections::HashSet<_> =
+                            details.tracks.iter().map(|t| t.id.clone()).collect();
+                        for track in app.search_results.iter().chain(&app.liked_tracks)
+                            .chain(&app.playlist_tracks).chain(&app.queue).chain(&app.popular)
+                        {
+                            if track.id.starts_with("sc:") && track.artists.iter()
+                                .any(|a| a.id.as_deref() == Some(target_id.as_str()))
+                                && seen.insert(track.id.clone())
+                            {
+                                details.tracks.push(track.clone());
+                            }
+                        }
+                        details.cover = details.tracks.iter().find_map(|t| t.cover.clone());
+                    }
+                    Arc::new(details)
+                });
+                if !fallback {
+                    if let Ok(ref details) = res {
+                        app.artist_cache.insert(target_id.clone(), details.clone());
+                    }
                 }
                 for entry in &mut app.detail_stack {
                     if entry.kind == DetailKind::Artist && entry.id == target_id {
@@ -225,12 +260,6 @@ impl VasyanApp {    fn collapse_now_playing_for_detail(&mut self) {
             }
         })
         .detach();
-    }
-
-    pub fn open_artist_for_track(&mut self, track: Track, cx: &mut Context<Self>) {
-        if let Some(first) = track.artists.into_iter().next() {
-            self.open_artist_for_ref(first.id, first.name, cx);
-        }
     }
 
     pub fn open_album_for_track(&mut self, track: Track, cx: &mut Context<Self>) {

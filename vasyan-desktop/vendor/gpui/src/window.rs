@@ -1752,6 +1752,11 @@ impl Window {
         self.platform_window.set_floating(floating)
     }
 
+    /// Whether the system requests opaque backgrounds.
+    pub fn prefers_reduced_transparency(&self) -> bool {
+        self.platform_window.prefers_reduced_transparency()
+    }
+
     /// Whether AppKit requests reduced motion for this user.
     pub fn prefers_reduced_motion(&self) -> bool {
         self.platform_window.prefers_reduced_motion()

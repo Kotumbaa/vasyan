@@ -39,6 +39,14 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                         .gap_2p5()
                         .child(icons::icon(icons::SEARCH, 16.0, theme::text_muted()))
                         .child(div().flex_1().child(app.search_input.clone()))
+                        .when(!app.recent_queries.is_empty(), |row| row.child(
+                            GlassButton::new("history-toggle", if app.show_queries { "Скрыть" } else { "История" })
+                                .render(app, cx, cx.listener(|this, _, _, cx| {
+                                    this.show_queries = !this.show_queries;
+                                    this.search_scroll.reset();
+                                    cx.notify();
+                                }))
+                        ))
                         .child(
                             GlassButton::new("search-submit-btn", "Найти")
                                 .variant(ButtonVariant::Selected)
@@ -67,6 +75,29 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap_1()
+                .when(app.show_queries && !app.recent_queries.is_empty(), |el| {
+                    el.child(div().flex().items_center().justify_between()
+                        .child("Недавние запросы")
+                        .child(GlassButton::new("history-clear", "Очистить всё")
+                            .render(app, cx, cx.listener(|this, _, _, cx| this.change_searches(None, false, cx)))))
+                    .children(app.recent_queries.iter().enumerate().map(|(i, query)| {
+                        let repeat = query.clone();
+                        let remove = query.clone();
+                        div().flex().items_center().gap_2().py_1()
+                            .child(div().id(("repeat-query", i)).flex_1().min_w_0().cursor_pointer()
+                                .text_sm().text_color(theme::text_secondary()).line_clamp(1)
+                                .hover(|style| style.text_color(theme::text_primary()))
+                                .child(query.clone())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.search_input.update(cx, |input, cx| input.set_value(repeat.clone(), cx));
+                                    this.submit_search_query(repeat.clone(), cx);
+                                })))
+                            .child(GlassButton::new(format!("remove-query-{i}"), "×")
+                                .render(app, cx, cx.listener(move |this, _, _, cx| {
+                                    this.change_searches(Some(&remove), false, cx);
+                                })))
+                    }))
+                })
                 .when_some(app.search_error.as_ref(), |el, err| {
                     el.child(AlertBanner::error(err.clone()))
                 })

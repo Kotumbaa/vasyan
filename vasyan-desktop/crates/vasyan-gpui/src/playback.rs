@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use tokio::task::AbortHandle;
 use vasyan_core::api::LinerApi;
 use vasyan_core::audio::{
-    effective_audio_volume, measure_bytes_loudness_db, normalization_gain, play_cached_bytes_fade,
+    cached_track_level, effective_audio_volume, normalization_gain, play_cached_bytes_fade,
     prefetch_progressive_bytes, prepare_and_play_fade_stream, ActiveStreamSource, AudioEngine,
 };
 use vasyan_core::logger;
@@ -27,6 +27,13 @@ pub struct PlayTrackOutcome {
     pub measured_loudness: Option<f32>,
     pub startup_ms: u64,
     pub result: Result<(), String>,
+}
+
+fn stream_label(source: &str) -> String {
+    match source {
+        "soundcloud" => "SC",
+        _ => "YT",
+    }.to_owned()
 }
 
 static PREFETCH_GEN: AtomicU64 = AtomicU64::new(0);
@@ -63,7 +70,13 @@ pub fn pre_resolve_track(api: LinerApi, track: Track, preferred_platform: String
     crate::runtime::tokio_runtime().spawn(async move {
         let already_cached = tokio::task::spawn_blocking({
             let id = track_id.clone();
-            move || storage::has_cached_audio(&id)
+            move || {
+                    if !storage::has_cached_audio(&id) { return false; }
+                    if let Some(bytes) = storage::load_cached_audio(&id) {
+                        cached_track_level(&bytes, true);
+                    }
+                    true
+                }
         })
         .await
         .unwrap_or(false);
@@ -131,30 +144,20 @@ impl Drop for InflightGuard<'_> {
     }
 }
 
-fn spawn_background_loudness_report(
+async fn analyze_recording(
     api: LinerApi,
     track_id: String,
-    source: &ActiveStreamSource,
+    bytes: Arc<Vec<u8>>,
+    correction: tokio::sync::oneshot::Sender<(f32, f32)>,
+    previous: Option<f32>,
 ) {
-    let ActiveStreamSource::Progressive { bytes, .. } = source else {
-        return;
-    };
-    let loud_bytes = Arc::clone(bytes);
-    tokio::spawn(async move {
-        let measured = tokio::task::spawn_blocking(move || measure_bytes_loudness_db(loud_bytes))
-            .await
-            .ok()
-            .flatten();
-        if let Some(db) = measured {
-            let mut map = storage::load_loudness_map();
-            map.insert(track_id.clone(), db);
-            let _ = tokio::task::spawn_blocking(move || {
-                storage::save_loudness_map(&map);
-            })
-            .await;
-            api.report_track_loudness(&track_id, db).await;
+    let measured = tokio::task::spawn_blocking(move || cached_track_level(&bytes, true)).await;
+    if let Ok(Some(level)) = measured {
+        let _ = correction.send((level.db, level.gain()));
+        if previous.is_none_or(|db| (db - level.db).abs() > 0.1) {
+            api.report_track_loudness(&track_id, level.db).await;
         }
-    });
+    }
 }
 
 pub fn cancel_prefetches() {
@@ -197,7 +200,13 @@ pub fn schedule_prefetch_upcoming(
             let track_id = track.id.clone();
             let already_cached = tokio::task::spawn_blocking({
                 let id = track_id.clone();
-                move || storage::has_cached_audio(&id)
+                move || {
+                    if !storage::has_cached_audio(&id) { return false; }
+                    if let Some(bytes) = storage::load_cached_audio(&id) {
+                        cached_track_level(&bytes, true);
+                    }
+                    true
+                }
             })
             .await
             .unwrap_or(false);
@@ -230,6 +239,7 @@ pub fn schedule_prefetch_upcoming(
                             let save_id = track_id.clone();
                             let _ = tokio::task::spawn_blocking(move || {
                                 storage::save_cached_audio(&save_id, &bytes, cache_max_mb);
+                                cached_track_level(&bytes, true);
                             })
                             .await;
                             logger::log(
@@ -273,6 +283,7 @@ pub async fn resolve_and_play_track(
     cache_max_mb: u64,
     known_loudness: Option<f32>,
     fade_in_ms: u16,
+    correction: tokio::sync::oneshot::Sender<(f32, f32)>,
 ) -> PlayTrackOutcome {
     let t_total = Instant::now();
     let track_id = track.id.clone();
@@ -281,15 +292,19 @@ pub async fn resolve_and_play_track(
     let t_cache = Instant::now();
     let cached_opt = tokio::task::spawn_blocking({
         let id = track_id.clone();
-        move || storage::load_cached_audio(&id)
+        move || {
+            let bytes = storage::load_cached_audio(&id)?;
+            let level = cached_track_level(&bytes, true);
+            Some((bytes, level))
+        }
     })
     .await
     .ok()
     .flatten();
     let cache_ms = t_cache.elapsed().as_millis() as u64;
 
-    if let Some(cached_bytes) = cached_opt {
-        let norm_gain = normalization_gain(known_loudness);
+    if let Some((cached_bytes, level)) = cached_opt {
+        let norm_gain = level.map(|m| m.gain()).unwrap_or_else(|| normalization_gain(known_loudness));
         let effective_vol = effective_audio_volume(user_vol, norm_gain);
         let t_play = Instant::now();
         match play_cached_bytes_fade(
@@ -312,8 +327,9 @@ pub async fn resolve_and_play_track(
                         "Play {track_id} via CACHE: cache={cache_ms}ms play={play_ms}ms total={total_ms}ms"
                     ),
                 );
-                if known_loudness.is_none() {
-                    spawn_background_loudness_report(api.clone(), track_id.clone(), &src);
+                if let Some(m) = level.filter(|m| known_loudness.is_none_or(|db| (db - m.db).abs() > 0.1)) {
+                    let report_id = track_id.clone();
+                    tokio::spawn(async move { api.report_track_loudness(&report_id, m.db).await; });
                 }
                 return PlayTrackOutcome {
                     epoch,
@@ -322,7 +338,7 @@ pub async fn resolve_and_play_track(
                     norm_gain,
                     duration_ms: resolved_dur,
                     active_stream: Some(src),
-                    measured_loudness: None,
+                    measured_loudness: level.map(|m| m.db),
                     startup_ms: total_ms,
                     result: Ok(()),
                 };
@@ -358,11 +374,7 @@ pub async fn resolve_and_play_track(
     let mut retried_relay = false;
 
     loop {
-        let source_label = if current_stream.source == "soundcloud" {
-            "SC".to_string()
-        } else {
-            "YT".to_string()
-        };
+        let source_label = stream_label(&current_stream.source);
         let initial_loudness = current_stream.loudness_db.or(known_loudness);
         let norm_gain = normalization_gain(initial_loudness);
         let effective_vol = effective_audio_volume(user_vol, norm_gain);
@@ -399,44 +411,21 @@ pub async fn resolve_and_play_track(
                         storage::save_cached_audio(&save_id, &bytes, cache_max_mb);
                     });
                 }
-                let store_db = if let Some(done_rx) = live_done_rx {
-                    let save_id = track_id.clone();
-                    let api_clone = api.clone();
-                    let need_bg_loudness = initial_loudness.is_none();
+                let save_id = track_id.clone();
+                if let Some(done_rx) = live_done_rx {
                     tokio::spawn(async move {
                         if let Ok(full_bytes) = done_rx.await {
                             let cache_bytes = Arc::clone(&full_bytes);
                             let cid = save_id.clone();
-                            let _ = tokio::task::spawn_blocking(move || {
+                            tokio::task::spawn_blocking(move || {
                                 storage::save_cached_audio(&cid, &cache_bytes, cache_max_mb);
-                            })
-                            .await;
-                            if need_bg_loudness {
-                                let measured = tokio::task::spawn_blocking(move || {
-                                    measure_bytes_loudness_db(full_bytes)
-                                })
-                                .await
-                                .ok()
-                                .flatten();
-                                if let Some(db) = measured {
-                                    let mut map = storage::load_loudness_map();
-                                    map.insert(save_id.clone(), db);
-                                    let _ = tokio::task::spawn_blocking(move || {
-                                        storage::save_loudness_map(&map);
-                                    })
-                                    .await;
-                                    api_clone.report_track_loudness(&save_id, db).await;
-                                }
-                            }
+                            });
+                            analyze_recording(api, save_id, full_bytes, correction, known_loudness).await;
                         }
                     });
-                    resolved_loudness
-                } else if initial_loudness.is_some() {
-                    resolved_loudness
-                } else {
-                    spawn_background_loudness_report(api.clone(), track_id.clone(), &src);
-                    None
-                };
+                } else if let ActiveStreamSource::Progressive { bytes, .. } = &src {
+                    tokio::spawn(analyze_recording(api, save_id, bytes.clone(), correction, known_loudness));
+                }
                 return PlayTrackOutcome {
                     epoch,
                     track_id,
@@ -444,7 +433,7 @@ pub async fn resolve_and_play_track(
                     norm_gain,
                     duration_ms: resolved_dur,
                     active_stream: Some(src),
-                    measured_loudness: store_db,
+                    measured_loudness: resolved_loudness,
                     startup_ms: total_ms,
                     result: Ok(()),
                 };
@@ -458,48 +447,47 @@ pub async fn resolve_and_play_track(
                             "player",
                             format!("Stream {stream_source} failed ({e}), checking YouTube"),
                         );
-                        let fresh = if stream_source == "soundcloud" {
-                            retried_relay = true;
-                            tokio::time::timeout(
-                                Duration::from_secs(10),
-                                resolve_youtube_recording_with_probe(&api, &track, true, false),
-                            )
-                            .await
-                            .unwrap_or_else(|_| Err("Истекло время проверки YouTube".to_string()))
-                        } else if let Some(rejected_id) =
-                            recording_id.as_deref().filter(|_| e.starts_with(DURATION_MISMATCH))
-                        {
-                            resolve_alternate_youtube_recording_with_probe(
-                                &api,
-                                &track,
-                                true,
-                                false,
-                                rejected_id,
-                            )
-                            .await
-                        } else if stream_source == "youtube" && e.contains("403") {
-                            vasyan_core::innertube::invalidate_visitor_data();
-                            vasyan_core::innertube::deprioritize_preferred_profile();
-                            resolve_youtube_recording_with_probe(&api, &track, true, false).await
-                        } else {
-                            resolve_with_priority(&api, &track, &preferred_platform).await
-                        };
-                        if let Ok(fresh) = fresh {
+                        let fresh = tokio::time::timeout(Duration::from_secs(8), async {
+                            if stream_source == "soundcloud" {
+                                retried_relay = true;
+                                resolve_youtube_recording_with_probe(&api, &track, true, false).await
+                            } else if let Some(rejected_id) =
+                                recording_id.as_deref().filter(|_| e.starts_with(DURATION_MISMATCH))
+                            {
+                                resolve_alternate_youtube_recording_with_probe(
+                                    &api,
+                                    &track,
+                                    true,
+                                    false,
+                                    rejected_id,
+                                )
+                                .await
+                            } else if stream_source == "youtube" && e.contains("403") {
+                                vasyan_core::innertube::invalidate_visitor_data();
+                                vasyan_core::innertube::deprioritize_preferred_profile();
+                                resolve_youtube_recording_with_probe(&api, &track, true, false).await
+                            } else {
+                                resolve_with_priority(&api, &track, &preferred_platform).await
+                            }
+                        }).await;
+                        if let Ok(Ok(fresh)) = fresh {
+                            if fresh.source == "soundcloud" { retried_relay = true; }
                             current_stream = fresh;
                             continue;
                         }
                     }
-                    if !retried_relay && stream_source == "youtube" {
+                    if !retried_relay && stream_source != "soundcloud" {
                         retried_relay = true;
                         logger::log(
                             "player",
-                            format!("YouTube stream failed ({e}), falling back to relay"),
+                            format!("{stream_source} stream failed ({e}), falling back to relay"),
                         );
-                        if let Ok(relay_stream) = api.resolve_stream(&track).await {
+                        if let Ok(Ok(relay_stream)) = tokio::time::timeout(Duration::from_secs(8), api.resolve_stream(&track)).await {
                             current_stream = relay_stream;
                             continue;
                         }
                     }
+
                 }
                 return PlayTrackOutcome {
                     epoch,
@@ -515,6 +503,10 @@ pub async fn resolve_and_play_track(
             }
         }
     }
+}
+
+pub fn has_prepared_stream(id: &str) -> bool {
+    shared_stream_resolver().get_cached(id).is_some()
 }
 
 fn shared_stream_resolver() -> &'static vasyan_core::stream_resolver::StreamResolver {
@@ -541,11 +533,7 @@ pub async fn recover_and_seek(
     if engine.current_epoch() != epoch {
         return Err("Прервано переключением трека".to_string());
     }
-    let source_label = if stream.source == "soundcloud" {
-        "SC".to_string()
-    } else {
-        "YT".to_string()
-    };
+    let source_label = stream_label(&stream.source);
     if stream.is_hls {
         let (src, _, _, _) = prepare_and_play_fade_stream(
             api.http().clone(),
@@ -607,5 +595,7 @@ async fn resolve_with_priority(
 
     let resolver = shared_stream_resolver();
     let priority = PlatformPriority::from_str_opt(true, preferred_platform);
-    resolver.resolve_for_playback(api, track, priority).await
+    tokio::time::timeout(Duration::from_secs(12), resolver.resolve_for_playback(api, track, priority))
+        .await
+        .map_err(|_| "Истекло время поиска аудио".to_string())?
 }

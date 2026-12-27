@@ -8,6 +8,13 @@ use vasyan_core::lan_connect::{
 };
 use vasyan_core::models::Track;
 
+pub(super) struct PendingHandoff {
+    id: String,
+    peer: String,
+    track: String,
+    sent: Instant,
+}
+
 impl VasyanApp {
     pub(super) fn claim_local_slave(&mut self) {
         self.lan_is_local_slave = true;
@@ -47,6 +54,10 @@ impl VasyanApp {
         self.lan_last_sent_at = Instant::now();
 
         let payload = LanPlaybackStatePayload {
+            // Ordinary state includes buffering. Only acknowledge after startup and seek.
+            handoff_id: if self.is_playing && !self.is_buffering && self.lan_pending_seek.is_none() {
+                self.lan_incoming.take()
+            } else { None },
             is_playing,
             position_ms: pos_ms,
             duration_ms,
@@ -82,6 +93,19 @@ impl VasyanApp {
                         cx.notify();
                     }
                     LanConnectEvent::RemoteState(remote) => {
+                        let confirmed = app.lan_outgoing.as_ref().is_some_and(|pending| {
+                            pending.sent.elapsed() < Duration::from_secs(30)
+                                && pending.peer == remote.device_id && remote.is_playing
+                                && remote.handoff_id.as_ref() == Some(&pending.id)
+                                && remote.track.as_ref().is_some_and(|t| t.id == pending.track)
+                                && app.current_track().is_some_and(|t| t.id == pending.track)
+                        });
+                        if confirmed {
+                            app.lan_outgoing = None;
+                            app.lan_is_local_slave = false;
+                            app.pause_at_current_position();
+                            app.set_playback_state(false, false);
+                        }
                         let local_active = app.is_playing || app.is_buffering;
                         let grace_elapsed = app
                             .lan_last_local_claim_at
@@ -96,6 +120,9 @@ impl VasyanApp {
                         cx.notify();
                     }
                     LanConnectEvent::RemoteStateCleared { device_id } => {
+                        if app.lan_outgoing.as_ref().is_some_and(|h| h.peer == device_id) {
+                            app.lan_outgoing = None;
+                        }
                         app.lan_remote_states.remove(&device_id);
                         cx.notify();
                     }
@@ -150,6 +177,7 @@ impl VasyanApp {
             LanCommandAction::Play => {
                 if let Some(track) = cmd.track {
                     self.play_lan_track(track, cmd.position_ms, cmd.queue, cmd.start_index, cx);
+                    self.lan_incoming = cmd.handoff_id;
                 } else {
                     self.claim_local_slave();
                     if !self.is_playing && self.current_track().is_some() {
@@ -182,9 +210,45 @@ impl VasyanApp {
                     return;
                 }
             }
+            LanCommandAction::RequestHandoff => {
+                let Some(i) = self.current_index else { return };
+                let Some(song) = self.queue.get(i) else { return };
+                if song.id.starts_with("file:") { return; }
+                let playable = |t: &&Track| !t.id.starts_with("file:");
+                let before = self.queue[..i].iter().filter(playable).count();
+                let tracks: Vec<_> = self.queue.iter().filter(playable).collect();
+                let offset = before.min(tracks.len().saturating_sub(500));
+                let queue = tracks.into_iter().skip(offset).take(500).map(LanTrackPayload::from).collect();
+                let wait = self.is_playing && self.lan_remote_states.get(&cmd.from_device_id)
+                    .is_some_and(|p| p.supports_handoff_ack);
+                let handoff_id = wait.then(|| format!("{}-{}", now_millis(), self.audio.current_epoch()));
+                let pending = handoff_id.as_ref().map(|id| PendingHandoff {
+                    id: id.clone(), peer: cmd.from_device_id.clone(), track: song.id.clone(), sent: Instant::now(),
+                });
+                self.lan.send_command(LanCommandPayload {
+                    action: LanCommandAction::Handoff,
+                    position_ms: Some(self.position_ms),
+                    volume: None,
+                    track: Some(LanTrackPayload::from(song)),
+                    queue: Some(queue),
+                    start_index: Some(before - offset),
+                    handoff_id,
+                    shuffle: None,
+                    target_device_id: Some(cmd.from_device_id),
+                });
+                self.lan_outgoing = pending;
+                if wait { return; }
+                self.lan_is_local_slave = false;
+                self.lan_pending_seek = None;
+                if self.is_playing || self.is_buffering {
+                    self.pause_at_current_position();
+                    self.set_playback_state(false, false);
+                }
+            }
             LanCommandAction::Handoff => {
                 if let Some(track) = cmd.track {
                     self.play_lan_track(track, cmd.position_ms, cmd.queue, cmd.start_index, cx);
+                    self.lan_incoming = cmd.handoff_id;
                 } else {
                     self.lan_is_local_slave = false;
                     self.lan_pending_seek = None;
@@ -236,6 +300,7 @@ impl VasyanApp {
     pub fn send_lan_command(&self, action: LanCommandAction, target_device_id: String) {
         self.lan.send_command(LanCommandPayload {
             action,
+            handoff_id: None,
             position_ms: None,
             volume: None,
             track: None,
@@ -247,6 +312,10 @@ impl VasyanApp {
     }
 
     pub fn handoff_lan_to_desktop(&mut self, remote: LanRemoteState, cx: &mut Context<Self>) {
+        if remote.supports_queue_handoff {
+            self.send_lan_command(LanCommandAction::RequestHandoff, remote.device_id);
+            return;
+        }
         self.claim_local_slave();
         let target_id = remote.device_id.clone();
         if let Some(entry) = self.lan_remote_states.get_mut(&target_id) {
@@ -255,6 +324,7 @@ impl VasyanApp {
         }
         self.lan.send_command(LanCommandPayload {
             action: LanCommandAction::Handoff,
+            handoff_id: None,
             position_ms: None,
             volume: None,
             track: None,

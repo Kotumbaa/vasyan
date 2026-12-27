@@ -1,7 +1,8 @@
 name: Vasyan macOS
 on:
   push:
-    branches: [codex/macos-rust]
+    branches: [main, codex/macos-rust, codex/mac-native-updates]
+    tags: ['macos-v*']
     paths: ['vasyan-desktop/**', '.github/workflows/macos.yml']
   pull_request:
     branches: [main]
@@ -47,11 +48,47 @@ jobs:
           key: mac-arm64-v1-${{ hashFiles('vasyan-desktop/**/Cargo.toml', '.github/workflows/macos.yml') }}
       - name: Test core and GPUI
         run: cargo test --release -p vasyan-core -p vasyan-gpui
+      - name: Verify release tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/vasyan-gpui/Cargo.toml)
+          test "$GITHUB_REF_NAME" = "macos-v$version"
       - name: Build, sign and verify application
         run: bash scripts/package-macos.sh
+      - name: Verify the updater can read and stage this exact package
+        run: |
+          export VASYAN_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/vasyan-gpui/Cargo.toml)
+          export VASYAN_PACKAGE="$PWD/dist/Vasyan-$VASYAN_VERSION-macos-arm64.zip"
+          cargo test --release -p vasyan-core packaged_application -- --ignored
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: vasyan-macos-arm64
           path: vasyan-desktop/dist/
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    needs: apple-silicon
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/macos-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Publish the tested Apple Silicon archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --name vasyan-macos-arm64
+          version=${GITHUB_REF_NAME#macos-v}
+          zip="Vasyan-$version-macos-arm64.zip"
+          sha256sum --check "$zip.sha256"
+          flags=()
+          if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then exit 0; fi
+          gh release create "$GITHUB_REF_NAME" "$zip" "$zip.sha256" --verify-tag \
+            --title "vasyan $version · macOS Apple Silicon" --latest=false \
+            --notes "Для Mac с Apple Silicon. Локальная подпись ad hoc, без нотариализации Apple." \
+            --generate-notes "${flags[@]}"

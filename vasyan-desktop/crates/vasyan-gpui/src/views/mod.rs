@@ -23,5 +23,5 @@ pub mod sidebar;
 pub mod slider;
 pub mod surface;
 pub mod titlebar;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod updates;
