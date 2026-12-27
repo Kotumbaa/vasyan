@@ -38,6 +38,19 @@ private final class StreamStub: URLProtocol {
 
 @main struct AudioTests {
     @MainActor static func main() async throws {
+        var attempt = StartupMeasurement(started: 10, next: true)
+        attempt.resolved = 10.1
+        attempt.retry()
+        precondition(attempt.resolved == nil)
+        attempt.resolved = 10.4
+        attempt.path = .network
+        precondition(attempt.report(.started, at: 10.8) ==
+            "status=started path=network next=true retries=1 resolve_ms=400 total_ms=800")
+        for flags in 0..<16 {
+            let target = StartupMeasurement.bufferSeconds(local: flags & 1 != 0,
+                constrained: flags & 2 != 0, expensive: flags & 4 != 0, hls: flags & 8 != 0)
+            precondition(target == (flags == 0 ? 2 : 0))
+        }
         for width: CGFloat in [242,315,352] {
             for i in 0..<10 {
                 precondition(BandScale.index(width * (CGFloat(i) + 0.5) / 10, width: width) == i)

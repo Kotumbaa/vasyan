@@ -122,6 +122,7 @@ impl VasyanApp {
     }
 
     fn start_index(&mut self, index: usize, overlap: Option<u16>, cx: &mut Context<Self>) {
+        let requested = std::time::Instant::now();
         let Some(track) = self.queue.get(index).cloned() else {
             return;
         };
@@ -162,6 +163,8 @@ impl VasyanApp {
         cx.notify();
 
         let epoch = self.audio.next_track_epoch();
+        let sample = self.audio.observe_start(epoch);
+        let transition = overlap.is_some();
         playback::cancel_prefetches();
         let api = self.api.clone();
         let engine = self.audio.clone();
@@ -172,6 +175,7 @@ impl VasyanApp {
         let fade_in_ms = overlap.unwrap_or(if self.smooth_transition { 120 } else { 0 });
 
         cx.spawn(async move |this, cx| {
+            let audio = engine.clone();
             let (correction, levels) = tokio::sync::oneshot::channel();
             let id = track.id.clone();
             let outcome = runtime::run_tokio(playback::resolve_and_play_track(
@@ -187,6 +191,30 @@ impl VasyanApp {
                 correction,
             ))
             .await;
+
+            let ready_ms = requested.elapsed().as_millis();
+            let success = outcome.result.is_ok();
+            let source = outcome.source_label.clone();
+            let path = outcome.startup_path;
+            let resolve_ms = outcome.resolve_ms;
+            {
+                runtime::tokio_runtime().spawn(async move {
+                    let (status, total) = if audio.current_epoch() != epoch {
+                        ("cancelled", ready_ms)
+                    } else if !success {
+                        ("failed", ready_ms)
+                    } else {
+                        match tokio::time::timeout(std::time::Duration::from_secs(12), sample).await {
+                            Ok(Ok(at)) => ("started", at.duration_since(requested).as_millis()),
+                            _ if audio.current_epoch() != epoch => ("cancelled", requested.elapsed().as_millis()),
+                            _ => ("unconfirmed", requested.elapsed().as_millis()),
+                        }
+                    };
+                    logger::log("startup", format!(
+                        "epoch={epoch} status={status} source={source} path={path} overlap={transition} resolve_ms={resolve_ms} ready_ms={ready_ms} total_ms={total}"
+                    ));
+                });
+            }
 
             let _ = this.update(cx, |app, cx| {
                 if app.audio.current_epoch() != outcome.epoch {

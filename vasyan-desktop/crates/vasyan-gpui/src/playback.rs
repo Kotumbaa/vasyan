@@ -26,6 +26,8 @@ pub struct PlayTrackOutcome {
     pub active_stream: Option<ActiveStreamSource>,
     pub measured_loudness: Option<f32>,
     pub startup_ms: u64,
+    pub startup_path: &'static str,
+    pub resolve_ms: u64,
     pub result: Result<(), String>,
 }
 
@@ -293,6 +295,8 @@ pub async fn resolve_and_play_track(
                     duration_ms: resolved_dur,
                     active_stream: Some(src),
                     measured_loudness: level.map(|m| m.db),
+                    startup_path: "local",
+                    resolve_ms: 0,
                     startup_ms: total_ms,
                     result: Ok(()),
                 };
@@ -305,6 +309,7 @@ pub async fn resolve_and_play_track(
 
     let t_resolve = Instant::now();
     let had_cached_url = shared_stream_resolver().get_cached(&track.id).is_some();
+    let startup_path = if had_cached_url { "preparedURL" } else { "network" };
     let resolved = match resolve_with_priority(&api, &track, &preferred_platform).await {
         Ok(s) => s,
         Err(e) => {
@@ -316,6 +321,8 @@ pub async fn resolve_and_play_track(
                 duration_ms: track_dur,
                 active_stream: None,
                 measured_loudness: None,
+                startup_path,
+                resolve_ms: t_resolve.elapsed().as_millis() as u64,
                 startup_ms: t_total.elapsed().as_millis() as u64,
                 result: Err(e),
             };
@@ -388,6 +395,8 @@ pub async fn resolve_and_play_track(
                     duration_ms: resolved_dur,
                     active_stream: Some(src),
                     measured_loudness: resolved_loudness,
+                    startup_path,
+                    resolve_ms,
                     startup_ms: total_ms,
                     result: Ok(()),
                 };
@@ -451,6 +460,8 @@ pub async fn resolve_and_play_track(
                     duration_ms: track_dur,
                     active_stream: None,
                     measured_loudness: None,
+                    startup_path,
+                    resolve_ms,
                     startup_ms: t_total.elapsed().as_millis() as u64,
                     result: Err(e),
                 };

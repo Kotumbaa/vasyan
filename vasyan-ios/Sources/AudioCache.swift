@@ -627,3 +627,42 @@ struct AudioCache {
         }
     }
 }
+
+// Monotonic, one measurement per selection, including any source retries.
+struct StartupMeasurement {
+    enum Status: String { case started, failed, cancelled }
+    enum Path: String { case pending, local, preparedURL, network }
+    let started: TimeInterval
+    let next: Bool
+    var path: Path = .pending
+    var retries = 0
+    var resolved: TimeInterval?
+
+    mutating func retry() {
+        retries += 1
+        path = .pending
+        resolved = nil
+    }
+
+    func report(_ status: Status, at end: TimeInterval) -> String {
+        let total = Int(((end - started) * 1000).rounded())
+        let ready = resolved.map { Int((($0 - started) * 1000).rounded()) } ?? -1
+        return "status=\(status.rawValue) path=\(path.rawValue) next=\(next) retries=\(retries) resolve_ms=\(ready) total_ms=\(total)"
+    }
+
+    static func bufferSeconds(local: Bool, constrained: Bool, expensive: Bool, hls: Bool) -> Double {
+        local || constrained || expensive || hls ? 0 : 2
+    }
+
+    private static let writer = DispatchQueue(label: "vasyan.startup", qos: .utility)
+    static func save(_ line: String) {
+        writer.async {
+            let file = URL.cachesDirectory.appendingPathComponent("player-startup.log")
+            let previous = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+            let recent = previous.split(separator: "\n").suffix(199).map(String.init)
+            let entry = Date().ISO8601Format() + " " + line
+            try? ((recent + [entry]).joined(separator: "\n") + "\n")
+                .write(to: file, atomically: true, encoding: .utf8)
+        }
+    }
+}

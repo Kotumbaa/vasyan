@@ -283,29 +283,48 @@ pub async fn prepare_and_play(
 
 pub type LiveBytesReceiver = tokio::sync::oneshot::Receiver<Arc<Vec<u8>>>;
 
-const PROGRESSIVE_FIRST_START_BYTES: usize = 64 * 1024;
+// Keep the full safety margin unless the first bytes arrive at twice the media rate.
+fn startup_bytes(total: u64, duration_ms: u64, received: usize, elapsed: Duration) -> usize {
+    let ceiling = total.min(64 * 1024) as usize;
+    if duration_ms == 0 || received < 32 * 1024 { return ceiling; }
+    let bytes_per_second = total.saturating_mul(1000).div_ceil(duration_ms);
+    if received as u128 * 1000 < 2 * bytes_per_second as u128 * elapsed.as_millis() {
+        return ceiling;
+    }
+    ceiling.min(bytes_per_second.clamp(32 * 1024, 64 * 1024) as usize)
+}
+
+#[test]
+fn startup_buffer_respects_rate_and_small_files() {
+    let fast = Duration::from_millis(100);
+    assert_eq!(startup_bytes(4096, 1000, 0, fast), 4096);
+    assert_eq!(startup_bytes(3200000, 0, 32768, fast), 65536);
+    assert_eq!(startup_bytes(3200000, 200000, 32768, fast), 32768);
+    assert_eq!(startup_bytes(3200000, 200000, 32768, Duration::from_secs(2)), 65536);
+    assert_eq!(startup_bytes(8000000, 200000, 32768, fast), 40000);
+}
 const PROGRESSIVE_CHUNK_SIZE: u64 = 1024 * 1024;
 
 /// Spawns sequential keep-alive download for a `googlevideo` stream into a `ProgressiveBuffer`.
-/// Signals `ready_rx` as soon as the first `256 KiB` (or full file) arrives so playback can start
+/// Signals `ready_rx` as soon as the initial buffer (or full file) arrives so playback can start
 /// before the entire track finishes downloading, and signals `done_rx` when all bytes are cached.
 async fn start_progressive_live_download(
     client: Client,
     engine: AudioEngine,
     stream: &ResolvedRelayStream,
-    epoch: u64,
+    duration_ms: u64,
     total: u64,
 ) -> Result<(Arc<ProgressiveBuffer>, LiveBytesReceiver), String> {
     let buffer = ProgressiveBuffer::new(total);
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
     let (done_tx, done_rx) = tokio::sync::oneshot::channel::<Arc<Vec<u8>>>();
-    let _ = epoch;
 
     let url = stream.url.clone();
     let user_agent = stream.user_agent.clone();
     let buf_task = Arc::clone(&buffer);
     let track_gen = engine.current_track_gen();
-    let ready_threshold = (PROGRESSIVE_FIRST_START_BYTES as u64).min(total) as usize;
+    let started = std::time::Instant::now();
+    let mut ready_threshold = startup_bytes(total, duration_ms, 0, Duration::ZERO);
 
     tokio::spawn(async move {
         let mut ready_tx = Some(ready_tx);
@@ -403,6 +422,9 @@ async fn start_progressive_live_download(
                         }
                         buf_task.append(&slice);
                         received += slice.len();
+                        if ready_tx.is_some() {
+                            ready_threshold = startup_bytes(total, duration_ms, received, started.elapsed());
+                        }
                         if ready_tx.is_some() && buf_task.loaded_len() >= ready_threshold {
                             if let Some(tx) = ready_tx.take() {
                                 let _ = tx.send(Ok(()));
@@ -536,16 +558,18 @@ pub async fn prepare_and_play_fade_stream(
             .filter(|&n| n > 0 && n <= 128 * 1024 * 1024);
 
         // When the current visitorData session is already proven healthy, stream live starting
-        // from the first 256 KiB instead of waiting for all 2-4 chunks to finish downloading.
+        // from an adaptive initial buffer instead of waiting for all 2-4 chunks to finish downloading.
         if is_googlevideo_url(&stream.url) && crate::innertube::is_visitor_healthy() {
             if let Some(total) = total_opt {
                 let (buffer, done_rx) =
-                    start_progressive_live_download(client.clone(), engine.clone(), &stream, epoch, total)
+                    start_progressive_live_download(client.clone(), engine.clone(), &stream,
+                        if stream.duration_ms > 0 { stream.duration_ms } else { fallback_duration_ms }, total)
                         .await?;
                 if engine.current_epoch() != epoch {
                     buffer.cancel();
                     return Err("Прервано переключением трека".to_string());
                 }
+                let initial_bytes = buffer.loaded_len();
                 let open_buf = Arc::clone(&buffer);
                 let source_stream = tokio::task::spawn_blocking(move || {
                     SymphoniaSource::open_progressive(open_buf, 0)
@@ -580,7 +604,7 @@ pub async fn prepare_and_play_fade_stream(
                 };
                 logger::log(
                     "stream",
-                    format!("Started live progressive playback at {PROGRESSIVE_FIRST_START_BYTES}B (total={total}B)"),
+                    format!("Started live progressive playback at {initial_bytes}B (total={total}B)"),
                 );
                 return Ok((source, dur, None, None, Some(done_rx)));
             }

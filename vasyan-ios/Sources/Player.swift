@@ -119,6 +119,14 @@ import Network
     private var wantsPlayback = false
     private var failedRoute: AudioSource.Route?
     private var alternateFailed = false
+    private var startup: StartupMeasurement?
+    private func finishStartup(_ status: StartupMeasurement.Status) {
+        guard let sample = startup else { return }
+        startup = nil
+        player.currentItem?.preferredForwardBufferDuration = 0
+        StartupMeasurement.save(sample.report(status, at: ProcessInfo.processInfo.systemUptime))
+    }
+
     private var startupWatch: Task<Void, Never>?
     private var failedInRow = 0
     @Published var skipUnavailable = UserDefaults.standard.bool(forKey: "skipUnavailable") {
@@ -742,6 +750,7 @@ import Network
     func toggle() { if playing || loading { pause() } else { resume() } }
 
     func pause() {
+        finishStartup(.cancelled)
         cancelMix()
         interrupted = false; awaitingMore = false; reconnect = false
         wantsPlayback = false
@@ -813,6 +822,8 @@ import Network
     }
 
     private func load(_ i: Int, seconds: Double = 0, fallback: Bool = false, lastResort: Bool = false) {
+        let began = ProcessInfo.processInfo.systemUptime
+        let isNext = track != nil && playlist.next == i
         if !fallback { lan?.resetTransfer() }
         if !fallback { record(false) }
         if !fallback { failedRoute = nil }
@@ -821,7 +832,13 @@ import Network
         if !fallback { triedCachedCopy = false }
         let staged = prepared?.song == queue[i] ? prepared : secondFile
         let upcoming = secondFile
+        var attempt = fallback ? startup : StartupMeasurement(started: began, next: isNext)
+        if fallback {
+            startup = nil
+            attempt?.retry()
+        }
         pause()
+        startup = attempt
         resetAudio()
         // The current selection also owns cached files when its direct stream fails.
         if !fallback { currentSource = source }
@@ -870,6 +887,7 @@ import Network
                 }
                 else if !fallback, currentSource == source, let hit = streams.lookup(song.id) {
                     stream = hit
+                    startup?.path = .preparedURL
                 } else {
                     stream = try await AudioSource.resolve(song, source: currentSource,
                                                            preferRelay: streams.preferRelayUntil > Date(),
@@ -882,6 +900,9 @@ import Network
                     if currentSource == source { streams.store(stream, for: song.id) }
                 }
                 try Task.checkCancellation()
+                startup?.resolved = ProcessInfo.processInfo.systemUptime
+                if stream.url.isFileURL { startup?.path = .local }
+                else if startup?.path != .preparedURL { startup?.path = .network }
                 if normalized && stream.url.isFileURL {
                     if let staged, staged.song == song, staged.url == stream.url, let level = staged.level {
                         measuredLevel = level
@@ -896,6 +917,10 @@ import Network
                 db = measuredLevel?.db ?? stream.loudnessDb
                 adjustGain()
                 let item = AVPlayerItem(url: stream.url)
+                let path = network.currentPath
+                item.preferredForwardBufferDuration = StartupMeasurement.bufferSeconds(
+                    local: stream.url.isFileURL, constrained: path.isConstrained,
+                    expensive: path.isExpensive, hls: stream.url.pathExtension.lowercased() == "m3u8")
                 item.audioTimePitchAlgorithm = preservePitch ? .spectral : .varispeed
                 player.replaceCurrentItem(with: item)
                 watch(item)
@@ -984,13 +1009,14 @@ import Network
             }.store(in: &events)
     }
 
-    private func fail(_ message: String) { pause(); error = message }
+    private func fail(_ message: String) { finishStartup(.failed); pause(); error = message }
 
     private func tick() {
         if let end = sleepEnd, end <= Date() { sleepEnd = nil; pause() }
         guard graph != nil || player.currentItem != nil, initialSeek == 0 else { return }
         let time = graph?.seconds ?? player.currentTime().seconds
         if playing, time > position, time - position < 2 {
+            finishStartup(.started)
             listened += time - position
             if listened >= 1 { failedInRow = 0 }
         }
@@ -1119,6 +1145,7 @@ extension Player {
             if skipUnavailable && wantsPlayback && track?.local == false && listened < 1,
                network.currentPath.status == .satisfied, playlist.repeatMode != .one,
                failedInRow < 3, index + 1 < queue.count {
+                finishStartup(.failed)
                 failedInRow += 1
                 note("Недоступный трек пропущен")
                 load(index + 1)

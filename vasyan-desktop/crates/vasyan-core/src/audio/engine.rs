@@ -10,6 +10,7 @@ pub(crate) struct FadeInSource<S> {
     inner: S,
     ramp_samples: u64,
     done_samples: u64,
+    first_sample: Option<tokio::sync::oneshot::Sender<std::time::Instant>>,
 }
 
 impl<S: Source<Item = f32>> FadeInSource<S> {
@@ -25,6 +26,7 @@ impl<S: Source<Item = f32>> FadeInSource<S> {
             inner,
             ramp_samples,
             done_samples: 0,
+            first_sample: None,
         }
     }
 }
@@ -34,6 +36,9 @@ impl<S: Source<Item = f32>> Iterator for FadeInSource<S> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let sample = self.inner.next()?;
+        if let Some(tx) = self.first_sample.take() {
+            let _ = tx.send(std::time::Instant::now());
+        }
         if self.done_samples < self.ramp_samples {
             let t = self.done_samples as f32 / self.ramp_samples as f32;
             self.done_samples += 1;
@@ -61,7 +66,21 @@ impl<S: Source<Item = f32>> Source for FadeInSource<S> {
     }
 }
 
+#[test]
+fn first_sample_is_reported_only_after_read() {
+    let (sender, mut receiver) = tokio::sync::oneshot::channel();
+    let mut source = FadeInSource::new(rodio::buffer::SamplesBuffer::new(1, 44100, vec![0.5, 0.25]), 0);
+    source.first_sample = Some(sender);
+    assert!(receiver.try_recv().is_err());
+    let start = std::time::Instant::now();
+    assert_eq!(source.next(), Some(0.5));
+    assert!(receiver.try_recv().unwrap() >= start);
+    assert!(source.first_sample.is_none());
+    assert_eq!(source.next(), Some(0.25));
+}
+
 enum AudioCmd {
+    ObserveStart(u64, tokio::sync::oneshot::Sender<std::time::Instant>),
     StartTrack {
         epoch: u64,
         decoded: SymphoniaSource,
@@ -126,6 +145,7 @@ impl AudioEngine {
             };
             let mut boost_logged = false;
             let mut sink: Option<Sink> = None;
+            let mut observer = None;
             let mut active_epoch: u64 = 0;
             let mut base_pos_ms: u64 = 0;
             let mut played_samples = Arc::new(AtomicU64::new(0));
@@ -142,6 +162,7 @@ impl AudioEngine {
                 };
                 match recv_res {
                     Ok(cmd) => match cmd {
+                        AudioCmd::ObserveStart(epoch, sender) => observer = Some((epoch, sender)),
                         AudioCmd::StartTrack {
                             epoch,
                             decoded,
@@ -175,7 +196,11 @@ impl AudioEngine {
                             new_sink.set_volume(volume.clamp(0.0, 2.0));
                             let counting =
                                 CountingSource::new(decoded, Arc::clone(&played_samples));
-                            new_sink.append(FadeInSource::new(counting, fade_in_ms));
+                            let mut source = FadeInSource::new(counting, fade_in_ms);
+                            if observer.as_ref().is_some_and(|(id, _)| *id == epoch) {
+                                source.first_sample = observer.take().map(|(_, sender)| sender);
+                            }
+                            new_sink.append(source);
                             if auto_play {
                                 new_sink.play();
                             } else {
@@ -319,6 +344,12 @@ impl AudioEngine {
 
     pub fn mark_all_loaded(&self, epoch: u64) {
         let _ = self.tx.send(AudioCmd::MarkAllLoaded { epoch });
+    }
+
+    pub fn observe_start(&self, epoch: u64) -> tokio::sync::oneshot::Receiver<std::time::Instant> {
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let _ = self.tx.send(AudioCmd::ObserveStart(epoch, sender));
+        receiver
     }
 
     pub fn next_epoch(&self) -> u64 {
