@@ -24,7 +24,7 @@ import kotlin.math.min
 /**
  * Media3 [DataSource] that fetches `*.googlevideo.com` audio streams in
  * `&range=start-end` chunks with a 4-stream concurrent prefetch window
- * (matching Liner Desktop's `chunkedAudioDownload.ts` concurrency = 4)
+ * (matching Vasyan Desktop's `chunkedAudioDownload.ts` concurrency = 4)
  * to avoid YouTube single-stream throttling.
  * Non-GoogleVideo URIs (e.g. SoundCloud streams/HLS) are delegated to an
  * OkHttp-backed fallback DataSource sharing the same [DpiDesyncProxy]-enabled client.

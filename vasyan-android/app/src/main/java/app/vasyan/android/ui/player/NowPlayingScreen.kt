@@ -30,7 +30,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import app.vasyan.android.ui.components.CoverAmbientResult
-import app.vasyan.android.ui.theme.LinerMotion
+import app.vasyan.android.ui.theme.VasyanMotion
 import app.vasyan.android.ui.theme.pressScale
 import app.vasyan.android.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.launch
@@ -129,7 +129,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.vasyan.android.LinerApplication
+import app.vasyan.android.VasyanApplication
 import app.vasyan.android.R
 import app.vasyan.android.core.lyrics.LyricLine
 import app.vasyan.android.core.lyrics.SyncedLyrics
@@ -149,12 +149,12 @@ import app.vasyan.android.playback.PlaybackUiState
 import app.vasyan.android.playback.RemotePlaybackState
 import app.vasyan.android.playback.RepeatMode
 import app.vasyan.android.ui.components.DownloadButton
-import app.vasyan.android.ui.components.LinerCoverArt
+import app.vasyan.android.ui.components.VasyanCoverArt
 import app.vasyan.android.ui.components.formatDurationMs
 import app.vasyan.android.ui.components.rememberCoverAmbient
-import app.vasyan.android.ui.theme.LinerColors
+import app.vasyan.android.ui.theme.VasyanColors
 
-private val BackdropBase = LinerColors.BgCanvas
+private val BackdropBase = VasyanColors.BgCanvas
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -176,7 +176,7 @@ fun NowPlayingScreen(
     onDragDelta: ((Float) -> Unit)? = null,
     onDragRelease: ((Float) -> Unit)? = null,
 ) {
-    val app = LocalContext.current.applicationContext as? LinerApplication
+    val app = LocalContext.current.applicationContext as? VasyanApplication
     val lanConnectManager = app?.container?.lanConnectManager
     val remoteState: RemotePlaybackState? = if (lanConnectManager != null) {
         lanConnectManager.remoteState.collectAsStateWithLifecycle().value
@@ -259,21 +259,21 @@ fun NowPlayingScreen(
         retainedAmbient = null
     }
     val effectiveAmbient = coverAmbient ?: retainedAmbient
-    val targetTopColor = effectiveAmbient?.backdropColor ?: LinerColors.AmbientBlue
-    val targetMidColor = effectiveAmbient?.backdropColor?.copy(alpha = 0.72f) ?: LinerColors.AmbientBlue.copy(alpha = 0.72f)
+    val targetTopColor = effectiveAmbient?.backdropColor ?: VasyanColors.AmbientBlue
+    val targetMidColor = effectiveAmbient?.backdropColor?.copy(alpha = 0.72f) ?: VasyanColors.AmbientBlue.copy(alpha = 0.72f)
     val reducedMotion = rememberReducedMotion()
-    val fastDuration = if (reducedMotion) 0 else LinerMotion.DURATION_FAST
-    val normalDuration = if (reducedMotion) 0 else LinerMotion.DURATION_NORMAL
-    val lyricsDuration = if (reducedMotion) 0 else LinerMotion.DURATION_LYRICS
-    val ambientDuration = if (reducedMotion) 0 else LinerMotion.DURATION_AMBIENT
+    val fastDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_FAST
+    val normalDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_NORMAL
+    val lyricsDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_LYRICS
+    val ambientDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_AMBIENT
     val topColor by animateColorAsState(
         targetValue = targetTopColor,
-        animationSpec = LinerMotion.easeOutTween(ambientDuration),
+        animationSpec = VasyanMotion.easeOutTween(ambientDuration),
         label = "nowPlayingTopColor"
     )
     val midColor by animateColorAsState(
         targetValue = targetMidColor,
-        animationSpec = LinerMotion.easeOutTween(ambientDuration),
+        animationSpec = VasyanMotion.easeOutTween(ambientDuration),
         label = "nowPlayingMidColor"
     )
 
@@ -297,7 +297,7 @@ fun NowPlayingScreen(
         val blurredBitmap = effectiveAmbient?.blurredBitmap
         Crossfade(
             targetState = blurredBitmap,
-            animationSpec = LinerMotion.easeOutTween(ambientDuration),
+            animationSpec = VasyanMotion.easeOutTween(ambientDuration),
             label = "nowPlayingCoverBlur"
         ) { bitmap ->
             if (bitmap != null) {
@@ -431,10 +431,10 @@ fun NowPlayingScreen(
             val showLanPill = lanConnectManager != null && (lanConnected || remoteState != null)
             AnimatedVisibility(
                 visible = showLanPill,
-                enter = expandVertically(LinerMotion.easeOutTween(fastDuration)) +
-                    fadeIn(LinerMotion.easeOutTween(fastDuration)),
-                exit = shrinkVertically(LinerMotion.easeOutTween(fastDuration)) +
-                    fadeOut(LinerMotion.easeOutTween(fastDuration))
+                enter = expandVertically(VasyanMotion.easeOutTween(fastDuration)) +
+                    fadeIn(VasyanMotion.easeOutTween(fastDuration)),
+                exit = shrinkVertically(VasyanMotion.easeOutTween(fastDuration)) +
+                    fadeOut(VasyanMotion.easeOutTween(fastDuration))
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Spacer(modifier = Modifier.height(10.dp))
@@ -472,10 +472,10 @@ fun NowPlayingScreen(
                         if (reducedMotion) {
                             fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                         } else {
-                            (fadeIn(LinerMotion.easeOutTween(LinerMotion.DURATION_NORMAL)) +
-                                scaleIn(LinerMotion.easeOutTween(LinerMotion.DURATION_NORMAL), initialScale = 0.96f)) togetherWith
-                                (fadeOut(LinerMotion.easeOutTween(160)) +
-                                    scaleOut(LinerMotion.easeOutTween(160), targetScale = 0.98f))
+                            (fadeIn(VasyanMotion.easeOutTween(VasyanMotion.DURATION_NORMAL)) +
+                                scaleIn(VasyanMotion.easeOutTween(VasyanMotion.DURATION_NORMAL), initialScale = 0.96f)) togetherWith
+                                (fadeOut(VasyanMotion.easeOutTween(160)) +
+                                    scaleOut(VasyanMotion.easeOutTween(160), targetScale = 0.98f))
                         }
                     },
                     label = "now_playing_center"
@@ -498,12 +498,12 @@ fun NowPlayingScreen(
                             val coverShape = RoundedCornerShape(12.dp)
                             val coverScale by animateFloatAsState(
                                 targetValue = if (effectiveIsPlaying || reducedMotion) 1f else 0.93f,
-                                animationSpec = if (reducedMotion) tween(0) else LinerMotion.appleDefaultSpring(),
+                                animationSpec = if (reducedMotion) tween(0) else VasyanMotion.appleDefaultSpring(),
                                 label = "coverPlayPauseScale"
                             )
                             val coverShadow by animateDpAsState(
                                 targetValue = if (effectiveIsPlaying) 28.dp else 14.dp,
-                                animationSpec = if (reducedMotion) tween(0) else LinerMotion.appleDefaultSpring(),
+                                animationSpec = if (reducedMotion) tween(0) else VasyanMotion.appleDefaultSpring(),
                                 label = "coverPlayPauseShadow"
                             )
                             val coverSwipeX = remember { Animatable(0f) }
@@ -514,7 +514,7 @@ fun NowPlayingScreen(
                             val currentEffectiveNext by rememberUpdatedState(effectiveNext)
                             val currentEffectivePrev by rememberUpdatedState(effectivePrevious)
 
-                            LinerCoverArt(
+                            VasyanCoverArt(
                                 url = track?.cover?.url ?: track?.cover?.fallbackUrl,
                                 contentDescription = track?.title,
                                 size = 320.dp,
@@ -541,12 +541,12 @@ fun NowPlayingScreen(
                                                 change.consume()
                                                 velocityTracker.addPosition(change.uptimeMillis, change.position)
                                                 rawDrag += dragAmount
-                                                val rubberbanded = LinerMotion.rubberband(rawDrag, rubberbandDimPx, 0.55f)
+                                                val rubberbanded = VasyanMotion.rubberband(rawDrag, rubberbandDimPx, 0.55f)
                                                 swipeScope.launch { coverSwipeX.snapTo(rubberbanded) }
                                             },
                                             onDragEnd = {
                                                 val vx = velocityTracker.calculateVelocity().x
-                                                val projected = rawDrag + LinerMotion.projectMomentum(vx, decelerationRate = 0.985f)
+                                                val projected = rawDrag + VasyanMotion.projectMomentum(vx, decelerationRate = 0.985f)
                                                 if (projected <= -swipeThresholdPx) {
                                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     currentEffectiveNext()
@@ -560,7 +560,7 @@ fun NowPlayingScreen(
                                                     } else {
                                                         coverSwipeX.animateTo(
                                                             targetValue = 0f,
-                                                            animationSpec = LinerMotion.appleMomentumSpring(),
+                                                            animationSpec = VasyanMotion.appleMomentumSpring(),
                                                             initialVelocity = vx * 0.45f
                                                         )
                                                     }
@@ -571,7 +571,7 @@ fun NowPlayingScreen(
                                                     if (reducedMotion) {
                                                         coverSwipeX.snapTo(0f)
                                                     } else {
-                                                        coverSwipeX.animateTo(0f, LinerMotion.appleDefaultSpring())
+                                                        coverSwipeX.animateTo(0f, VasyanMotion.appleDefaultSpring())
                                                     }
                                                 }
                                             }
@@ -600,8 +600,8 @@ fun NowPlayingScreen(
                             ) {
                                 androidx.compose.animation.AnimatedVisibility(
                                     visible = hasSyncedPreview,
-                                    enter = fadeIn(LinerMotion.easeOutTween(normalDuration)),
-                                    exit = fadeOut(LinerMotion.easeOutTween(fastDuration))
+                                    enter = fadeIn(VasyanMotion.easeOutTween(normalDuration)),
+                                    exit = fadeOut(VasyanMotion.easeOutTween(fastDuration))
                                 ) {
                                     val previewLyrics = syncedLyrics
                                     if (previewLyrics != null && previewLyrics.isSynced && previewLyrics.lines.isNotEmpty()) {
@@ -651,7 +651,7 @@ fun NowPlayingScreen(
                                                 val isActive = index == activeIndex
                                                 val lineColor by animateColorAsState(
                                                     targetValue = if (isActive) Color.White else Color.White.copy(alpha = 0.28f),
-                                                    animationSpec = LinerMotion.easeOutTween(lyricsDuration),
+                                                    animationSpec = VasyanMotion.easeOutTween(lyricsDuration),
                                                     label = "previewLyricColor"
                                                 )
                                                 val lineText = if (line.isInstrumental && line.text.isBlank()) {
@@ -688,17 +688,17 @@ fun NowPlayingScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .animateContentSize(
-                        animationSpec = if (reducedMotion) tween(0) else LinerMotion.appleDefaultSpring()
+                        animationSpec = if (reducedMotion) tween(0) else VasyanMotion.appleDefaultSpring()
                     ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 AnimatedContent(
                     targetState = Triple(track?.id, track?.title, track?.artistNames),
                     transitionSpec = {
-                        (fadeIn(LinerMotion.easeOutTween(normalDuration)) +
-                            slideInVertically(LinerMotion.easeOutTween(normalDuration)) { it / 5 }) togetherWith
-                            (fadeOut(LinerMotion.easeOutTween(fastDuration)) +
-                                slideOutVertically(LinerMotion.easeOutTween(fastDuration)) { -it / 5 }) using
+                        (fadeIn(VasyanMotion.easeOutTween(normalDuration)) +
+                            slideInVertically(VasyanMotion.easeOutTween(normalDuration)) { it / 5 }) togetherWith
+                            (fadeOut(VasyanMotion.easeOutTween(fastDuration)) +
+                                slideOutVertically(VasyanMotion.easeOutTween(fastDuration)) { -it / 5 }) using
                             SizeTransform(clip = false)
                     },
                     modifier = Modifier.weight(1f),
@@ -773,15 +773,15 @@ fun NowPlayingScreen(
                     val heartScale = remember(track.id) { Animatable(1f) }
                     var previousLiked by remember(track.id) { mutableStateOf(isLiked) }
                     val heartTint by animateColorAsState(
-                        targetValue = if (isLiked) LinerColors.TextPrimary else Color.White.copy(alpha = 0.55f),
-                        animationSpec = LinerMotion.easeOutTween(fastDuration),
+                        targetValue = if (isLiked) VasyanColors.TextPrimary else Color.White.copy(alpha = 0.55f),
+                        animationSpec = VasyanMotion.easeOutTween(fastDuration),
                         label = "nowPlayingHeartTint"
                     )
                     val likeInteraction = remember { MutableInteractionSource() }
                     LaunchedEffect(track.id, isLiked, reducedMotion) {
                         if (isLiked && !previousLiked && !reducedMotion) {
-                            heartScale.animateTo(1.22f, tween(90, easing = LinerMotion.EaseOut))
-                            heartScale.animateTo(1f, LinerMotion.bounceSpring())
+                            heartScale.animateTo(1.22f, tween(90, easing = VasyanMotion.EaseOut))
+                            heartScale.animateTo(1f, VasyanMotion.bounceSpring())
                         } else if (!isLiked || reducedMotion) {
                             heartScale.snapTo(1f)
                         }
@@ -818,10 +818,10 @@ fun NowPlayingScreen(
 
             AnimatedVisibility(
                 visible = !playbackState.errorMessage.isNullOrBlank(),
-                enter = expandVertically(LinerMotion.easeOutTween(fastDuration)) +
-                    fadeIn(LinerMotion.easeOutTween(fastDuration)),
-                exit = shrinkVertically(LinerMotion.easeOutTween(fastDuration)) +
-                    fadeOut(LinerMotion.easeOutTween(fastDuration))
+                enter = expandVertically(VasyanMotion.easeOutTween(fastDuration)) +
+                    fadeIn(VasyanMotion.easeOutTween(fastDuration)),
+                exit = shrinkVertically(VasyanMotion.easeOutTween(fastDuration)) +
+                    fadeOut(VasyanMotion.easeOutTween(fastDuration))
             ) {
                 val rawErr = playbackState.errorMessage.orEmpty()
                 val friendlyErr = when {
@@ -899,12 +899,12 @@ fun NowPlayingScreen(
             val lyricsInteraction = remember { MutableInteractionSource() }
             val shuffleDotAlpha by animateFloatAsState(
                 targetValue = if (playbackState.shuffleEnabled) 1f else 0f,
-                animationSpec = LinerMotion.easeOutTween(fastDuration),
+                animationSpec = VasyanMotion.easeOutTween(fastDuration),
                 label = "shuffleDotAlpha"
             )
             val lyricsDotAlpha by animateFloatAsState(
                 targetValue = if (showLyrics) 1f else 0f,
-                animationSpec = LinerMotion.easeOutTween(fastDuration),
+                animationSpec = VasyanMotion.easeOutTween(fastDuration),
                 label = "lyricsDotAlpha"
             )
             Row(
@@ -925,11 +925,11 @@ fun NowPlayingScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         val shuffleTint by animateColorAsState(
                             targetValue = if (playbackState.shuffleEnabled) {
-                                LinerColors.TextPrimary
+                                VasyanColors.TextPrimary
                             } else {
                                 Color.White.copy(alpha = 0.50f)
                             },
-                            animationSpec = LinerMotion.easeOutTween(fastDuration),
+                            animationSpec = VasyanMotion.easeOutTween(fastDuration),
                             label = "shuffleIconTint"
                         )
                         Icon(
@@ -948,7 +948,7 @@ fun NowPlayingScreen(
                                     scaleY = shuffleDotAlpha
                                 }
                                 .clip(CircleShape)
-                                .background(LinerColors.TextPrimary)
+                                .background(VasyanColors.TextPrimary)
                         )
                     }
                 }
@@ -966,7 +966,7 @@ fun NowPlayingScreen(
                     Icon(
                         painter = painterResource(R.drawable.ic_solar_skip_prev),
                         contentDescription = stringResource(R.string.cd_previous),
-                        tint = LinerColors.TextPrimary,
+                        tint = VasyanColors.TextPrimary,
                         modifier = Modifier.size(28.dp)
                     )
                 }
@@ -995,10 +995,10 @@ fun NowPlayingScreen(
                     AnimatedContent(
                         targetState = playStateKey,
                         transitionSpec = {
-                            (fadeIn(LinerMotion.easeOutTween(fastDuration)) +
-                                scaleIn(LinerMotion.easeOutTween(fastDuration), initialScale = 0.86f)) togetherWith
-                                (fadeOut(LinerMotion.easeOutTween(fastDuration)) +
-                                    scaleOut(LinerMotion.easeOutTween(fastDuration), targetScale = 0.86f))
+                            (fadeIn(VasyanMotion.easeOutTween(fastDuration)) +
+                                scaleIn(VasyanMotion.easeOutTween(fastDuration), initialScale = 0.86f)) togetherWith
+                                (fadeOut(VasyanMotion.easeOutTween(fastDuration)) +
+                                    scaleOut(VasyanMotion.easeOutTween(fastDuration), targetScale = 0.86f))
                         },
                         label = "nowPlayingPlayPauseIcon"
                     ) { stateKey ->
@@ -1035,7 +1035,7 @@ fun NowPlayingScreen(
                     Icon(
                         painter = painterResource(R.drawable.ic_solar_skip_next),
                         contentDescription = stringResource(R.string.cd_next),
-                        tint = LinerColors.TextPrimary,
+                        tint = VasyanColors.TextPrimary,
                         modifier = Modifier.size(28.dp)
                     )
                 }
@@ -1052,8 +1052,8 @@ fun NowPlayingScreen(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         val lyricsTint by animateColorAsState(
-                            targetValue = if (showLyrics) LinerColors.TextPrimary else Color.White.copy(alpha = 0.50f),
-                            animationSpec = LinerMotion.easeOutTween(fastDuration),
+                            targetValue = if (showLyrics) VasyanColors.TextPrimary else Color.White.copy(alpha = 0.50f),
+                            animationSpec = VasyanMotion.easeOutTween(fastDuration),
                             label = "lyricsIconTint"
                         )
                         Icon(
@@ -1072,7 +1072,7 @@ fun NowPlayingScreen(
                                     scaleY = lyricsDotAlpha
                                 }
                                 .clip(CircleShape)
-                                .background(LinerColors.TextPrimary)
+                                .background(VasyanColors.TextPrimary)
                         )
                     }
                 }
@@ -1125,7 +1125,7 @@ fun NowPlayingScreen(
             val menuInteraction = remember { MutableInteractionSource() }
             val repeatDotAlpha by animateFloatAsState(
                 targetValue = if (playbackState.repeatMode != RepeatMode.OFF) 1f else 0f,
-                animationSpec = LinerMotion.easeOutTween(fastDuration),
+                animationSpec = VasyanMotion.easeOutTween(fastDuration),
                 label = "repeatDotAlpha"
             )
             Row(
@@ -1146,11 +1146,11 @@ fun NowPlayingScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         val repeatTint by animateColorAsState(
                             targetValue = if (playbackState.repeatMode != RepeatMode.OFF) {
-                                LinerColors.TextPrimary
+                                VasyanColors.TextPrimary
                             } else {
                                 Color.White.copy(alpha = 0.46f)
                             },
-                            animationSpec = LinerMotion.easeOutTween(fastDuration),
+                            animationSpec = VasyanMotion.easeOutTween(fastDuration),
                             label = "repeatIconTint"
                         )
                         Icon(
@@ -1173,7 +1173,7 @@ fun NowPlayingScreen(
                                     scaleY = repeatDotAlpha
                                 }
                                 .clip(CircleShape)
-                                .background(LinerColors.TextPrimary)
+                                .background(VasyanColors.TextPrimary)
                         )
                     }
                 }
@@ -1231,7 +1231,7 @@ fun NowPlayingScreen(
             ModalBottomSheet(
                 onDismissRequest = { showQueueSheet = false },
                 sheetState = queueSheetState,
-                containerColor = LinerColors.BgElevated,
+                containerColor = VasyanColors.BgElevated,
                 contentColor = Color.White,
                 dragHandle = {
                     Box(
@@ -1252,14 +1252,14 @@ fun NowPlayingScreen(
                     Text(
                         text = "Очередь (${playbackState.queue.size})",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = LinerColors.TextPrimary,
+                        color = VasyanColors.TextPrimary,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
                     )
                     if (playbackState.queue.isEmpty()) {
                         Text(
                             text = "Очередь пуста",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = LinerColors.TextTertiary,
+                            color = VasyanColors.TextTertiary,
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
                         )
                     } else {
@@ -1298,7 +1298,7 @@ fun NowPlayingScreen(
                                         .padding(horizontal = 20.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    LinerCoverArt(
+                                    VasyanCoverArt(
                                         url = qTrack.cover?.url ?: qTrack.cover?.fallbackUrl,
                                         contentDescription = qTrack.title,
                                         size = 42.dp,
@@ -1311,14 +1311,14 @@ fun NowPlayingScreen(
                                             style = MaterialTheme.typography.bodyMedium.copy(
                                                 fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal
                                             ),
-                                            color = LinerColors.TextPrimary,
+                                            color = VasyanColors.TextPrimary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
                                             text = qTrack.artistNames.ifBlank { "Неизвестный артист" },
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = LinerColors.TextSecondary,
+                                            color = VasyanColors.TextSecondary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )

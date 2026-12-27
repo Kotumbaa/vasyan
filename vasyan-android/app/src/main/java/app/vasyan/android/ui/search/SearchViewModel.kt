@@ -93,7 +93,7 @@ class SearchViewModel(
         _state.update { it.copy(isLoading = true, errorMessage = null) }
         try {
             val items = withContext(Dispatchers.IO) {
-                val linerItems = try {
+                val vasyanItems = try {
                     container.apiClient.search(
                         query = query,
                         type = "all",
@@ -105,8 +105,8 @@ class SearchViewModel(
                     emptyList()
                 }
 
-                if (linerItems.isNotEmpty() || source == SearchCatalogSource.SPOTIFY) {
-                    linerItems
+                if (vasyanItems.isNotEmpty() || source == SearchCatalogSource.SPOTIFY) {
+                    vasyanItems
                 } else {
                     container.innertubeClient.search(query = query, type = "track")
                 }

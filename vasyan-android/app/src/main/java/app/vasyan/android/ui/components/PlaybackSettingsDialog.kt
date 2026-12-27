@@ -53,9 +53,9 @@ import app.vasyan.android.core.AppUpdateState
 import app.vasyan.android.core.RustCoreBridge
 import app.vasyan.android.playback.PlaybackPreferences
 import app.vasyan.android.playback.PreferredPlatform
-import app.vasyan.android.ui.theme.LinerColors
-import app.vasyan.android.ui.theme.LinerMotion
-import app.vasyan.android.ui.theme.LinerShapes
+import app.vasyan.android.ui.theme.VasyanColors
+import app.vasyan.android.ui.theme.VasyanMotion
+import app.vasyan.android.ui.theme.VasyanShapes
 import app.vasyan.android.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -108,14 +108,14 @@ fun PlaybackSettingsDialog(
     }
 
     Dialog(onDismissRequest = onDismiss) {
-        LinerPanel(
-            shape = LinerShapes.Panel,
-            containerColor = LinerColors.BgPanel,
+        VasyanPanel(
+            shape = VasyanShapes.Panel,
+            containerColor = VasyanColors.BgPanel,
             borderColor = Color.Transparent,
             modifier = Modifier
                 .fillMaxWidth()
                 .animateContentSize(
-                    animationSpec = if (reducedMotion) snap() else LinerMotion.appleDefaultSpring()
+                    animationSpec = if (reducedMotion) snap() else VasyanMotion.appleDefaultSpring()
                 )
         ) {
             Column(
@@ -128,7 +128,7 @@ fun PlaybackSettingsDialog(
                 Text(
                     text = "Настройки",
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = LinerColors.TextPrimary
+                    color = VasyanColors.TextPrimary
                 )
 
                 Row(
@@ -140,7 +140,7 @@ fun PlaybackSettingsDialog(
                         Text(
                             text = "Приоритет платформы",
                             style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = LinerColors.TextPrimary
+                            color = VasyanColors.TextPrimary
                         )
                         Text(
                             text = if (preferences.hasPlatformPriority) {
@@ -149,17 +149,17 @@ fun PlaybackSettingsDialog(
                                 "Авто: кто быстрее ответит (YouTube или SoundCloud)"
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = LinerColors.TextSecondary
+                            color = VasyanColors.TextSecondary
                         )
                     }
                     Switch(
                         checked = preferences.hasPlatformPriority,
                         onCheckedChange = onTogglePriority,
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = LinerColors.BtnPrimaryText,
-                            checkedTrackColor = LinerColors.BtnPrimaryBg,
-                            uncheckedThumbColor = LinerColors.TextSecondary,
-                            uncheckedTrackColor = LinerColors.FillStrong,
+                            checkedThumbColor = VasyanColors.BtnPrimaryText,
+                            checkedTrackColor = VasyanColors.BtnPrimaryBg,
+                            uncheckedThumbColor = VasyanColors.TextSecondary,
+                            uncheckedTrackColor = VasyanColors.FillStrong,
                             uncheckedBorderColor = Color.Transparent
                         )
                     )
@@ -167,16 +167,16 @@ fun PlaybackSettingsDialog(
 
                 AnimatedVisibility(
                     visible = preferences.hasPlatformPriority,
-                    enter = fadeIn(if (reducedMotion) snap() else LinerMotion.easeOutTween(LinerMotion.DURATION_FAST)) +
-                        expandVertically(if (reducedMotion) snap() else LinerMotion.appleDefaultSpring()),
-                    exit = fadeOut(if (reducedMotion) snap() else LinerMotion.easeOutTween(LinerMotion.DURATION_FAST)) +
-                        shrinkVertically(if (reducedMotion) snap() else LinerMotion.appleDefaultSpring()),
+                    enter = fadeIn(if (reducedMotion) snap() else VasyanMotion.easeOutTween(VasyanMotion.DURATION_FAST)) +
+                        expandVertically(if (reducedMotion) snap() else VasyanMotion.appleDefaultSpring()),
+                    exit = fadeOut(if (reducedMotion) snap() else VasyanMotion.easeOutTween(VasyanMotion.DURATION_FAST)) +
+                        shrinkVertically(if (reducedMotion) snap() else VasyanMotion.appleDefaultSpring()),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = "Предпочитаемая платформа",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                            color = LinerColors.TextSecondary
+                            color = VasyanColors.TextSecondary
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -186,8 +186,8 @@ fun PlaybackSettingsDialog(
                                 val selected = preferences.preferredPlatform == platform
                                 Surface(
                                     onClick = { onSelectPlatform(platform) },
-                                    shape = LinerShapes.Pill,
-                                    color = if (selected) LinerColors.BtnPrimaryBg else LinerColors.Fill,
+                                    shape = VasyanShapes.Pill,
+                                    color = if (selected) VasyanColors.BtnPrimaryBg else VasyanColors.Fill,
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Box(
@@ -199,7 +199,7 @@ fun PlaybackSettingsDialog(
                                             style = MaterialTheme.typography.labelLarge.copy(
                                                 fontWeight = FontWeight.SemiBold
                                             ),
-                                            color = if (selected) LinerColors.BtnPrimaryText else LinerColors.TextPrimary
+                                            color = if (selected) VasyanColors.BtnPrimaryText else VasyanColors.TextPrimary
                                         )
                                     }
                                 }
@@ -210,8 +210,8 @@ fun PlaybackSettingsDialog(
 
                 if (rustReady) {
                     Surface(
-                        shape = LinerShapes.Panel,
-                        color = LinerColors.Fill,
+                        shape = VasyanShapes.Panel,
+                        color = VasyanColors.Fill,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -228,18 +228,18 @@ fun PlaybackSettingsDialog(
                                 Text(
                                     text = "YouTube TV (OAuth)",
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = LinerColors.TextPrimary
+                                    color = VasyanColors.TextPrimary
                                 )
                                 Text(
                                     text = if (ytConnected) "Подключён" else "Не подключён",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (ytConnected) LinerColors.TextPrimary else LinerColors.TextSecondary
+                                    color = if (ytConnected) VasyanColors.TextPrimary else VasyanColors.TextSecondary
                                 )
                             }
                             Text(
                                 text = "Снимает ошибки 403 на YouTube и не даёт трекам падать в SoundCloud",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = LinerColors.TextSecondary,
+                                color = VasyanColors.TextSecondary,
                                 softWrap = true
                             )
                             val activeCode = ytDeviceCode
@@ -251,7 +251,7 @@ fun PlaybackSettingsDialog(
                                         fontFamily = FontFamily.Monospace,
                                         letterSpacing = 2.sp
                                     ),
-                                    color = LinerColors.TextPrimary
+                                    color = VasyanColors.TextPrimary
                                 )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -264,10 +264,10 @@ fun PlaybackSettingsDialog(
                                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(activeCode.verificationUrl))
                                             runCatching { context.startActivity(intent) }
                                         },
-                                        shape = LinerShapes.Pill,
+                                        shape = VasyanShapes.Pill,
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = LinerColors.BtnPrimaryBg,
-                                            contentColor = LinerColors.BtnPrimaryText
+                                            containerColor = VasyanColors.BtnPrimaryBg,
+                                            contentColor = VasyanColors.BtnPrimaryText
                                         ),
                                         modifier = Modifier.weight(1f)
                                     ) {
@@ -277,7 +277,7 @@ fun PlaybackSettingsDialog(
                                         )
                                     }
                                     TextButton(onClick = { ytDeviceCode = null }) {
-                                        Text("Отмена", color = LinerColors.TextSecondary)
+                                        Text("Отмена", color = VasyanColors.TextSecondary)
                                     }
                                 }
                             } else if (ytConnected) {
@@ -287,10 +287,10 @@ fun PlaybackSettingsDialog(
                                         ytConnected = false
                                         ytStatusMessage = "YouTube TV отключён"
                                     },
-                                    shape = LinerShapes.Pill,
+                                    shape = VasyanShapes.Pill,
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = LinerColors.FillHover,
-                                        contentColor = LinerColors.TextPrimary
+                                        containerColor = VasyanColors.FillHover,
+                                        contentColor = VasyanColors.TextPrimary
                                     ),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
@@ -316,10 +316,10 @@ fun PlaybackSettingsDialog(
                                             }
                                         }
                                     },
-                                    shape = LinerShapes.Pill,
+                                    shape = VasyanShapes.Pill,
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = LinerColors.BtnPrimaryBg,
-                                        contentColor = LinerColors.BtnPrimaryText
+                                        containerColor = VasyanColors.BtnPrimaryBg,
+                                        contentColor = VasyanColors.BtnPrimaryText
                                     ),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
@@ -333,7 +333,7 @@ fun PlaybackSettingsDialog(
                                 Text(
                                     text = msg,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = LinerColors.TextSecondary,
+                                    color = VasyanColors.TextSecondary,
                                     softWrap = true
                                 )
                             }
@@ -342,8 +342,8 @@ fun PlaybackSettingsDialog(
                 }
 
                 Surface(
-                    shape = LinerShapes.Panel,
-                    color = LinerColors.Fill,
+                    shape = VasyanShapes.Panel,
+                    color = VasyanColors.Fill,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -360,12 +360,12 @@ fun PlaybackSettingsDialog(
                             Text(
                                 text = "Обновления",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = LinerColors.TextPrimary
+                                color = VasyanColors.TextPrimary
                             )
                             Text(
                                 text = "v${BuildConfig.VERSION_NAME}",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = LinerColors.TextSecondary
+                                color = VasyanColors.TextSecondary
                             )
                         }
                         when (val st = updateState) {
@@ -377,10 +377,10 @@ fun PlaybackSettingsDialog(
                                             updateState = AppUpdateChecker.checkForUpdate()
                                         }
                                     },
-                                    shape = LinerShapes.Pill,
+                                    shape = VasyanShapes.Pill,
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = LinerColors.FillHover,
-                                        contentColor = LinerColors.TextPrimary
+                                        containerColor = VasyanColors.FillHover,
+                                        contentColor = VasyanColors.TextPrimary
                                     ),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
@@ -394,14 +394,14 @@ fun PlaybackSettingsDialog(
                                 Text(
                                     text = "Проверяем GitHub Releases…",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = LinerColors.TextSecondary
+                                    color = VasyanColors.TextSecondary
                                 )
                             }
                             is AppUpdateState.UpToDate -> {
                                 Text(
                                     text = "Установлена последняя версия (v${st.currentVersion})",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = LinerColors.TextSecondary,
+                                    color = VasyanColors.TextSecondary,
                                     softWrap = true
                                 )
                                 TextButton(
@@ -412,14 +412,14 @@ fun PlaybackSettingsDialog(
                                         }
                                     }
                                 ) {
-                                    Text("Проверить ещё раз", color = LinerColors.TextSecondary)
+                                    Text("Проверить ещё раз", color = VasyanColors.TextSecondary)
                                 }
                             }
                             is AppUpdateState.Available -> {
                                 Text(
                                     text = "Доступна новая версия v${st.info.version}",
                                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = LinerColors.TextPrimary,
+                                    color = VasyanColors.TextPrimary,
                                     softWrap = true
                                 )
                                 Button(
@@ -427,10 +427,10 @@ fun PlaybackSettingsDialog(
                                         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(st.info.downloadUrl))
                                         runCatching { context.startActivity(intent) }
                                     },
-                                    shape = LinerShapes.Pill,
+                                    shape = VasyanShapes.Pill,
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = LinerColors.BtnPrimaryBg,
-                                        contentColor = LinerColors.BtnPrimaryText
+                                        containerColor = VasyanColors.BtnPrimaryBg,
+                                        contentColor = VasyanColors.BtnPrimaryText
                                     ),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
@@ -444,7 +444,7 @@ fun PlaybackSettingsDialog(
                                 Text(
                                     text = "Ошибка проверки: ${st.message}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = LinerColors.TextSecondary,
+                                    color = VasyanColors.TextSecondary,
                                     softWrap = true
                                 )
                                 TextButton(
@@ -455,7 +455,7 @@ fun PlaybackSettingsDialog(
                                         }
                                     }
                                 ) {
-                                    Text("Повторить", color = LinerColors.TextPrimary)
+                                    Text("Повторить", color = VasyanColors.TextPrimary)
                                 }
                             }
                         }
@@ -464,10 +464,10 @@ fun PlaybackSettingsDialog(
 
                 Button(
                     onClick = onRedownloadAndClearCache,
-                    shape = LinerShapes.Pill,
+                    shape = VasyanShapes.Pill,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = LinerColors.FillHover,
-                        contentColor = LinerColors.TextPrimary
+                        containerColor = VasyanColors.FillHover,
+                        contentColor = VasyanColors.TextPrimary
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -486,7 +486,7 @@ fun PlaybackSettingsDialog(
                     horizontalArrangement = Arrangement.End
                 ) {
                     TextButton(onClick = onDismiss) {
-                        Text("Готово", color = LinerColors.TextSecondary)
+                        Text("Готово", color = VasyanColors.TextSecondary)
                     }
                 }
             }
@@ -501,9 +501,9 @@ fun UpdateAvailableDialog(
 ) {
     val context = LocalContext.current
     Dialog(onDismissRequest = onDismiss) {
-        LinerPanel(
-            shape = LinerShapes.Panel,
-            containerColor = LinerColors.BgPanel,
+        VasyanPanel(
+            shape = VasyanShapes.Panel,
+            containerColor = VasyanColors.BgPanel,
             borderColor = Color.Transparent,
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -516,19 +516,19 @@ fun UpdateAvailableDialog(
                 Text(
                     text = "Доступно обновление v${info.version}",
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = LinerColors.TextPrimary,
+                    color = VasyanColors.TextPrimary,
                     softWrap = true
                 )
                 Text(
                     text = "Текущая версия: v${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = LinerColors.TextSecondary
+                    color = VasyanColors.TextSecondary
                 )
                 if (info.notes.isNotBlank()) {
                     Text(
                         text = info.notes.take(400),
                         style = MaterialTheme.typography.bodySmall,
-                        color = LinerColors.TextSecondary,
+                        color = VasyanColors.TextSecondary,
                         softWrap = true
                     )
                 }
@@ -538,10 +538,10 @@ fun UpdateAvailableDialog(
                         runCatching { context.startActivity(intent) }
                         onDismiss()
                     },
-                    shape = LinerShapes.Pill,
+                    shape = VasyanShapes.Pill,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = LinerColors.BtnPrimaryBg,
-                        contentColor = LinerColors.BtnPrimaryText
+                        containerColor = VasyanColors.BtnPrimaryBg,
+                        contentColor = VasyanColors.BtnPrimaryText
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -555,7 +555,7 @@ fun UpdateAvailableDialog(
                     horizontalArrangement = Arrangement.End
                 ) {
                     TextButton(onClick = onDismiss) {
-                        Text("Позже", color = LinerColors.TextSecondary)
+                        Text("Позже", color = VasyanColors.TextSecondary)
                     }
                 }
             }

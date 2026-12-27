@@ -16,11 +16,11 @@
 Архивная Mac-версия `macos-v0.2.12-beta.1` сохранена на коммите `feb3080`. Исходники можно посмотреть без переключения ветки.
 
 ```sh
-git show feb3080:liner-desktop/src/features/player/ui/SpeedPitchPicker.tsx
-git show feb3080:liner-desktop/src/features/player/ui/speed/TickRuler.tsx
-git show feb3080:liner-desktop/src/features/player/ui/speed/StepperRow.tsx
-git show feb3080:liner-desktop/src/features/player/ui/speed/SpeedPresets.tsx
-git show feb3080:liner-desktop/src/features/player/engine/playerEngine.ts
+git show feb3080:vasyan-desktop/src/features/player/ui/SpeedPitchPicker.tsx
+git show feb3080:vasyan-desktop/src/features/player/ui/speed/TickRuler.tsx
+git show feb3080:vasyan-desktop/src/features/player/ui/speed/StepperRow.tsx
+git show feb3080:vasyan-desktop/src/features/player/ui/speed/SpeedPresets.tsx
+git show feb3080:vasyan-desktop/src/features/player/engine/playerEngine.ts
 ```
 
 Сверить шесть пресетов (0,8 / 0,9 / 1 / 1,15 / 1,25 / 1,35), горизонтальные шкалы под неподвижной стрелкой, кнопки − и + и сброс. Скорость 0,5–2 с шагом 0,05, тон от −12 до +12 полутонов с шагом 0,5. Проверить связь скорости и тона в обе стороны, независимый режим, сохранение для следующих треков, раскрытие шкалы реверберации 5–100 % и реальный звук при смене настроек. При перемотке и ускорении сверить время трека с текстом.

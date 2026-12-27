@@ -1,6 +1,7 @@
 package app.vasyan.android.playback
 
 import android.content.Context
+import app.vasyan.android.preferenceFileName
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
@@ -131,7 +132,7 @@ class LanConnectManager(
         .build()
 
     private val deviceId: String by lazy {
-        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = appContext.getSharedPreferences(appContext.preferenceFileName(PREFS_NAME), Context.MODE_PRIVATE)
         prefs.getString(KEY_DEVICE_ID, null) ?: UUID.randomUUID().toString().also { generated ->
             prefs.edit().putString(KEY_DEVICE_ID, generated).apply()
         }
@@ -739,7 +740,7 @@ class LanConnectManager(
     }
 
     private companion object {
-        const val PREFS_NAME = "liner_lan_connect"
+        const val PREFS_NAME = "vasyan_lan_connect"
         const val KEY_DEVICE_ID = "device_id_v1"
         const val DISCOVERY_PORT = 45788
         const val DISCOVER_PAYLOAD = "VASYAN_DISCOVER"

@@ -1,6 +1,7 @@
 package app.vasyan.android.data
 
 import android.content.Context
+import app.vasyan.android.preferenceFileName
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
@@ -26,7 +27,7 @@ class EncryptedSessionStorage(context: Context) : SessionStorage {
 
         EncryptedSharedPreferences.create(
             context.applicationContext,
-            PREFS_NAME,
+            context.applicationContext.preferenceFileName(PREFS_NAME),
             masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
@@ -82,7 +83,7 @@ class EncryptedSessionStorage(context: Context) : SessionStorage {
     }
 
     private companion object {
-        const val PREFS_NAME = "liner_encrypted_session"
+        const val PREFS_NAME = "vasyan_encrypted_session"
         const val KEY_SESSION = "auth_session_v1"
         const val KEY_EDGE_KEY = "edge_key_v1"
         const val KEY_CLEARANCE_COOKIE = "cf_clearance_v1"

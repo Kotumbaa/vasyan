@@ -11,7 +11,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import app.vasyan.android.ui.theme.LinerMotion
+import app.vasyan.android.ui.theme.VasyanMotion
 import app.vasyan.android.ui.theme.pressScale
 import app.vasyan.android.ui.theme.rememberReducedMotion
 import androidx.compose.foundation.layout.Arrangement
@@ -59,9 +59,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.vasyan.android.ui.components.LinerPanel
-import app.vasyan.android.ui.theme.LinerColors
-import app.vasyan.android.ui.theme.LinerShapes
+import app.vasyan.android.ui.components.VasyanPanel
+import app.vasyan.android.ui.theme.VasyanColors
+import app.vasyan.android.ui.theme.VasyanShapes
 
 @Composable
 fun LoginScreen(
@@ -70,8 +70,8 @@ fun LoginScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var passwordVisible by remember { mutableStateOf(false) }
     val reducedMotion = rememberReducedMotion()
-    val fastDuration = if (reducedMotion) 0 else LinerMotion.DURATION_FAST
-    val normalDuration = if (reducedMotion) 0 else LinerMotion.DURATION_NORMAL
+    val fastDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_FAST
+    val normalDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_NORMAL
 
     Box(
         modifier = Modifier
@@ -79,9 +79,9 @@ fun LoginScreen(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        LinerColors.LoginGlow.copy(alpha = 0.24f),
-                        LinerColors.LoginBackdrop,
-                        LinerColors.BgCanvas
+                        VasyanColors.LoginGlow.copy(alpha = 0.24f),
+                        VasyanColors.LoginBackdrop,
+                        VasyanColors.BgCanvas
                     )
                 )
             )
@@ -99,14 +99,14 @@ fun LoginScreen(
             Box(
                 modifier = Modifier
                     .size(64.dp)
-                    .clip(LinerShapes.BigArt)
-                    .background(LinerColors.HeroGlass),
+                    .clip(VasyanShapes.BigArt)
+                    .background(VasyanColors.HeroGlass),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.MusicNote,
                     contentDescription = null,
-                    tint = LinerColors.TextPrimary,
+                    tint = VasyanColors.TextPrimary,
                     modifier = Modifier.size(30.dp)
                 )
             }
@@ -115,8 +115,8 @@ fun LoginScreen(
                 AnimatedContent(
                     targetState = state.mode,
                     transitionSpec = {
-                        fadeIn(LinerMotion.easeOutTween(normalDuration)) togetherWith
-                            fadeOut(LinerMotion.easeOutTween(fastDuration))
+                        fadeIn(VasyanMotion.easeOutTween(normalDuration)) togetherWith
+                            fadeOut(VasyanMotion.easeOutTween(fastDuration))
                     },
                     label = "loginTitle"
                 ) { mode ->
@@ -127,22 +127,22 @@ fun LoginScreen(
                             AuthMode.TOKEN_IMPORT -> "Вход по токену"
                         },
                         style = MaterialTheme.typography.headlineMedium,
-                        color = LinerColors.TextPrimary
+                        color = VasyanColors.TextPrimary
                     )
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = "Ваша музыка, синхронизированная везде",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = LinerColors.TextSecondary
+                    color = VasyanColors.TextSecondary
                 )
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            LinerPanel(
+            VasyanPanel(
                 modifier = Modifier.fillMaxWidth(),
-                shape = LinerShapes.Panel,
+                shape = VasyanShapes.Panel,
                 containerColor = Color.White.copy(alpha = 0.07f),
                 borderColor = Color.Transparent
             ) {
@@ -151,20 +151,20 @@ fun LoginScreen(
                         .fillMaxWidth()
                         .padding(20.dp)
                         .animateContentSize(
-                            animationSpec = if (reducedMotion) tween(0) else LinerMotion.appleDefaultSpring()
+                            animationSpec = if (reducedMotion) tween(0) else VasyanMotion.appleDefaultSpring()
                         ),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     val fieldColors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Color.Transparent,
                         unfocusedBorderColor = Color.Transparent,
-                        focusedContainerColor = LinerColors.FillHover,
-                        unfocusedContainerColor = LinerColors.Fill,
-                        focusedTextColor = LinerColors.TextPrimary,
-                        unfocusedTextColor = LinerColors.TextPrimary,
-                        focusedLabelColor = LinerColors.TextSecondary,
-                        unfocusedLabelColor = LinerColors.TextTertiary,
-                        cursorColor = LinerColors.TextPrimary
+                        focusedContainerColor = VasyanColors.FillHover,
+                        unfocusedContainerColor = VasyanColors.Fill,
+                        focusedTextColor = VasyanColors.TextPrimary,
+                        unfocusedTextColor = VasyanColors.TextPrimary,
+                        focusedLabelColor = VasyanColors.TextSecondary,
+                        unfocusedLabelColor = VasyanColors.TextTertiary,
+                        cursorColor = VasyanColors.TextPrimary
                     )
 
                     if (!state.showTokenImport) {
@@ -174,7 +174,7 @@ fun LoginScreen(
                             label = { Text("Email") },
                             singleLine = true,
                             enabled = !state.isLoading,
-                            shape = LinerShapes.Item,
+                            shape = VasyanShapes.Item,
                             colors = fieldColors,
                             keyboardOptions = KeyboardOptions(
                                 keyboardType = KeyboardType.Email,
@@ -190,7 +190,7 @@ fun LoginScreen(
                                 label = { Text("Никнейм (a-z, 0-9, _)") },
                                 singleLine = true,
                                 enabled = !state.isLoading,
-                                shape = LinerShapes.Item,
+                                shape = VasyanShapes.Item,
                                 colors = fieldColors,
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Ascii,
@@ -205,7 +205,7 @@ fun LoginScreen(
                                 label = { Text("Отображаемое имя (необязательно)") },
                                 singleLine = true,
                                 enabled = !state.isLoading,
-                                shape = LinerShapes.Item,
+                                shape = VasyanShapes.Item,
                                 colors = fieldColors,
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Text,
@@ -221,7 +221,7 @@ fun LoginScreen(
                             label = { Text(if (state.isRegister) "Пароль (от 6 символов)" else "Пароль") },
                             singleLine = true,
                             enabled = !state.isLoading,
-                            shape = LinerShapes.Item,
+                            shape = VasyanShapes.Item,
                             colors = fieldColors,
                             visualTransformation = if (passwordVisible) {
                                 VisualTransformation.None
@@ -237,7 +237,7 @@ fun LoginScreen(
                                             Icons.Rounded.Visibility
                                         },
                                         contentDescription = null,
-                                        tint = LinerColors.TextTertiary
+                                        tint = VasyanColors.TextTertiary
                                     )
                                 }
                             },
@@ -263,7 +263,7 @@ fun LoginScreen(
                             minLines = 2,
                             maxLines = 4,
                             enabled = !state.isLoading,
-                            shape = LinerShapes.Item,
+                            shape = VasyanShapes.Item,
                             colors = fieldColors,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -271,15 +271,15 @@ fun LoginScreen(
 
                     AnimatedVisibility(
                         visible = !state.errorMessage.isNullOrBlank(),
-                        enter = expandVertically(LinerMotion.easeOutTween(fastDuration)) +
-                            fadeIn(LinerMotion.easeOutTween(fastDuration)),
-                        exit = shrinkVertically(LinerMotion.easeOutTween(fastDuration)) +
-                            fadeOut(LinerMotion.easeOutTween(fastDuration))
+                        enter = expandVertically(VasyanMotion.easeOutTween(fastDuration)) +
+                            fadeIn(VasyanMotion.easeOutTween(fastDuration)),
+                        exit = shrinkVertically(VasyanMotion.easeOutTween(fastDuration)) +
+                            fadeOut(VasyanMotion.easeOutTween(fastDuration))
                     ) {
                         Text(
                             text = state.errorMessage.orEmpty(),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = LinerColors.AccentWarning
+                            color = VasyanColors.AccentWarning
                         )
                     }
 
@@ -292,10 +292,10 @@ fun LoginScreen(
                             AuthMode.TOKEN_IMPORT -> viewModel::importSession
                         },
                         enabled = !state.isLoading,
-                        shape = LinerShapes.Pill,
+                        shape = VasyanShapes.Pill,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = LinerColors.BtnPrimaryBg,
-                            contentColor = LinerColors.BtnPrimaryText
+                            containerColor = VasyanColors.BtnPrimaryBg,
+                            contentColor = VasyanColors.BtnPrimaryText
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -305,7 +305,7 @@ fun LoginScreen(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.dp,
-                                color = LinerColors.BtnPrimaryText
+                                color = VasyanColors.BtnPrimaryText
                             )
                         } else {
                             Text(
@@ -333,7 +333,7 @@ fun LoginScreen(
                                 } else {
                                     "Нет аккаунта? Зарегистрироваться"
                                 },
-                                color = LinerColors.TextPrimary
+                                color = VasyanColors.TextPrimary
                             )
                         }
                     }
@@ -349,7 +349,7 @@ fun LoginScreen(
                             } else {
                                 "Войти по токену с ПК"
                             },
-                            color = LinerColors.TextSecondary
+                            color = VasyanColors.TextSecondary
                         )
                     }
                 }

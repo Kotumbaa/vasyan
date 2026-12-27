@@ -1,23 +1,23 @@
-# `liner-android` — Android-клиент (Kotlin + Jetpack Compose + Media3)
+# `vasyan-android` — Android-клиент (Kotlin + Jetpack Compose + Media3)
 
-`applicationId = "fun.tryliner.android"`, `minSdk = 26`, `targetSdk = 35`.
+`applicationId = "app.vasyan.android"`, `minSdk = 26`, `targetSdk = 35`.
 
-## Структура `liner-android/`
+## Структура `vasyan-android/`
 
 ```text
-liner-android\
+vasyan-android\
 ├── core\
 │   ├── model\                    # ApiError, Auth, Catalog, Cover, History, Leaderboards, Lyrics, Playlists, Pow, Recommendations, Track, Users
 │   ├── crypto\                   # Argon2id, ProofOfWorkSolver, WasmRequestSigner
 │   ├── lyrics\                   # LyricsModels, LyricsParser, SseEventParser
-│   └── network\                  # LinerApiClient, InnertubeClient, HumanCheck, SessionStorage
-└── app\src\main\java\fun\tryliner\android\
-    ├── LinerApplication.kt       # Инициализация Application и ImageLoader
+│   └── network\                  # VasyanApiClient, InnertubeClient, HumanCheck, SessionStorage
+└── app\src\main\java\app\vasyan\android\
+    ├── VasyanApplication.kt       # Инициализация Application и ImageLoader
     ├── AppContainer.kt           # DI-контейнер (API, PlayerController, LanConnectManager, DownloadManager, TrackLoudnessStore, PlaybackPreferencesStore)
     ├── MainActivity.kt           # Single-activity хост, edge-to-edge, onStart/onStop -> setUiForeground
     ├── data\EncryptedSessionStorage.kt
     ├── playback\
-    │   ├── LinerPlaybackService.kt          # Foreground MediaSessionService (Media3)
+    │   ├── VasyanPlaybackService.kt          # Foreground MediaSessionService (Media3)
     │   ├── PlayerController.kt              # Очередь, RepeatMode, воспроизведение, Local/Remote, Моя волна (оркестратор)
     │   ├── StreamResolver.kt                # Резолв стрима: гонка YT vs Relay 600 ms, LRU-кэш (50), preferRelay на 5 мин
     │   ├── LyricsController.kt              # SSE-лирика + fallback searchLyrics, отмена при уходе в фон
@@ -30,9 +30,9 @@ liner-android\
     │   ├── AudioLoudnessAnalyzer.kt         # Измерение LUFS (MediaExtractor + MediaCodec + ITU-R BS.1770)
     │   └── PlaybackPreferencesStore.kt      # Настройки приоритета и предпочитаемой платформы
     └── ui\
-        ├── LinerApp.kt                      # Навигация (3 вложенных графа), единый LocalAppHazeState, Top/Bottom Blur
+        ├── VasyanApp.kt                      # Навигация (3 вложенных графа), единый LocalAppHazeState, Top/Bottom Blur
         ├── theme\                           # Color.kt, Shape.kt, Motion.kt, Type.kt, Theme.kt
-        ├── components\                      # CoverAmbientExtractor, LinerComponents, TrackActionSheet, TrackRow, HumanCheckDialog
+        ├── components\                      # CoverAmbientExtractor, VasyanComponents, TrackActionSheet, TrackRow, HumanCheckDialog
         ├── home\                            # HomeScreen.kt, HomeViewModel.kt ("vasyan", миксы, Моя волна, тренды)
         ├── search\                          # SearchScreen.kt, SearchViewModel.kt
         ├── library\                         # LibraryScreen.kt, LibraryViewModel.kt (+ настройки источника)
@@ -49,15 +49,15 @@ liner-android\
   - Следующий трек очереди предзагружается в LRU `streamCache` (`MAX_STREAM_CACHE_ENTRIES = 50`) через `1s` после старта текущего.
   - При смене сети (4G ↔ Wi-Fi) `onPlayerError` и `playIndex` автоматически повторяют резолв/воспроизведение с текущей позиции `positionMs` до 3 раз (`1.5s * attempt`).
 - **Общее Rust-ядро (`vasyan-core` + `vasyan-ffi` через UniFFI):**
-  - `LinerApplication.onCreate()` инициализирует [`RustCoreBridge`](file:///c:/liner_mod/liner-android/app/src/main/java/fun/tryliner/android/core/RustCoreBridge.kt) (`libvasyan_ffi.so`, пакет `vasyan.core.ffi`) с `dataDir = context.filesDir`.
-  - `LinerApiClient` маршрутизирует все REST-запросы к Worker (поиск, каталог, библиотека, лайки, плейлисты, «Моя волна», авторизация, лирика, relay) через Rust `VasyanApiClient` (`reqwest` + `rustls-tls` + HTTP/2 + direct-IPv4 fallback) посредством `RawHttpExecutor`.
+  - `VasyanApplication.onCreate()` инициализирует [`RustCoreBridge`](../vasyan-android/app/src/main/java/app/vasyan/android/core/RustCoreBridge.kt) (`libvasyan_ffi.so`, пакет `vasyan.core.ffi`) с `dataDir = context.filesDir`.
+  - `VasyanApiClient` маршрутизирует все REST-запросы к Worker (поиск, каталог, библиотека, лайки, плейлисты, «Моя волна», авторизация, лирика, relay) через Rust `VasyanApiClient` (`reqwest` + `rustls-tls` + HTTP/2 + direct-IPv4 fallback) посредством `RawHttpExecutor`.
   - `StreamResolver` делегирует резолв потоков в общий Rust `VasyanStreamResolver` (`vasyan-core::stream_resolver` — LRU-кэш, приоритет платформ, подбор `sp:*` в YouTube Music с фильтрацией remix/cover/slowed/live, `TVHTML5` OAuth и 600 ms гонка YT vs Relay), `PlayerController` синхронизирует очередь/«Мою волну»/режим повтора с `VasyanPlaybackCore`, а `TrackDownloadManager` качает и замеряет громкость через `vasyan-core::download` (HLS `#EXT-X-MAP` fMP4 + чанки googlevideo + Symphonia). В `vasyan-ffi` также экспортирован `VasyanLanConnect` (`lan_connect.rs`). В `PlaybackSettingsDialog` добавлен вход в YouTube TV OAuth (`google.com/device`) через `RustCoreBridge`.
-  - Сборка `.so` и генерация Kotlin + Swift (iOS) биндингов: `liner-desktop-rs\scripts\build-android-ffi.ps1` (`cargo ndk -t arm64-v8a -P 26` + `uniffi-bindgen` → `liner-android\app\src\main\java\vasyan\core\ffi\` и `liner-desktop-rs\bindings\swift\`).
+  - Сборка `.so` и генерация Kotlin + Swift (iOS) биндингов: `vasyan-desktop\scripts\build-android-ffi.ps1` (`cargo ndk -t arm64-v8a -P 26` + `uniffi-bindgen` → `vasyan-android\app\src\main\java\vasyan\core\ffi\` и `vasyan-desktop\bindings\swift\`).
 - **Адаптивные чанки и офлайн:**
   - `ChunkedGoogleVideoDataSource` меняет размер чанка по запасу буфера впереди: `64 KB` → `128 KB` → `256 KB` → `512 KB` → `1 MB` → `2 MB`.
   - `TrackDownloadManager` поддерживает `sp:*`/`sc:*` через Worker relay + `downloadHls()` (включая `#EXT-X-MAP:URI="..."` init-сегмент для fMP4 и автоочистку битых `styp`-файлов без заголовка при старте), сериализует удаление под `downloadSemaphore`, а `redownloadAll()` перекачивает все офлайн-треки.
-  - **Автосохранение лайкнутых треков из `SimpleCache` (`TrackDownloadManager.promoteFromCacheIfAvailable`):** если трек находится в «Понравившемся» и полностью закеширован в `SimpleCache` (непрерывное покрытие `[0, contentLength)`), он атомарно копируется в постоянные загрузки `filesDir/downloads/<id>.audio` без повторного скачивания из сети (с замером громкости BS.1770). Срабатывает при нажатии лайка (`AppContainer.toggleLike`), при загрузке списка лайков (`LibraryViewModel.refresh`), а также автоматически по `Cache.Listener.onSpanAdded` и при переходе трека в `LinerPlaybackService`.
-  - `LinerPlaybackService` использует `bufferForPlaybackMs = 250 ms` и освобождает `chunkedDataSourceFactory` в `onDestroy()`.
+  - **Автосохранение лайкнутых треков из `SimpleCache` (`TrackDownloadManager.promoteFromCacheIfAvailable`):** если трек находится в «Понравившемся» и полностью закеширован в `SimpleCache` (непрерывное покрытие `[0, contentLength)`), он атомарно копируется в постоянные загрузки `filesDir/downloads/<id>.audio` без повторного скачивания из сети (с замером громкости BS.1770). Срабатывает при нажатии лайка (`AppContainer.toggleLike`), при загрузке списка лайков (`LibraryViewModel.refresh`), а также автоматически по `Cache.Listener.onSpanAdded` и при переходе трека в `VasyanPlaybackService`.
+  - `VasyanPlaybackService` использует `bufferForPlaybackMs = 250 ms` и освобождает `chunkedDataSourceFactory` в `onDestroy()`.
 - **Нормализация громкости:**
   - Статическая нормализация на уровне трека через `player.volume` (`10^(-loudnessDb/20)` в `[0.25, 1.0]`, либо `0.90f` при отсутствии `loudnessDb`), без real-time DSP (`LoudnessEnhancer` / `DynamicsProcessing`), чтобы не искажать динамику.
   - `TrackLoudnessStore` сохраняет значения на диске, `AudioLoudnessAnalyzer` измеряет громкость как скачанных файлов, так и удалённых потоков до полного скачивания (`measureRemoteSampledLoudnessDb`) и синхронизирует с воркером (`POST /v1/stream/loudness`).
@@ -65,5 +65,5 @@ liner-android\
   - В фоне `PlayerController` останавливает `200 ms` тикер позиции (`positionTickerJob`) и не открывает фоновые SSE-потоки лирики (`loadLyrics` вызывается лениво при возврате в UI); `LanConnectManager` не шлёт UDP broadcast'ы и не перебирает `NetworkInterface`; `AppContainer` собирает `userAgent` из `Build.VERSION.RELEASE`/`Build.MODEL` без `WebSettings.getDefaultUserAgent` (не поднимает процесс WebView на 55 МБ).
 
 ## Навигация и Моя волна
-- **3 независимых вложенных графа (`LinerApp.kt`):** `TAB_HOME`, `TAB_SEARCH`, `TAB_LIBRARY` со своими back stack'ами, подсветкой через `destination.hierarchy`, симметричными переходами и переходом к альбому по тапу на название трека в `NowPlayingScreen`.
+- **3 независимых вложенных графа (`VasyanApp.kt`):** `TAB_HOME`, `TAB_SEARCH`, `TAB_LIBRARY` со своими back stack'ами, подсветкой через `destination.hierarchy`, симметричными переходами и переходом к альбому по тапу на название трека в `NowPlayingScreen`.
 - **Моя волна (`startMyWave` / `maybeRefillWave`):** автоподгрузка за ≤3 трека до конца очереди (`excludeIds` до 150).

@@ -61,7 +61,7 @@ object RustCoreBridge {
         val client = apiClient ?: synchronized(this) {
             apiClient ?: VasyanApiClient(baseUrl).also { apiClient = it }
         }
-        Log.i(TAG, "LinerApiClient HTTP transport wired to Rust VasyanApiClient ($baseUrl)")
+        Log.i(TAG, "VasyanApiClient HTTP transport wired to Rust VasyanApiClient ($baseUrl)")
         return RawHttpExecutor { method, url, headers, body ->
             withContext(Dispatchers.IO) {
                 val ffiHeaders = headers.map { (k, v) -> FfiHttpHeader(name = k, value = v) }

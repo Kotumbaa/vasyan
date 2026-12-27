@@ -18,7 +18,7 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
-import app.vasyan.android.ui.theme.LinerColors
+import app.vasyan.android.ui.theme.VasyanColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -140,7 +140,7 @@ object CoverAmbientExtractor {
         val l = hsl[2]
 
         if (s < 0.12f) {
-            return Color.White to LinerColors.AmbientBlue
+            return Color.White to VasyanColors.AmbientBlue
         }
 
         val accentL = max(0.65f, min(0.82f, if (l < 0.45f) 0.70f else l))

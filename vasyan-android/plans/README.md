@@ -1,4 +1,4 @@
-# Animation Improvement Plans (`liner-android`)
+# Animation Improvement Plans (`vasyan-android`)
 
 Baseline commit: `bcb517b`
 

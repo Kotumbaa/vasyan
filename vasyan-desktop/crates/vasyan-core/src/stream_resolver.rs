@@ -1,4 +1,4 @@
-use crate::api::LinerApi;
+use crate::api::VasyanApi;
 use crate::innertube;
 use crate::logger;
 use crate::models::{ResolvedRelayStream, Track};
@@ -123,7 +123,7 @@ impl StreamResolver {
 
     pub async fn resolve(
         &self,
-        api: &LinerApi,
+        api: &VasyanApi,
         track: &Track,
         priority: PlatformPriority,
         verify_stream: bool,
@@ -136,7 +136,7 @@ impl StreamResolver {
     /// googlevideo probe, since the actual download immediately validates the URL.
     pub async fn resolve_for_playback(
         &self,
-        api: &LinerApi,
+        api: &VasyanApi,
         track: &Track,
         priority: PlatformPriority,
     ) -> Result<ResolvedRelayStream, String> {
@@ -145,7 +145,7 @@ impl StreamResolver {
 
     async fn resolve_inner(
         &self,
-        api: &LinerApi,
+        api: &VasyanApi,
         track: &Track,
         priority: PlatformPriority,
         verify_stream: bool,
@@ -170,7 +170,7 @@ impl StreamResolver {
 
     async fn resolve_uncached(
         &self,
-        api: &LinerApi,
+        api: &VasyanApi,
         track: &Track,
         priority: PlatformPriority,
         verify_stream: bool,
@@ -410,7 +410,7 @@ fn youtube_recording_candidates(
 }
 
 pub async fn resolve_youtube_recording(
-    api: &LinerApi,
+    api: &VasyanApi,
     track: &Track,
     verify_stream: bool,
 ) -> Result<ResolvedRelayStream, String> {
@@ -418,7 +418,7 @@ pub async fn resolve_youtube_recording(
 }
 
 pub async fn resolve_youtube_recording_with_probe(
-    api: &LinerApi,
+    api: &VasyanApi,
     track: &Track,
     await_visitor: bool,
     verify_probe: bool,
@@ -459,7 +459,7 @@ fn youtube_publication_unavailable(error: &str) -> bool {
 }
 
 pub async fn resolve_alternate_youtube_recording(
-    api: &LinerApi,
+    api: &VasyanApi,
     track: &Track,
     verify_stream: bool,
     rejected_id: &str,
@@ -475,7 +475,7 @@ pub async fn resolve_alternate_youtube_recording(
 }
 
 pub async fn resolve_alternate_youtube_recording_with_probe(
-    api: &LinerApi,
+    api: &VasyanApi,
     track: &Track,
     await_visitor: bool,
     verify_probe: bool,
@@ -490,7 +490,7 @@ pub async fn resolve_alternate_youtube_recording_with_probe(
 }
 
 async fn resolve_via_youtube_music_search(
-    api: &LinerApi,
+    api: &VasyanApi,
     track: &Track,
     verify_stream: bool,
     excluded_id: Option<&str>,

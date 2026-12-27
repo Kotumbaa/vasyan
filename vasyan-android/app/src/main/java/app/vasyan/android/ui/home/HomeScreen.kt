@@ -87,13 +87,13 @@ import app.vasyan.android.core.model.WaveVibe
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.material3.Surface
-import app.vasyan.android.ui.components.LinerCoverArt
-import app.vasyan.android.ui.components.LinerGlassPillButton
-import app.vasyan.android.ui.components.LinerPanel
+import app.vasyan.android.ui.components.VasyanCoverArt
+import app.vasyan.android.ui.components.VasyanGlassPillButton
+import app.vasyan.android.ui.components.VasyanPanel
 import app.vasyan.android.ui.components.TrackRow
-import app.vasyan.android.ui.theme.LinerColors
-import app.vasyan.android.ui.theme.LinerMotion
-import app.vasyan.android.ui.theme.LinerShapes
+import app.vasyan.android.ui.theme.VasyanColors
+import app.vasyan.android.ui.theme.VasyanMotion
+import app.vasyan.android.ui.theme.VasyanShapes
 import app.vasyan.android.ui.theme.pressScale
 import app.vasyan.android.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -162,7 +162,7 @@ fun HomeScreen(
         ) {
             Crossfade(
                 targetState = contentPhase,
-                animationSpec = LinerMotion.easeOutTween(if (reducedMotion) 0 else LinerMotion.DURATION_NORMAL),
+                animationSpec = VasyanMotion.easeOutTween(if (reducedMotion) 0 else VasyanMotion.DURATION_NORMAL),
                 label = "homeContentPhase"
             ) { phase ->
                 when (phase) {
@@ -183,8 +183,8 @@ fun HomeScreen(
                                 .padding(horizontal = 16.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            LinerPanel(
-                                shape = LinerShapes.Panel,
+                            VasyanPanel(
+                                shape = VasyanShapes.Panel,
                                 containerColor = Color.White.copy(alpha = 0.07f),
                                 borderColor = Color.Transparent
                             ) {
@@ -195,10 +195,10 @@ fun HomeScreen(
                                     Text(
                                         text = state.errorMessage.orEmpty(),
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = LinerColors.TextSecondary
+                                        color = VasyanColors.TextSecondary
                                     )
                                     Spacer(modifier = Modifier.height(14.dp))
-                                    LinerGlassPillButton(onClick = viewModel::refresh) {
+                                    VasyanGlassPillButton(onClick = viewModel::refresh) {
                                         Text("Попробовать снова")
                                     }
                                 }
@@ -215,10 +215,10 @@ fun HomeScreen(
                                 Text(
                                     text = "Пока здесь пусто",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = LinerColors.TextSecondary
+                                    color = VasyanColors.TextSecondary
                                 )
                                 Spacer(modifier = Modifier.height(12.dp))
-                                LinerGlassPillButton(onClick = viewModel::refresh) {
+                                VasyanGlassPillButton(onClick = viewModel::refresh) {
                                     Text("Обновить")
                                 }
                             }
@@ -238,8 +238,8 @@ fun HomeScreen(
                                 PullToRefreshDefaults.Indicator(
                                     state = pullRefreshState,
                                     isRefreshing = isRefreshing,
-                                    containerColor = LinerColors.BgElevated,
-                                    color = LinerColors.TextPrimary,
+                                    containerColor = VasyanColors.BgElevated,
+                                    color = VasyanColors.TextPrimary,
                                     modifier = Modifier
                                         .align(Alignment.TopCenter)
                                         .padding(top = headerOverlayHeight + 6.dp)
@@ -370,8 +370,8 @@ fun HomeScreen(
                                     Column(
                                         modifier = Modifier
                                             .width(304.dp)
-                                            .clip(LinerShapes.Item)
-                                            .background(LinerColors.FillSubtle)
+                                            .clip(VasyanShapes.Item)
+                                            .background(VasyanColors.FillSubtle)
                                             .padding(vertical = 4.dp)
                                     ) {
                                         colTracks.forEachIndexed { rowIdx, track ->
@@ -486,7 +486,7 @@ fun HomeScreen(
                 Text(
                     text = "vasyan",
                     style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                    color = LinerColors.TextPrimary
+                    color = VasyanColors.TextPrimary
                 )
 
                 Surface(
@@ -495,7 +495,7 @@ fun HomeScreen(
                         isSettingsOpen = true
                     },
                     shape = CircleShape,
-                    color = LinerColors.HeroGlass,
+                    color = VasyanColors.HeroGlass,
                     modifier = Modifier.size(36.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -537,20 +537,20 @@ private fun QuickAccessTile(
     val interactionSource = remember { MutableInteractionSource() }
     val reducedMotion = rememberReducedMotion()
     val bgColor by animateColorAsState(
-        targetValue = if (isPlayingCurrent) LinerColors.FillHover else LinerColors.Fill,
-        animationSpec = LinerMotion.easeOutTween(if (reducedMotion) 0 else LinerMotion.DURATION_FAST),
+        targetValue = if (isPlayingCurrent) VasyanColors.FillHover else VasyanColors.Fill,
+        animationSpec = VasyanMotion.easeOutTween(if (reducedMotion) 0 else VasyanMotion.DURATION_FAST),
         label = "quickTileBg"
     )
     Row(
         modifier = modifier
             .height(52.dp)
             .pressScale(interactionSource, targetScale = 0.97f)
-            .clip(LinerShapes.Control)
+            .clip(VasyanShapes.Control)
             .background(bgColor)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        LinerCoverArt(
+        VasyanCoverArt(
             url = track.cover?.url ?: track.cover?.fallbackUrl,
             contentDescription = track.title,
             size = 52.dp,
@@ -563,7 +563,7 @@ private fun QuickAccessTile(
                 lineHeight = 15.sp,
                 fontWeight = FontWeight.SemiBold
             ),
-            color = LinerColors.TextPrimary,
+            color = VasyanColors.TextPrimary,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
@@ -588,7 +588,7 @@ private fun HomeSectionHeader(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = LinerColors.TextTertiary,
+            tint = VasyanColors.TextTertiary,
             modifier = Modifier.size(20.dp)
         )
         Text(
@@ -597,7 +597,7 @@ private fun HomeSectionHeader(
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold
             ),
-            color = LinerColors.TextPrimary
+            color = VasyanColors.TextPrimary
         )
     }
 }
@@ -620,7 +620,7 @@ private fun SquareTrackCard(
             .padding(bottom = 4.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
-            LinerCoverArt(
+            VasyanCoverArt(
                 url = track.cover?.url ?: track.cover?.fallbackUrl,
                 contentDescription = track.title,
                 size = 132.dp,
@@ -628,20 +628,20 @@ private fun SquareTrackCard(
             )
             androidx.compose.animation.AnimatedVisibility(
                 visible = isPlayingCurrent,
-                enter = fadeIn(LinerMotion.easeOutTween(if (reducedMotion) 0 else LinerMotion.DURATION_FAST)),
-                exit = fadeOut(LinerMotion.easeOutTween(if (reducedMotion) 0 else LinerMotion.DURATION_FAST))
+                enter = fadeIn(VasyanMotion.easeOutTween(if (reducedMotion) 0 else VasyanMotion.DURATION_FAST)),
+                exit = fadeOut(VasyanMotion.easeOutTween(if (reducedMotion) 0 else VasyanMotion.DURATION_FAST))
             ) {
                 Box(
                     modifier = Modifier
                         .size(132.dp)
                         .clip(cardShape)
-                        .background(LinerColors.AmbientBase.copy(alpha = 0.52f)),
+                        .background(VasyanColors.AmbientBase.copy(alpha = 0.52f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.GraphicEq,
                         contentDescription = null,
-                        tint = LinerColors.TextPrimary,
+                        tint = VasyanColors.TextPrimary,
                         modifier = Modifier.size(28.dp)
                     )
                 }
@@ -655,14 +655,14 @@ private fun SquareTrackCard(
             style = MaterialTheme.typography.labelLarge.copy(
                 fontWeight = if (isPlayingCurrent) FontWeight.SemiBold else FontWeight.Medium
             ),
-            color = LinerColors.TextPrimary,
+            color = VasyanColors.TextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Text(
             text = track.artistNames.ifBlank { "Неизвестный артист" },
             style = MaterialTheme.typography.bodySmall,
-            color = LinerColors.TextSecondary,
+            color = VasyanColors.TextSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -694,7 +694,7 @@ private fun DailyMixCard(
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .padding(bottom = 4.dp)
     ) {
-        LinerCoverArt(
+        VasyanCoverArt(
             url = coverUrl,
             contentDescription = mix.title,
             size = 132.dp,
@@ -706,7 +706,7 @@ private fun DailyMixCard(
         Text(
             text = mix.title,
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-            color = LinerColors.TextPrimary,
+            color = VasyanColors.TextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -714,7 +714,7 @@ private fun DailyMixCard(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = LinerColors.TextSecondary,
+                color = VasyanColors.TextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -733,13 +733,13 @@ private fun MyWaveBanner(
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = rememberReducedMotion()
-    val fastDuration = if (reducedMotion) 0 else LinerMotion.DURATION_FAST
+    val fastDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_FAST
     val playInteraction = remember { MutableInteractionSource() }
 
-    LinerPanel(
+    VasyanPanel(
         modifier = modifier.fillMaxWidth(),
-        shape = LinerShapes.BigArt,
-        containerColor = LinerColors.FillSubtle,
+        shape = VasyanShapes.BigArt,
+        containerColor = VasyanColors.FillSubtle,
         borderColor = Color.Transparent
     ) {
         Box(
@@ -769,7 +769,7 @@ private fun MyWaveBanner(
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
-                                .clip(LinerShapes.Item)
+                                .clip(VasyanShapes.Item)
                                 .background(
                                     if (isActive) Color.White else Color.White.copy(alpha = 0.12f)
                                 ),
@@ -778,7 +778,7 @@ private fun MyWaveBanner(
                             Icon(
                                 imageVector = Icons.Rounded.Waves,
                                 contentDescription = null,
-                                tint = if (isActive) LinerColors.BtnPrimaryText else LinerColors.TextPrimary,
+                                tint = if (isActive) VasyanColors.BtnPrimaryText else VasyanColors.TextPrimary,
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -789,7 +789,7 @@ private fun MyWaveBanner(
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.Bold
                                 ),
-                                color = LinerColors.TextPrimary
+                                color = VasyanColors.TextPrimary
                             )
                             Text(
                                 text = if (isActive) {
@@ -798,7 +798,7 @@ private fun MyWaveBanner(
                                     "Бесконечный поток под твой вкус"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = LinerColors.TextSecondary,
+                                color = VasyanColors.TextSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -812,7 +812,7 @@ private fun MyWaveBanner(
                         enabled = !isLoading,
                         interactionSource = playInteraction,
                         shape = CircleShape,
-                        color = LinerColors.BtnPrimaryBg,
+                        color = VasyanColors.BtnPrimaryBg,
                         modifier = Modifier
                             .height(40.dp)
                             .pressScale(playInteraction, targetScale = 0.95f)
@@ -826,20 +826,20 @@ private fun MyWaveBanner(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
-                                    color = LinerColors.BtnPrimaryText
+                                    color = VasyanColors.BtnPrimaryText
                                 )
                             } else {
                                 Icon(
                                     imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = null,
-                                    tint = LinerColors.BtnPrimaryText,
+                                    tint = VasyanColors.BtnPrimaryText,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
                             Text(
                                 text = if (isPlaying) "Пауза" else "Слушать",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = LinerColors.BtnPrimaryText
+                                color = VasyanColors.BtnPrimaryText
                             )
                         }
                     }
@@ -857,18 +857,18 @@ private fun MyWaveBanner(
                         val chipInteraction = remember(vibe) { MutableInteractionSource() }
                         val chipBg by animateColorAsState(
                             targetValue = if (isSelected) Color.White else Color.White.copy(alpha = 0.08f),
-                            animationSpec = LinerMotion.easeOutTween(fastDuration),
+                            animationSpec = VasyanMotion.easeOutTween(fastDuration),
                             label = "waveVibeChipBg"
                         )
                         val chipText by animateColorAsState(
-                            targetValue = if (isSelected) LinerColors.BtnPrimaryText else LinerColors.TextSecondary,
-                            animationSpec = LinerMotion.easeOutTween(fastDuration),
+                            targetValue = if (isSelected) VasyanColors.BtnPrimaryText else VasyanColors.TextSecondary,
+                            animationSpec = VasyanMotion.easeOutTween(fastDuration),
                             label = "waveVibeChipText"
                         )
                         Surface(
                             onClick = { onSelectVibe(vibe) },
                             interactionSource = chipInteraction,
-                            shape = LinerShapes.Control,
+                            shape = VasyanShapes.Control,
                             color = chipBg,
                             modifier = Modifier.pressScale(chipInteraction, targetScale = 0.95f)
                         ) {

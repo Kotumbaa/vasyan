@@ -1,18 +1,18 @@
 /**
- * Liner: Перенос треков из плейлиста в «Лайкнутые» (Liked Tracks)
+ * Vasyan: Перенос треков из плейлиста в «Лайкнутые» (Liked Tracks)
  *
  * Как использовать:
- * 1. Импортируйте плейлист из Spotify в Liner стандартным способом (Создать плейлист -> Импорт).
- * 2. В открытом окне Liner нажмите F12 (или Ctrl+Shift+I) и откройте вкладку Console.
+ * 1. Импортируйте плейлист из Spotify в Vasyan стандартным способом (Создать плейлист -> Импорт).
+ * 2. В открытом окне Vasyan нажмите F12 (или Ctrl+Shift+I) и откройте вкладку Console.
  * 3. Скопируйте и вставьте весь этот файл в консоль, затем нажмите Enter.
  * 4. Следуйте подсказке в консоли:
- *    - await linerLikeHelper.list()                    // показать список плейлистов
- *    - await linerLikeHelper.transfer(1)               // перенести плейлист №1 из списка
- *    - await linerLikeHelper.transfer("Мой плейлист")  // перенести по названию или ID
- *    - await linerLikeHelper.transferCurrent()         // перенести открытый сейчас плейлист
- *    - await linerLikeHelper.syncOrder(1)              // расставить треки в «Лайкнутых» строго в порядке плейлиста №1
- *    - await linerLikeHelper.syncCurrentOrder()        // то же самое для открытого сейчас плейлиста
- *    - linerLikeHelper.stop()                          // остановить перенос / сортировку
+ *    - await vasyanLikeHelper.list()                    // показать список плейлистов
+ *    - await vasyanLikeHelper.transfer(1)               // перенести плейлист №1 из списка
+ *    - await vasyanLikeHelper.transfer("Мой плейлист")  // перенести по названию или ID
+ *    - await vasyanLikeHelper.transferCurrent()         // перенести открытый сейчас плейлист
+ *    - await vasyanLikeHelper.syncOrder(1)              // расставить треки в «Лайкнутых» строго в порядке плейлиста №1
+ *    - await vasyanLikeHelper.syncCurrentOrder()        // то же самое для открытого сейчас плейлиста
+ *    - vasyanLikeHelper.stop()                          // остановить перенос / сортировку
  *
  * Опции (второй аргумент transfer / первый аргумент transferCurrent):
  *    {
@@ -26,14 +26,14 @@
 (async () => {
   const API_BASE =
     (typeof globalThis !== "undefined" &&
-      (globalThis.LINER_API_BASE ||
-        (typeof process !== "undefined" && process.env?.LINER_API_BASE))) ||
-    "https://liner-worker.vasyan.workers.dev";
-  const bridge = window.linerElectron;
+      (globalThis.VASYAN_API_BASE ||
+        (typeof process !== "undefined" && process.env?.VASYAN_API_BASE))) ||
+    "https://vasyan-worker.vasyan.workers.dev";
+  const bridge = window.vasyanElectron;
 
   if (!bridge || typeof bridge.signRequest !== "function" || !bridge.authSession) {
     console.error(
-      "[linerLikeHelper] window.linerElectron не найден. Запустите скрипт в DevTools (F12) внутри приложения Liner.",
+      "[vasyanLikeHelper] window.vasyanElectron не найден. Запустите скрипт в DevTools (F12) внутри приложения Vasyan.",
     );
     return;
   }
@@ -71,7 +71,7 @@
     for (let attempt = 0; attempt <= retries; attempt++) {
       let session = bridge.authSession.get();
       if (!session?.accessToken) {
-        throw new Error("Вы не авторизованы в Liner (нет активной сессии).");
+        throw new Error("Вы не авторизованы в Vasyan (нет активной сессии).");
       }
 
       const signed = await bridge.signRequest({
@@ -91,9 +91,9 @@
       if (session.user?.id) headers["x-user-id"] = String(session.user.id);
       if (session.user?.username) headers["x-user-name"] = String(session.user.username);
       if (signed?.signature) {
-        headers["x-liner-signature"] = signed.signature;
-        headers["x-liner-timestamp"] = String(signed.timestamp);
-        headers["x-liner-nonce"] = signed.nonce;
+        headers["x-vasyan-signature"] = signed.signature;
+        headers["x-vasyan-timestamp"] = String(signed.timestamp);
+        headers["x-vasyan-nonce"] = signed.nonce;
       }
 
       const res = await fetch(`${API_BASE}${path}`, {
@@ -109,7 +109,7 @@
 
       if (res.status === 401 && !refreshedOnce && session.refreshToken) {
         refreshedOnce = true;
-        console.warn("[linerLikeHelper] Токен истёк, обновляем сессию...");
+        console.warn("[vasyanLikeHelper] Токен истёк, обновляем сессию...");
         const refreshed = await bridge.authSession.refresh({
           apiBaseUrl: API_BASE,
           refreshToken: session.refreshToken,
@@ -128,7 +128,7 @@
               ? retryAfter * 1000
               : Math.min(15000, 1000 * Math.pow(2, attempt));
           console.warn(
-            `[linerLikeHelper] HTTP ${res.status} на ${method} ${path}, повтор через ${waitMs} мс...`,
+            `[vasyanLikeHelper] HTTP ${res.status} на ${method} ${path}, повтор через ${waitMs} мс...`,
           );
           await sleep(waitMs);
           continue;
@@ -155,7 +155,7 @@
     cachedPlaylists = items;
 
     if (items.length === 0) {
-      console.log("[linerLikeHelper] Плейлистов не найдено.");
+      console.log("[vasyanLikeHelper] Плейлистов не найдено.");
       return [];
     }
 
@@ -266,7 +266,7 @@
     abortRequested = false;
 
     const target = await resolvePlaylist(selector);
-    console.log(`[linerLikeHelper] Загружаем плейлист "${target.title}" (${target.id})...`);
+    console.log(`[vasyanLikeHelper] Загружаем плейлист "${target.title}" (${target.id})...`);
 
     const detail = await apiRequest(`/v1/me/playlists/${encodeURIComponent(target.id)}`);
     const playlistTitle = detail?.playlist?.title || target.title;
@@ -290,20 +290,20 @@
     }
 
     console.log(
-      `[linerLikeHelper] В плейлисте "${playlistTitle}" найдено уникальных треков: ${tracks.length}` +
+      `[vasyanLikeHelper] В плейлисте "${playlistTitle}" найдено уникальных треков: ${tracks.length}` +
         (localSkipped ? ` (пропущено локальных: ${localSkipped})` : ""),
     );
 
     if (tracks.length === 0) {
-      console.log("[linerLikeHelper] Нечего переносить.");
+      console.log("[vasyanLikeHelper] Нечего переносить.");
       return { total: 0, liked: 0, skipped: 0, failed: [] };
     }
 
     let alreadyLiked = new Set();
     if (skipAlreadyLiked) {
-      console.log("[linerLikeHelper] Загружаем список уже лайкнутых треков...");
+      console.log("[vasyanLikeHelper] Загружаем список уже лайкнутых треков...");
       alreadyLiked = await fetchAllLikedIds();
-      console.log(`[linerLikeHelper] Уже лайкнуто треков в аккаунте: ${alreadyLiked.size}`);
+      console.log(`[vasyanLikeHelper] Уже лайкнуто треков в аккаунте: ${alreadyLiked.size}`);
     }
 
     const queue = preserveOrder ? [...tracks].reverse() : [...tracks];
@@ -311,7 +311,7 @@
     const skippedCount = queue.length - toLike.length;
 
     console.log(
-      `[linerLikeHelper] К переносу: ${toLike.length}, уже в лайкнутых (пропуск): ${skippedCount}` +
+      `[vasyanLikeHelper] К переносу: ${toLike.length}, уже в лайкнутых (пропуск): ${skippedCount}` +
         (dryRun ? " [DRY RUN — изменения НЕ вносятся]" : ""),
     );
 
@@ -320,7 +320,7 @@
 
     for (let i = 0; i < toLike.length; i++) {
       if (abortRequested) {
-        console.warn(`[linerLikeHelper] Остановлено пользователем на ${i}/${toLike.length}.`);
+        console.warn(`[vasyanLikeHelper] Остановлено пользователем на ${i}/${toLike.length}.`);
         break;
       }
 
@@ -351,25 +351,25 @@
     }
 
     console.log(
-      `[linerLikeHelper] Готово! Лайкнуто: ${likedCount}, пропущено (уже были): ${skippedCount}, ошибок: ${failed.length}.`,
+      `[vasyanLikeHelper] Готово! Лайкнуто: ${likedCount}, пропущено (уже были): ${skippedCount}, ошибок: ${failed.length}.`,
     );
 
     if (failed.length > 0) {
-      console.warn("[linerLikeHelper] Не удалось лайкнуть следующие треки:");
+      console.warn("[vasyanLikeHelper] Не удалось лайкнуть следующие треки:");
       console.table(failed);
     }
 
     if (deletePlaylistAfter && !dryRun && !abortRequested && failed.length === 0) {
-      console.log(`[linerLikeHelper] Удаляем исходный плейлист "${playlistTitle}"...`);
+      console.log(`[vasyanLikeHelper] Удаляем исходный плейлист "${playlistTitle}"...`);
       await apiRequest(`/v1/me/playlists/${encodeURIComponent(target.id)}`, {
         method: "DELETE",
       });
-      console.log("[linerLikeHelper] Исходный плейлист удалён.");
+      console.log("[vasyanLikeHelper] Исходный плейлист удалён.");
     }
 
     if (!dryRun && likedCount > 0) {
       console.log(
-        "[linerLikeHelper] Нажмите Ctrl+R (или перезапустите Liner), чтобы список «Лайкнутые» обновился в интерфейсе.",
+        "[vasyanLikeHelper] Нажмите Ctrl+R (или перезапустите Vasyan), чтобы список «Лайкнутые» обновился в интерфейсе.",
       );
     }
 
@@ -389,7 +389,7 @@
 
     const target = await resolvePlaylist(selector);
     console.log(
-      `[linerLikeHelper] Загружаем плейлист "${target.title}" (${target.id}) для синхронизации порядка...`,
+      `[vasyanLikeHelper] Загружаем плейлист "${target.title}" (${target.id}) для синхронизации порядка...`,
     );
 
     const detail = await apiRequest(`/v1/me/playlists/${encodeURIComponent(target.id)}`);
@@ -413,16 +413,16 @@
     }
 
     console.log(
-      `[linerLikeHelper] В плейлисте "${playlistTitle}" найдено уникальных треков: ${tracks.length}` +
+      `[vasyanLikeHelper] В плейлисте "${playlistTitle}" найдено уникальных треков: ${tracks.length}` +
         (localSkipped ? ` (пропущено локальных: ${localSkipped})` : ""),
     );
 
     if (tracks.length === 0) {
-      console.log("[linerLikeHelper] Нечего сортировать.");
+      console.log("[vasyanLikeHelper] Нечего сортировать.");
       return { total: 0, updated: 0, kept: 0, failed: [] };
     }
 
-    console.log("[linerLikeHelper] Загружаем текущий порядок «Лайкнутых»...");
+    console.log("[vasyanLikeHelper] Загружаем текущий порядок «Лайкнутых»...");
     const currentAllLiked = await fetchAllLikedOrder();
     const likedSet = new Set(currentAllLiked);
     const playlistIdSet = new Set(tracks.map((t) => t.id));
@@ -444,12 +444,12 @@
     const toProcess = tracks.slice(0, tracks.length - keptSuffix).reverse();
 
     console.log(
-      `[linerLikeHelper] Уже на своих местах (снизу): ${keptSuffix}, нужно переставить/добавить: ${toProcess.length}` +
+      `[vasyanLikeHelper] Уже на своих местах (снизу): ${keptSuffix}, нужно переставить/добавить: ${toProcess.length}` +
         (dryRun ? " [DRY RUN — изменения НЕ вносятся]" : ""),
     );
 
     if (toProcess.length === 0) {
-      console.log("[linerLikeHelper] Порядок уже полностью совпадает с плейлистом!");
+      console.log("[vasyanLikeHelper] Порядок уже полностью совпадает с плейлистом!");
       return { total: tracks.length, updated: 0, kept: keptSuffix, failed: [] };
     }
 
@@ -458,7 +458,7 @@
 
     for (let i = 0; i < toProcess.length; i++) {
       if (abortRequested) {
-        console.warn(`[linerLikeHelper] Остановлено пользователем на ${i}/${toProcess.length}.`);
+        console.warn(`[vasyanLikeHelper] Остановлено пользователем на ${i}/${toProcess.length}.`);
         break;
       }
 
@@ -501,25 +501,25 @@
     }
 
     console.log(
-      `[linerLikeHelper] Готово! Переставлено/добавлено: ${updatedCount}, оставлено на месте: ${keptSuffix}, ошибок: ${failed.length}.`,
+      `[vasyanLikeHelper] Готово! Переставлено/добавлено: ${updatedCount}, оставлено на месте: ${keptSuffix}, ошибок: ${failed.length}.`,
     );
 
     if (failed.length > 0) {
-      console.warn("[linerLikeHelper] Ошибки при обработке треков:");
+      console.warn("[vasyanLikeHelper] Ошибки при обработке треков:");
       console.table(failed);
     }
 
     if (deletePlaylistAfter && !dryRun && !abortRequested && failed.length === 0) {
-      console.log(`[linerLikeHelper] Удаляем исходный плейлист "${playlistTitle}"...`);
+      console.log(`[vasyanLikeHelper] Удаляем исходный плейлист "${playlistTitle}"...`);
       await apiRequest(`/v1/me/playlists/${encodeURIComponent(target.id)}`, {
         method: "DELETE",
       });
-      console.log("[linerLikeHelper] Исходный плейлист удалён.");
+      console.log("[vasyanLikeHelper] Исходный плейлист удалён.");
     }
 
     if (!dryRun && updatedCount > 0) {
       console.log(
-        "[linerLikeHelper] Нажмите Ctrl+R (или перезапустите Liner), чтобы список «Лайкнутые» обновился в новом порядке.",
+        "[vasyanLikeHelper] Нажмите Ctrl+R (или перезапустите Vasyan), чтобы список «Лайкнутые» обновился в новом порядке.",
       );
     }
 
@@ -530,7 +530,7 @@
     const id = getCurrentPlaylistId();
     if (!id) {
       throw new Error(
-        "Сейчас не открыт ни один плейлист. Откройте нужный плейлист в Liner или используйте linerLikeHelper.syncOrder(1).",
+        "Сейчас не открыт ни один плейлист. Откройте нужный плейлист в Vasyan или используйте vasyanLikeHelper.syncOrder(1).",
       );
     }
     return syncOrder(id, options);
@@ -540,13 +540,13 @@
     const id = getCurrentPlaylistId();
     if (!id) {
       throw new Error(
-        "Сейчас не открыт ни один плейлист. Откройте нужный плейлист в Liner или используйте linerLikeHelper.transfer(номер_или_название).",
+        "Сейчас не открыт ни один плейлист. Откройте нужный плейлист в Vasyan или используйте vasyanLikeHelper.transfer(номер_или_название).",
       );
     }
     return transfer(id, options);
   }
 
-  window.linerLikeHelper = {
+  window.vasyanLikeHelper = {
     list: listPlaylists,
     transfer,
     transferCurrent,
@@ -554,22 +554,22 @@
     syncCurrentOrder,
     stop() {
       abortRequested = true;
-      console.warn("[linerLikeHelper] Запрошена остановка...");
+      console.warn("[vasyanLikeHelper] Запрошена остановка...");
     },
   };
 
-  console.log("[linerLikeHelper] Загружен! Ваши плейлисты:");
+  console.log("[vasyanLikeHelper] Загружен! Ваши плейлисты:");
   await listPlaylists();
   console.log(
     [
       "Примеры команд:",
-      "  await linerLikeHelper.transfer(1)                      // перенести плейлист №1 в «Лайкнутые»",
-      "  await linerLikeHelper.syncOrder(1)                     // расставить треки в «Лайкнутых» строго в порядке плейлиста №1",
-      '  await linerLikeHelper.transfer("Название плейлиста")   // перенести по названию или ID',
-      "  await linerLikeHelper.transferCurrent()                // перенести открытый сейчас плейлист",
-      "  await linerLikeHelper.syncCurrentOrder()               // синхронизировать порядок открытого плейлиста",
-      "  await linerLikeHelper.syncOrder(1, { dryRun: true })   // тестовый прогон без изменений",
-      "  linerLikeHelper.stop()                                 // остановить процесс",
+      "  await vasyanLikeHelper.transfer(1)                      // перенести плейлист №1 в «Лайкнутые»",
+      "  await vasyanLikeHelper.syncOrder(1)                     // расставить треки в «Лайкнутых» строго в порядке плейлиста №1",
+      '  await vasyanLikeHelper.transfer("Название плейлиста")   // перенести по названию или ID',
+      "  await vasyanLikeHelper.transferCurrent()                // перенести открытый сейчас плейлист",
+      "  await vasyanLikeHelper.syncCurrentOrder()               // синхронизировать порядок открытого плейлиста",
+      "  await vasyanLikeHelper.syncOrder(1, { dryRun: true })   // тестовый прогон без изменений",
+      "  vasyanLikeHelper.stop()                                 // остановить процесс",
     ].join("\n"),
   );
 })();

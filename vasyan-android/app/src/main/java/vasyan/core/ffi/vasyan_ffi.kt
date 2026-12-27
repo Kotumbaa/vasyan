@@ -1703,7 +1703,7 @@ private class JavaLangRefCleanable(
     override fun clean() = cleanable.clean()
 }
 /**
- * Shared cross-platform API client backed by `vasyan-core::api::LinerApi`
+ * Shared cross-platform API client backed by `vasyan-core::api::VasyanApi`
  * (reqwest + rustls-tls + HTTP/2 + resilient direct-IPv4 fallback).
  */
 public interface VasyanApiClientInterface {
@@ -1722,7 +1722,7 @@ public interface VasyanApiClientInterface {
 }
 
 /**
- * Shared cross-platform API client backed by `vasyan-core::api::LinerApi`
+ * Shared cross-platform API client backed by `vasyan-core::api::VasyanApi`
  * (reqwest + rustls-tls + HTTP/2 + resilient direct-IPv4 fallback).
  */
 open class VasyanApiClient: Disposable, AutoCloseable, VasyanApiClientInterface {

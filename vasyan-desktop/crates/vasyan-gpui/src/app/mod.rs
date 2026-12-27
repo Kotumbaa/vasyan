@@ -30,7 +30,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use vasyan_core::api::LinerApi;
+use vasyan_core::api::VasyanApi;
 use vasyan_core::audio::{ActiveStreamSource, AudioEngine};
 use vasyan_core::cover::build_rounded_rgba;
 use vasyan_core::lan_connect::{
@@ -110,7 +110,7 @@ pub struct DetailPageEntry {
 pub struct VasyanApp {
     #[cfg(any(windows, target_os = "macos"))]
     pub(crate) updates: updates::Updates,
-    pub api: LinerApi,
+    pub api: VasyanApi,
     settings_writer: tokio::sync::watch::Sender<Option<storage::AppSettings>>,
     account_generation: u64,
     search_generation: u64,
@@ -326,7 +326,7 @@ impl VasyanApp {
         let initial_user_id = session.as_ref().and_then(extract_user_id_from_session);
         let (lan, lan_rx) =
             LanConnectHandle::start(runtime::tokio_runtime().handle(), initial_user_id.clone());
-        let api = LinerApi::from_settings(settings.use_railway_server, session);
+        let api = VasyanApi::from_settings(settings.use_railway_server, session);
         {
             let _guard = runtime::tokio_runtime().enter();
             vasyan_core::innertube::prefetch_visitor_data(api.http());

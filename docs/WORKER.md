@@ -1,16 +1,16 @@
-# `liner-worker` — Бэкенд (Cloudflare Workers + D1 + Workers AI)
+# `vasyan-worker` — Бэкенд (Cloudflare Workers + D1 + Workers AI)
 
 Production URL: `https://vasyan-worker.vasyan.workers.dev` (лимит Cloudflare Workers: `100k req/day`).
 
 `GET /health` возвращает `playbackSnapshots: true`, когда Worker объединяет промежуточные события одного прослушивания в одну запись истории. По этому полю можно проверить публикацию серверных изменений для Windows 0.3.0.
 
-D1 Database: `liner-db` (`database_id = "da54d369-1579-47ef-9fce-d0110fbde605"`). Секреты: `JWT_SECRET`, `LASTFM_API_KEY`.
+Привязка D1 — `DB` (`database_id = "da54d369-1579-47ef-9fce-d0110fbde605"`). Секреты: `JWT_SECRET`, `LASTFM_API_KEY`.
 
-## Структура `liner-worker/`
+## Структура `vasyan-worker/`
 
 ```text
-liner-worker\
-├── wrangler.toml                 # Конфиг воркера, D1 (liner-db), AI binding
+vasyan-worker\
+├── wrangler.toml                 # Конфиг воркера, D1 (DB), AI binding
 ├── schema.sql                    # Таблицы D1: users, refresh_tokens, liked_tracks, playlists, playlist_items, playback_history, track_loudness
 └── src\
     ├── index.ts                  # HTTP/SSE маршрутизатор, ленивая проверка auth и CORS
@@ -73,13 +73,13 @@ liner-worker\
 
 - **URL:** `https://vasyan-worker-production.up.railway.app` (проект `vasyan-worker-test`, регион `ams`, сервис `vasyan-worker`, volume `vasyan-sqlite-data` `500 MB` на `/data`).
 - **Адаптер:** `vasyan-worker/railway/server.mjs` запускает собранный `esbuild`-бандл `dist/worker.mjs` поверх Node 24 HTTP-сервера. Поддерживает два режима БД:
-  - **Общая Cloudflare D1 (REST API, `railway/d1-http.mjs`):** если заданы все три переменные `CF_ACCOUNT_ID`, `CF_D1_DATABASE_ID` и `CF_API_TOKEN` (узкий токен с правом `D1 Edit`), Railway работает напрямую с той же D1 (`liner-db`), что и продакшен Worker — без конфликтов и рассинхрона. При задании лишь части переменных сервер завершается с ошибкой (защита от случайной записи в локальный SQLite).
+  - **Общая Cloudflare D1 (REST API, `railway/d1-http.mjs`):** если заданы все три переменные `CF_ACCOUNT_ID`, `CF_D1_DATABASE_ID` и `CF_API_TOKEN` (узкий токен с правом `D1 Edit`), Railway работает напрямую с той же D1 (`DB`), что и продакшен Worker — без конфликтов и рассинхрона. При задании лишь части переменных сервер завершается с ошибкой (защита от случайной записи в локальный SQLite).
   - **Локальный `node:sqlite` (fallback):** если `CF_*` переменные не заданы, используется `DB_PATH` (`PRAGMA journal_mode = WAL`, `foreign_keys = ON`, авто-инициализация `schema.sql`).
   Оба режима реализуют `D1Database` (`prepare`/`bind`/`first`/`all`/`run`/`raw`/`batch`/`exec`), стриминг аудио/SSE, `Set-Cookie` и заголовки `x-forwarded-proto`/`x-forwarded-host`. `env.AI` не подключается — рекомендации корректно деградируют до кластеризации по артистам.
 - **Контейнер и скрипты:** `vasyan-worker/Dockerfile` (`node:24-slim`, multi-stage, копирует `railway/server.mjs` и `railway/d1-http.mjs`), `vasyan-worker/.dockerignore`, `npm run build:node` / `npm run start:node`.
-- **Переменные окружения:** `PORT=8787`, `ENVIRONMENT=production`, `JWT_SECRET`, `CF_ACCOUNT_ID` + `CF_D1_DATABASE_ID` + `CF_API_TOKEN` (для общей D1) или `DB_PATH=/data/liner-db.sqlite` (для локального SQLite), опционально `LASTFM_API_KEY`, `EDGE_KEY`. Для переключения клиентов `Cloudflare ↔ Railway` без повторного входа достаточно задать одинаковый `JWT_SECRET`.
+- **Переменные окружения:** `PORT=8787`, `ENVIRONMENT=production`, `JWT_SECRET`, `CF_ACCOUNT_ID` + `CF_D1_DATABASE_ID` + `CF_API_TOKEN` (для общей D1) или `DB_PATH=/data/vasyan-db.sqlite` (для локального SQLite), опционально `LASTFM_API_KEY`, `EDGE_KEY`. Для переключения клиентов `Cloudflare ↔ Railway` без повторного входа достаточно задать одинаковый `JWT_SECRET`.
 - **Деплой из CLI:** `railway up ./vasyan-worker --path-as-root -p 42d71735-6646-4f4c-bea5-2a83226baa6b -e bf8c8421-a32a-4121-b820-d505ddb522c8 -s b8cd5b50-92fd-4da8-b216-3c06fa095729 --ci`. (GitHub-автодеплой заработает после выдачи доступа Railway GitHub App к `Kotumbaa/vasyan`.)
-- **Проверка с клиентами:** Android — `.\gradlew.bat assembleDebug "-Pliner.apiBaseUrl=https://vasyan-worker-production.up.railway.app"`. Desktop (API + обложки `/v1/cover` + SoundCloud-релей через Railway; YouTube напрямую с ПК с авто-fallback на серверный SC-релей) — `$env:VASYAN_API_BASE_URL="https://vasyan-worker-production.up.railway.app"; $env:VASYAN_SERVER_PROXY_ALL="1"; cargo build --release -p vasyan-gpui`.
+- **Проверка с клиентами:** Android — `.\gradlew.bat assembleDebug "-Pvasyan.apiBaseUrl=https://vasyan-worker-production.up.railway.app"`. Desktop (API + обложки `/v1/cover` + SoundCloud-релей через Railway; YouTube напрямую с ПК с авто-fallback на серверный SC-релей) — `$env:VASYAN_API_BASE_URL="https://vasyan-worker-production.up.railway.app"; $env:VASYAN_SERVER_PROXY_ALL="1"; cargo build --release -p vasyan-gpui`.
 - **Прокси обложек (`GET /v1/cover?u=...`, `streamProxy.ts`):** принимает только `https:` с белым списком CDN-хостов YouTube/SoundCloud/Spotify (включая проверку каждого редиректа), требует `content-type: image/*`, лимит `10 MB`, `Cache-Control: public, max-age=604800`.
 - **Почему YouTube-аудио не проксируется через Railway:** с datacenter-IP (`ams`) `VISIONOS`/`ANDROID_VR` получают `LOGIN_REQUIRED`, а `IOS`/`ANDROID` без PO-token жёстко режутся YouTube на первом `1 MiB` (`HTTP 403` на `bytes >= 1048576` и на запросы без `Range`), поэтому YouTube-потоки остаются прямыми на клиенте с fallback на SoundCloud-релей сервера.
 

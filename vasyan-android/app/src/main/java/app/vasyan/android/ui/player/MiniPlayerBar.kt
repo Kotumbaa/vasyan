@@ -26,7 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import app.vasyan.android.ui.theme.LinerMotion
+import app.vasyan.android.ui.theme.VasyanMotion
 import app.vasyan.android.ui.theme.pressScale
 import app.vasyan.android.ui.theme.rememberReducedMotion
 import kotlin.math.abs
@@ -85,12 +85,12 @@ import androidx.compose.ui.unit.sp
 import app.vasyan.android.R
 import app.vasyan.android.playback.PlaybackUiState
 import app.vasyan.android.playback.RemotePlaybackState
-import app.vasyan.android.ui.components.LinerCoverArt
+import app.vasyan.android.ui.components.VasyanCoverArt
 import app.vasyan.android.ui.components.rememberCoverAmbient
-import app.vasyan.android.ui.theme.LinerColors
-import app.vasyan.android.ui.theme.LinerShapes
+import app.vasyan.android.ui.theme.VasyanColors
+import app.vasyan.android.ui.theme.VasyanShapes
 
-private val MiniPlayerShape = LinerShapes.Floating
+private val MiniPlayerShape = VasyanShapes.Floating
 private val MiniPlayerBaseBg = Color(0xD914161C)
 
 @Composable
@@ -159,17 +159,17 @@ fun MiniPlayerBar(
     }
 
     val reducedMotion = rememberReducedMotion()
-    val fastDuration = if (reducedMotion) 0 else LinerMotion.DURATION_FAST
-    val normalDuration = if (reducedMotion) 0 else LinerMotion.DURATION_NORMAL
-    val ambientDuration = if (reducedMotion) 0 else LinerMotion.DURATION_AMBIENT
+    val fastDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_FAST
+    val normalDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_NORMAL
+    val ambientDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_AMBIENT
     val coverAmbient = rememberCoverAmbient(coverUrl)
     val baseGlassColor by animateColorAsState(
         targetValue = lerp(
             MiniPlayerBaseBg,
-            coverAmbient?.backdropColor ?: LinerColors.AmbientBlue,
+            coverAmbient?.backdropColor ?: VasyanColors.AmbientBlue,
             0.34f
         ).copy(alpha = 0.88f),
-        animationSpec = LinerMotion.easeOutTween(ambientDuration),
+        animationSpec = VasyanMotion.easeOutTween(ambientDuration),
         label = "miniPlayerBg"
     )
     val progressFillColor by animateColorAsState(
@@ -178,12 +178,12 @@ fun MiniPlayerBar(
             (coverAmbient?.accentColor ?: Color.White).copy(alpha = 0.22f),
             0.45f
         ),
-        animationSpec = LinerMotion.easeOutTween(ambientDuration),
+        animationSpec = VasyanMotion.easeOutTween(ambientDuration),
         label = "miniPlayerProgressFill"
     )
     val animatedProgressState = animateFloatAsState(
         targetValue = progress,
-        animationSpec = LinerMotion.easeOutTween(normalDuration),
+        animationSpec = VasyanMotion.easeOutTween(normalDuration),
         label = "miniPlayerProgress"
     )
 
@@ -217,12 +217,12 @@ fun MiniPlayerBar(
                         change.consume()
                         velocityTracker.addPosition(change.uptimeMillis, change.position)
                         rawDrag += dragAmount
-                        val rubberbanded = LinerMotion.rubberband(rawDrag, rubberbandDimPx, 0.65f)
+                        val rubberbanded = VasyanMotion.rubberband(rawDrag, rubberbandDimPx, 0.65f)
                         scope.launch { swipeOffsetX.snapTo(rubberbanded) }
                     },
                     onDragEnd = {
                         val vx = velocityTracker.calculateVelocity().x
-                        val projected = rawDrag + LinerMotion.projectMomentum(vx, decelerationRate = 0.985f)
+                        val projected = rawDrag + VasyanMotion.projectMomentum(vx, decelerationRate = 0.985f)
                         when {
                             projected <= -swipeThresholdPx -> {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -239,7 +239,7 @@ fun MiniPlayerBar(
                             } else {
                                 swipeOffsetX.animateTo(
                                     targetValue = 0f,
-                                    animationSpec = LinerMotion.appleMomentumSpring(),
+                                    animationSpec = VasyanMotion.appleMomentumSpring(),
                                     initialVelocity = vx * 0.45f
                                 )
                             }
@@ -250,7 +250,7 @@ fun MiniPlayerBar(
                             if (reducedMotion) {
                                 swipeOffsetX.snapTo(0f)
                             } else {
-                                swipeOffsetX.animateTo(0f, LinerMotion.appleDefaultSpring())
+                                swipeOffsetX.animateTo(0f, VasyanMotion.appleDefaultSpring())
                             }
                         }
                     }
@@ -270,10 +270,10 @@ fun MiniPlayerBar(
         ) {
             AnimatedVisibility(
                 visible = activeRemote != null,
-                enter = expandVertically(LinerMotion.easeOutTween(fastDuration)) +
-                    fadeIn(LinerMotion.easeOutTween(fastDuration)),
-                exit = shrinkVertically(LinerMotion.easeOutTween(fastDuration)) +
-                    fadeOut(LinerMotion.easeOutTween(fastDuration))
+                enter = expandVertically(VasyanMotion.easeOutTween(fastDuration)) +
+                    fadeIn(VasyanMotion.easeOutTween(fastDuration)),
+                exit = shrinkVertically(VasyanMotion.easeOutTween(fastDuration)) +
+                    fadeOut(VasyanMotion.easeOutTween(fastDuration))
             ) {
                 val remote = activeRemote
                 if (remote != null) {
@@ -334,11 +334,11 @@ fun MiniPlayerBar(
                     .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LinerCoverArt(
+                VasyanCoverArt(
                     url = coverUrl,
                     contentDescription = title,
                     size = 42.dp,
-                    shape = LinerShapes.Tile
+                    shape = VasyanShapes.Tile
                 )
 
                 Spacer(modifier = Modifier.width(10.dp))
@@ -346,10 +346,10 @@ fun MiniPlayerBar(
                 AnimatedContent(
                     targetState = Pair(title, artist),
                     transitionSpec = {
-                        (fadeIn(LinerMotion.easeOutTween(normalDuration)) +
-                            slideInVertically(LinerMotion.easeOutTween(normalDuration)) { it / 5 }) togetherWith
-                            (fadeOut(LinerMotion.easeOutTween(fastDuration)) +
-                                slideOutVertically(LinerMotion.easeOutTween(fastDuration)) { -it / 5 }) using
+                        (fadeIn(VasyanMotion.easeOutTween(normalDuration)) +
+                            slideInVertically(VasyanMotion.easeOutTween(normalDuration)) { it / 5 }) togetherWith
+                            (fadeOut(VasyanMotion.easeOutTween(fastDuration)) +
+                                slideOutVertically(VasyanMotion.easeOutTween(fastDuration)) { -it / 5 }) using
                             SizeTransform(clip = false)
                     },
                     modifier = Modifier.weight(1f),
@@ -362,7 +362,7 @@ fun MiniPlayerBar(
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.SemiBold
                             ),
-                            color = LinerColors.TextPrimary,
+                            color = VasyanColors.TextPrimary,
                             maxLines = 1,
                             softWrap = false,
                             overflow = if (reducedMotion) TextOverflow.Ellipsis else TextOverflow.Clip,
@@ -386,21 +386,21 @@ fun MiniPlayerBar(
 
                 AnimatedVisibility(
                     visible = !showRemoteAsMain,
-                    enter = fadeIn(LinerMotion.easeOutTween(fastDuration)),
-                    exit = fadeOut(LinerMotion.easeOutTween(fastDuration))
+                    enter = fadeIn(VasyanMotion.easeOutTween(fastDuration)),
+                    exit = fadeOut(VasyanMotion.easeOutTween(fastDuration))
                 ) {
                     val heartScale = remember(localTrack?.id) { Animatable(1f) }
                     var previousLiked by remember(localTrack?.id) { mutableStateOf(isLiked) }
                     val heartTint by animateColorAsState(
-                        targetValue = if (isLiked) LinerColors.TextPrimary else Color.White.copy(alpha = 0.52f),
-                        animationSpec = LinerMotion.easeOutTween(fastDuration),
+                        targetValue = if (isLiked) VasyanColors.TextPrimary else Color.White.copy(alpha = 0.52f),
+                        animationSpec = VasyanMotion.easeOutTween(fastDuration),
                         label = "miniPlayerHeartTint"
                     )
                     val likeInteraction = remember { MutableInteractionSource() }
                     LaunchedEffect(localTrack?.id, isLiked, reducedMotion) {
                         if (isLiked && !previousLiked && !reducedMotion) {
-                            heartScale.animateTo(1.22f, tween(90, easing = LinerMotion.EaseOut))
-                            heartScale.animateTo(1f, LinerMotion.bounceSpring())
+                            heartScale.animateTo(1.22f, tween(90, easing = VasyanMotion.EaseOut))
+                            heartScale.animateTo(1f, VasyanMotion.bounceSpring())
                         } else if (!isLiked || reducedMotion) {
                             heartScale.snapTo(1f)
                         }
@@ -445,10 +445,10 @@ fun MiniPlayerBar(
                     AnimatedContent(
                         targetState = playStateKey,
                         transitionSpec = {
-                            (fadeIn(LinerMotion.easeOutTween(fastDuration)) +
-                                scaleIn(LinerMotion.easeOutTween(fastDuration), initialScale = 0.86f)) togetherWith
-                                (fadeOut(LinerMotion.easeOutTween(fastDuration)) +
-                                    scaleOut(LinerMotion.easeOutTween(fastDuration), targetScale = 0.86f))
+                            (fadeIn(VasyanMotion.easeOutTween(fastDuration)) +
+                                scaleIn(VasyanMotion.easeOutTween(fastDuration), initialScale = 0.86f)) togetherWith
+                                (fadeOut(VasyanMotion.easeOutTween(fastDuration)) +
+                                    scaleOut(VasyanMotion.easeOutTween(fastDuration), targetScale = 0.86f))
                         },
                         label = "miniPlayerPlayPauseIcon"
                     ) { stateKey ->
@@ -456,18 +456,18 @@ fun MiniPlayerBar(
                             0 -> CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
-                                color = LinerColors.TextPrimary
+                                color = VasyanColors.TextPrimary
                             )
                             1 -> Icon(
                                 painter = painterResource(R.drawable.ic_solar_pause),
                                 contentDescription = stringResource(R.string.cd_pause),
-                                tint = LinerColors.TextPrimary,
+                                tint = VasyanColors.TextPrimary,
                                 modifier = Modifier.size(21.dp)
                             )
                             else -> Icon(
                                 painter = painterResource(R.drawable.ic_solar_play),
                                 contentDescription = stringResource(R.string.cd_play),
-                                tint = LinerColors.TextPrimary,
+                                tint = VasyanColors.TextPrimary,
                                 modifier = Modifier.size(21.dp)
                             )
                         }

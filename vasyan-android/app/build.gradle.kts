@@ -14,9 +14,9 @@ val localProperties = Properties().apply {
     }
 }
 
-val linerApiBaseUrl = (
-    providers.gradleProperty("liner.apiBaseUrl").orNull
-        ?: localProperties.getProperty("liner.apiBaseUrl")
+val vasyanApiBaseUrl = (
+    providers.gradleProperty("vasyan.apiBaseUrl").orNull
+        ?: localProperties.getProperty("vasyan.apiBaseUrl")
         ?: "http://10.0.2.2:8787"
     ).trim().trimEnd('/')
 
@@ -31,10 +31,10 @@ android {
         versionCode = 4
         versionName = "0.4.0"
 
-        val escapedApiBaseUrl = linerApiBaseUrl
+        val escapedApiBaseUrl = vasyanApiBaseUrl
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
-        buildConfigField("String", "LINER_API_BASE_URL", "\"$escapedApiBaseUrl\"")
+        buildConfigField("String", "VASYAN_API_BASE_URL", "\"$escapedApiBaseUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -11,7 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
-import app.vasyan.android.ui.components.LinerShimmerBox
+import app.vasyan.android.ui.components.VasyanShimmerBox
 import app.vasyan.android.ui.components.TrackListSkeleton
 import app.vasyan.android.ui.components.rememberShimmerAlphaState
 import app.vasyan.android.ui.theme.rememberReducedMotion
@@ -81,16 +81,16 @@ import dev.chrisbanes.haze.hazeSource
 import app.vasyan.android.AppContainer
 import app.vasyan.android.R
 import app.vasyan.android.core.model.ArtistDetails
-import app.vasyan.android.ui.components.LinerCoverArt
+import app.vasyan.android.ui.components.VasyanCoverArt
 import app.vasyan.android.ui.components.LocalAppHazeState
 import app.vasyan.android.ui.components.TrackRow
 import app.vasyan.android.ui.components.rememberCoverAmbient
-import app.vasyan.android.ui.theme.LinerColors
-import app.vasyan.android.ui.theme.LinerMotion
-import app.vasyan.android.ui.theme.LinerShapes
+import app.vasyan.android.ui.theme.VasyanColors
+import app.vasyan.android.ui.theme.VasyanMotion
+import app.vasyan.android.ui.theme.VasyanShapes
 import app.vasyan.android.ui.theme.pressScale
 
-private val ArtistBackdropTarget = LinerColors.BgCanvas
+private val ArtistBackdropTarget = VasyanColors.BgCanvas
 
 @Composable
 fun ArtistScreen(
@@ -109,18 +109,18 @@ fun ArtistScreen(
         initialValue = container.playerController.state.value.currentTrack?.id
     )
     val reducedMotion = rememberReducedMotion()
-    val fastDuration = if (reducedMotion) 0 else LinerMotion.DURATION_FAST
-    val normalDuration = if (reducedMotion) 0 else LinerMotion.DURATION_NORMAL
-    val ambientDuration = if (reducedMotion) 0 else LinerMotion.DURATION_AMBIENT
+    val fastDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_FAST
+    val normalDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_NORMAL
+    val ambientDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_AMBIENT
     val haptics = LocalHapticFeedback.current
 
     val artist = state.artist
     val coverUrl = artist?.cover?.url ?: artist?.cover?.fallbackUrl
     val ambient = rememberCoverAmbient(coverUrl)
-    val topTint = ambient?.backdropColor ?: LinerColors.AmbientBlue
+    val topTint = ambient?.backdropColor ?: VasyanColors.AmbientBlue
     val animatedTopTintState = animateColorAsState(
         targetValue = topTint,
-        animationSpec = LinerMotion.easeOutTween(ambientDuration),
+        animationSpec = VasyanMotion.easeOutTween(ambientDuration),
         label = "artistAmbientTopTint"
     )
     val localFallbackHaze = remember { HazeState() }
@@ -136,7 +136,7 @@ fun ArtistScreen(
     }
     val headerBlurAlpha by animateFloatAsState(
         targetValue = if (isScrolled) 1f else 0f,
-        animationSpec = LinerMotion.easeOutTween(fastDuration),
+        animationSpec = VasyanMotion.easeOutTween(fastDuration),
         label = "artistHeaderBlurAlpha"
     )
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -175,7 +175,7 @@ fun ArtistScreen(
             }
             Crossfade(
                 targetState = contentPhase,
-                animationSpec = LinerMotion.easeOutTween(normalDuration),
+                animationSpec = VasyanMotion.easeOutTween(normalDuration),
                 label = "artistContentPhase"
             ) { phase ->
                 when (phase) {
@@ -192,7 +192,7 @@ fun ArtistScreen(
                                     .padding(horizontal = 16.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                LinerShimmerBox(
+                                VasyanShimmerBox(
                                     modifier = Modifier.size(116.dp),
                                     shape = CircleShape,
                                     shimmerAlpha = sharedAlpha
@@ -202,17 +202,17 @@ fun ArtistScreen(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    LinerShimmerBox(
+                                    VasyanShimmerBox(
                                         modifier = Modifier
                                             .fillMaxWidth(0.68f)
                                             .height(24.dp),
                                         shimmerAlpha = sharedAlpha
                                     )
-                                    LinerShimmerBox(
+                                    VasyanShimmerBox(
                                         modifier = Modifier
                                             .width(110.dp)
                                             .height(22.dp),
-                                        shape = LinerShapes.HeroButton,
+                                        shape = VasyanShapes.HeroButton,
                                         shimmerAlpha = sharedAlpha
                                     )
                                 }
@@ -222,14 +222,14 @@ fun ArtistScreen(
                                 modifier = Modifier.padding(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                LinerShimmerBox(
+                                VasyanShimmerBox(
                                     modifier = Modifier
                                         .width(120.dp)
                                         .height(40.dp),
                                     shape = CircleShape,
                                     shimmerAlpha = sharedAlpha
                                 )
-                                LinerShimmerBox(
+                                VasyanShimmerBox(
                                     modifier = Modifier.size(40.dp),
                                     shape = CircleShape,
                                     shimmerAlpha = sharedAlpha
@@ -247,8 +247,8 @@ fun ArtistScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Surface(
-                                shape = LinerShapes.Panel,
-                                color = LinerColors.FillSubtle
+                                shape = VasyanShapes.Panel,
+                                color = VasyanColors.FillSubtle
                             ) {
                                 Column(
                                     modifier = Modifier.padding(24.dp),
@@ -257,7 +257,7 @@ fun ArtistScreen(
                                     Text(
                                         text = state.errorMessage ?: "Не удалось загрузить артиста",
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = LinerColors.TextSecondary
+                                        color = VasyanColors.TextSecondary
                                     )
                                     Spacer(modifier = Modifier.height(10.dp))
                                     TextButton(onClick = viewModel::load) {
@@ -302,7 +302,7 @@ fun ArtistScreen(
                                             fontWeight = FontWeight.Bold,
                                             letterSpacing = (-0.01).sp
                                         ),
-                                        color = LinerColors.TextPrimary,
+                                        color = VasyanColors.TextPrimary,
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                                     )
                                 }
@@ -337,7 +337,7 @@ fun ArtistScreen(
                                             fontWeight = FontWeight.Bold,
                                             letterSpacing = (-0.01).sp
                                         ),
-                                        color = LinerColors.TextPrimary,
+                                        color = VasyanColors.TextPrimary,
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                                     )
                                 }
@@ -373,7 +373,7 @@ fun ArtistScreen(
                                             fontWeight = FontWeight.Bold,
                                             letterSpacing = (-0.01).sp
                                         ),
-                                        color = LinerColors.TextPrimary,
+                                        color = VasyanColors.TextPrimary,
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                                     )
                                 }
@@ -430,8 +430,8 @@ fun ArtistScreen(
                         .hazeEffect(
                             state = appHazeState,
                             style = HazeStyle(
-                                backgroundColor = LinerColors.BgCanvas,
-                                tint = HazeTint(LinerColors.BgCanvas.copy(alpha = 0.56f)),
+                                backgroundColor = VasyanColors.BgCanvas,
+                                tint = HazeTint(VasyanColors.BgCanvas.copy(alpha = 0.56f)),
                                 blurRadius = 24.dp
                             )
                         )
@@ -480,13 +480,13 @@ fun ArtistScreen(
                 ) {
                     androidx.compose.animation.AnimatedVisibility(
                         visible = showStickyTitle && artist != null,
-                        enter = fadeIn(LinerMotion.easeOutTween(fastDuration)),
-                        exit = fadeOut(LinerMotion.easeOutTween(fastDuration))
+                        enter = fadeIn(VasyanMotion.easeOutTween(fastDuration)),
+                        exit = fadeOut(VasyanMotion.easeOutTween(fastDuration))
                     ) {
                         Text(
                             text = artist?.name.orEmpty(),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = LinerColors.TextPrimary,
+                            color = VasyanColors.TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -517,7 +517,7 @@ private fun ArtistHeroHeader(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            LinerCoverArt(
+            VasyanCoverArt(
                 url = artist.cover?.url ?: artist.cover?.fallbackUrl,
                 contentDescription = artist.name,
                 size = 116.dp,
@@ -537,7 +537,7 @@ private fun ArtistHeroHeader(
                             letterSpacing = (-0.02).sp,
                             fontWeight = FontWeight.Bold
                         ),
-                        color = LinerColors.TextPrimary,
+                        color = VasyanColors.TextPrimary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -556,13 +556,13 @@ private fun ArtistHeroHeader(
                 if (!artist.monthlyListeners.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Surface(
-                        shape = LinerShapes.HeroButton,
-                        color = LinerColors.HeroGlass
+                        shape = VasyanShapes.HeroButton,
+                        color = VasyanColors.HeroGlass
                     ) {
                         Text(
                             text = artist.monthlyListeners.orEmpty(),
                             style = MaterialTheme.typography.bodySmall,
-                            color = LinerColors.TextSecondary,
+                            color = VasyanColors.TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -577,12 +577,12 @@ private fun ArtistHeroHeader(
             Text(
                 text = artist.bio.orEmpty(),
                 style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
-                color = LinerColors.TextSecondary,
+                color = VasyanColors.TextSecondary,
                 maxLines = if (bioExpanded) 12 else 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
-                    .animateContentSize(if (reducedMotion) tween(0) else LinerMotion.appleDefaultSpring())
-                    .clip(LinerShapes.Control)
+                    .animateContentSize(if (reducedMotion) tween(0) else VasyanMotion.appleDefaultSpring())
+                    .clip(VasyanShapes.Control)
                     .clickable { bioExpanded = !bioExpanded }
                     .padding(vertical = 2.dp)
             )
@@ -608,9 +608,9 @@ private fun ArtistHeroHeader(
                 ),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Color.White,
-                    contentColor = LinerColors.BtnPrimaryText,
+                    contentColor = VasyanColors.BtnPrimaryText,
                     disabledContainerColor = Color.White.copy(alpha = 0.25f),
-                    disabledContentColor = LinerColors.BtnPrimaryText.copy(alpha = 0.6f)
+                    disabledContentColor = VasyanColors.BtnPrimaryText.copy(alpha = 0.6f)
                 ),
                 contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
                 modifier = Modifier
@@ -634,7 +634,7 @@ private fun ArtistHeroHeader(
                 enabled = artist.tracks.isNotEmpty(),
                 interactionSource = shuffleInteraction,
                 shape = CircleShape,
-                color = LinerColors.HeroGlass,
+                color = VasyanColors.HeroGlass,
                 modifier = Modifier
                     .size(40.dp)
                     .pressScale(shuffleInteraction)
@@ -644,9 +644,9 @@ private fun ArtistHeroHeader(
                         painter = painterResource(R.drawable.ic_solar_shuffle),
                         contentDescription = stringResource(R.string.cd_shuffle),
                         tint = if (artist.tracks.isNotEmpty()) {
-                            LinerColors.TextPrimary
+                            VasyanColors.TextPrimary
                         } else {
-                            LinerColors.TextTertiary
+                            VasyanColors.TextTertiary
                         },
                         modifier = Modifier.size(18.dp)
                     )
@@ -668,8 +668,8 @@ private fun ReleaseCard(
         modifier = Modifier
             .width(140.dp)
             .pressScale(interactionSource, targetScale = 0.96f)
-            .clip(LinerShapes.Item)
-            .background(LinerColors.FillSubtle)
+            .clip(VasyanShapes.Item)
+            .background(VasyanColors.FillSubtle)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -677,17 +677,17 @@ private fun ReleaseCard(
             )
             .padding(8.dp)
     ) {
-        LinerCoverArt(
+        VasyanCoverArt(
             url = coverUrl,
             contentDescription = title,
             size = 124.dp,
-            shape = LinerShapes.Control
+            shape = VasyanShapes.Control
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = title,
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-            color = LinerColors.TextPrimary,
+            color = VasyanColors.TextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -696,7 +696,7 @@ private fun ReleaseCard(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = LinerColors.TextTertiary,
+                color = VasyanColors.TextTertiary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

@@ -28,7 +28,7 @@ import kotlin.math.abs
 
 val LocalReducedMotion = staticCompositionLocalOf<Boolean?> { null }
 
-object LinerMotion {
+object VasyanMotion {
     /** Desktop DESIGN.md default curve: [0.22, 1, 0.36, 1] */
     val EaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 

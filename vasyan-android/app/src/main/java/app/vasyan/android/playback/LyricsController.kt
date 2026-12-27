@@ -5,7 +5,7 @@ import app.vasyan.android.core.lyrics.LyricsParser
 import app.vasyan.android.core.lyrics.SyncedLyrics
 import app.vasyan.android.core.model.LyricsStreamEvent
 import app.vasyan.android.core.model.Track
-import app.vasyan.android.core.network.LinerApiClient
+import app.vasyan.android.core.network.VasyanApiClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal class LyricsController(
-    private val apiClient: LinerApiClient,
+    private val apiClient: VasyanApiClient,
     private val scope: CoroutineScope,
     private val onLyricsUpdated: (lyrics: SyncedLyrics?, isLoading: Boolean) -> Unit,
 ) {

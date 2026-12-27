@@ -43,17 +43,17 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.vasyan.android.core.network.HumanCheckRequest
-import app.vasyan.android.ui.theme.LinerColors
-import app.vasyan.android.ui.theme.LinerShapes
+import app.vasyan.android.ui.theme.VasyanColors
+import app.vasyan.android.ui.theme.VasyanShapes
 
 private const val TURNSTILE_HOOK_JS = """
 (function() {
-  if (window.__linerHooked) return;
-  window.__linerHooked = true;
+  if (window.__vasyanHooked) return;
+  window.__vasyanHooked = true;
   window.addEventListener("message", function(e) {
     var d = e.data;
-    if (d && d.source === "liner-turnstile" && window.LinerTurnstile) {
-      window.LinerTurnstile.onMessage(d.type || "", d.token || "");
+    if (d && d.source === "vasyan-turnstile" && window.VasyanTurnstile) {
+      window.VasyanTurnstile.onMessage(d.type || "", d.token || "");
     }
   });
 })();
@@ -105,10 +105,10 @@ fun HumanCheckDialog(
             usePlatformDefaultWidth = false
         )
     ) {
-        LinerPanel(
+        VasyanPanel(
             modifier = Modifier.fillMaxWidth(0.94f),
-            shape = LinerShapes.Panel,
-            containerColor = LinerColors.SurfaceGlass
+            shape = VasyanShapes.Panel,
+            containerColor = VasyanColors.SurfaceGlass
         ) {
             Column(
                 modifier = Modifier
@@ -119,13 +119,13 @@ fun HumanCheckDialog(
                 Text(
                     text = "Проверка безопасности",
                     style = MaterialTheme.typography.titleLarge,
-                    color = LinerColors.TextPrimary
+                    color = VasyanColors.TextPrimary
                 )
 
                 Text(
                     text = "Пройдите проверку ниже, чтобы продолжить.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = LinerColors.TextSecondary
+                    color = VasyanColors.TextSecondary
                 )
 
                 Box(
@@ -215,7 +215,7 @@ fun HumanCheckDialog(
                                             }
                                         }
                                     },
-                                    "LinerTurnstile"
+                                    "VasyanTurnstile"
                                 )
 
                                 webViewRef = this
@@ -225,7 +225,7 @@ fun HumanCheckDialog(
                     )
 
                     if (isLoading) {
-                        CircularProgressIndicator(color = LinerColors.AccentPrimary)
+                        CircularProgressIndicator(color = VasyanColors.AccentPrimary)
                     }
                 }
 
@@ -233,7 +233,7 @@ fun HumanCheckDialog(
                     Text(
                         text = statusError.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
-                        color = LinerColors.AccentPrimary
+                        color = VasyanColors.AccentPrimary
                     )
                 }
 
@@ -253,10 +253,10 @@ fun HumanCheckDialog(
                                 onSolved(null, latest)
                             },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = LinerColors.BtnPrimaryBg,
-                                contentColor = LinerColors.BtnPrimaryText
+                                containerColor = VasyanColors.BtnPrimaryBg,
+                                contentColor = VasyanColors.BtnPrimaryText
                             ),
-                            shape = LinerShapes.Control
+                            shape = VasyanShapes.Control
                         ) {
                             Text("Продолжить")
                         }
@@ -264,10 +264,10 @@ fun HumanCheckDialog(
                     }
 
                     TextButton(onClick = { attempt++ }) {
-                        Text("Повторить", color = LinerColors.TextSecondary)
+                        Text("Повторить", color = VasyanColors.TextSecondary)
                     }
                     TextButton(onClick = onCancel) {
-                        Text("Отмена", color = LinerColors.AccentPrimary)
+                        Text("Отмена", color = VasyanColors.AccentPrimary)
                     }
                 }
             }

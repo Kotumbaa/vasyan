@@ -17,9 +17,9 @@ data class SignedRequestHeaders(
     val nonce: String,
 ) {
     fun toHeaderMap(): Map<String, String> = mapOf(
-        "x-liner-signature" to signature,
-        "x-liner-timestamp" to timestamp.toString(),
-        "x-liner-nonce" to nonce,
+        "x-vasyan-signature" to signature,
+        "x-vasyan-timestamp" to timestamp.toString(),
+        "x-vasyan-nonce" to nonce,
     )
 }
 
@@ -31,14 +31,14 @@ class WasmRequestSigner private constructor(
     private val serverTimeOffsetMs = AtomicLong(0L)
 
     private val memory: Memory = instance.memory()
-    private val allocFn: ExportFunction = instance.export("liner_alloc")
-    private val deallocFn: ExportFunction = instance.export("liner_dealloc")
-    private val getResultPtrFn: ExportFunction = instance.export("liner_get_result_ptr")
-    private val getResultLenFn: ExportFunction = instance.export("liner_get_result_len")
-    private val signCoverUrlFn: ExportFunction = instance.export("liner_sign_cover_url")
-    private val signRequestFn: ExportFunction = instance.export("liner_sign_request")
-    private val signMonitorRequestFn: ExportFunction = instance.export("liner_sign_monitor_request")
-    private val signRawPayloadFn: ExportFunction = instance.export("liner_sign_raw_payload")
+    private val allocFn: ExportFunction = instance.export("vasyan_alloc")
+    private val deallocFn: ExportFunction = instance.export("vasyan_dealloc")
+    private val getResultPtrFn: ExportFunction = instance.export("vasyan_get_result_ptr")
+    private val getResultLenFn: ExportFunction = instance.export("vasyan_get_result_len")
+    private val signCoverUrlFn: ExportFunction = instance.export("vasyan_sign_cover_url")
+    private val signRequestFn: ExportFunction = instance.export("vasyan_sign_request")
+    private val signMonitorRequestFn: ExportFunction = instance.export("vasyan_sign_monitor_request")
+    private val signRawPayloadFn: ExportFunction = instance.export("vasyan_sign_raw_payload")
 
     constructor(resourcePath: String = DEFAULT_WASM_RESOURCE) : this(
         loadFromResource(resourcePath),
@@ -234,7 +234,7 @@ class WasmRequestSigner private constructor(
     }
 
     companion object {
-        const val DEFAULT_WASM_RESOURCE = "/liner/signer.wasm"
+        const val DEFAULT_WASM_RESOURCE = "/vasyan/signer.wasm"
 
         private fun loadFromResource(resourcePath: String): Instance {
             val stream = WasmRequestSigner::class.java.getResourceAsStream(resourcePath)

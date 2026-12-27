@@ -4,8 +4,8 @@
 - **Severity:** HIGH (Interruptibility & Physicality)
 - **Depends on:** `001-motion-tokens-and-reduced-motion.md`
 - **Files:**
-  - Update: `app/src/main/java/fun/tryliner/android/ui/player/MiniPlayerBar.kt` (lines 148–190)
-  - Update: `app/src/main/java/fun/tryliner/android/ui/player/NowPlayingScreen.kt` (lines 207–238, 304–325)
+  - Update: `app/src/main/java/app/vasyan/android/ui/player/MiniPlayerBar.kt` (lines 148–190)
+  - Update: `app/src/main/java/app/vasyan/android/ui/player/NowPlayingScreen.kt` (lines 207–238, 304–325)
 
 ## Problem
 1. In `MiniPlayerBar.kt:162-177`, horizontal swipe only checks `totalDrag >= 48.dp`, ignoring flick velocity (`VelocityTracker`). A quick short flick snaps back instead of skipping tracks, and there is no subtle opacity feedback during drag.

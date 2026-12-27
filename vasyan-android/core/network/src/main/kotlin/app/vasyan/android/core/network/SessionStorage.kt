@@ -3,7 +3,7 @@ package app.vasyan.android.core.network
 import app.vasyan.android.core.model.AuthSession
 
 /**
- * Persistence abstraction for Liner authentication tokens, edge key, and Cloudflare clearance cookie.
+ * Persistence abstraction for Vasyan authentication tokens, edge key, and Cloudflare clearance cookie.
  * Android `:app` implements this with `EncryptedSharedPreferences`.
  */
 interface SessionStorage {

@@ -31,9 +31,9 @@ class WasmRequestSignerTest {
         assertEquals("0123456789abcdef", a.nonce)
 
         val headers = a.toHeaderMap()
-        assertEquals(a.signature, headers["x-liner-signature"])
-        assertEquals("1700000000", headers["x-liner-timestamp"])
-        assertEquals("0123456789abcdef", headers["x-liner-nonce"])
+        assertEquals(a.signature, headers["x-vasyan-signature"])
+        assertEquals("1700000000", headers["x-vasyan-timestamp"])
+        assertEquals("0123456789abcdef", headers["x-vasyan-nonce"])
     }
 
     @Test
@@ -80,7 +80,7 @@ class WasmRequestSignerTest {
         )
         assertTrue(monitorSig.signature.isNotBlank())
 
-        val rawSig = signer.signRawPayload("hello-liner".toByteArray(Charsets.UTF_8))
+        val rawSig = signer.signRawPayload("hello-vasyan".toByteArray(Charsets.UTF_8))
         assertTrue(rawSig.isNotBlank())
     }
 

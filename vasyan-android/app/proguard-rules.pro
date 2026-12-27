@@ -1,4 +1,4 @@
-# Liner Android ProGuard / R8 rules
+# Vasyan Android ProGuard / R8 rules
 -keep class app.vasyan.android.core.model.** { *; }
 -keep class app.vasyan.android.core.crypto.** { *; }
 -keep class app.vasyan.android.core.lyrics.** { *; }

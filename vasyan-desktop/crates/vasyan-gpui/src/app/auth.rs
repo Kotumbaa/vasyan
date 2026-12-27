@@ -264,7 +264,7 @@ impl VasyanApp {
         // Outstanding requests keep the old session and cannot use the next account.
         let api = std::mem::replace(
             &mut self.api,
-            vasyan_core::api::LinerApi::from_settings(self.use_railway_server, None),
+            vasyan_core::api::VasyanApi::from_settings(self.use_railway_server, None),
         );
         cx.spawn(async move |_, _| {
             runtime::run_tokio(async move { api.logout().await }).await;

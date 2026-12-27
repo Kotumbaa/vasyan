@@ -139,7 +139,7 @@ pub struct RawHttpResponse {
 }
 
 #[derive(Clone)]
-pub struct LinerApi {
+pub struct VasyanApi {
     playback_snapshots: Arc<tokio::sync::OnceCell<bool>>,
     client: Client,
     base_url: Arc<std::sync::RwLock<String>>,
@@ -148,7 +148,7 @@ pub struct LinerApi {
     refresh_lock: Arc<Mutex<()>>,
 }
 
-impl LinerApi {
+impl VasyanApi {
     pub fn resolve_default_base_url() -> String {
         if let Ok(raw) = std::env::var("VASYAN_API_BASE_URL") {
             let trimmed = raw.trim().trim_end_matches('/');
@@ -1243,7 +1243,7 @@ mod net_tests {
         let origin = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/", origin.local_addr().unwrap());
-        let mut api = LinerApi::with_base_url(url.clone(), None);
+        let mut api = VasyanApi::with_base_url(url.clone(), None);
         api.client = Client::builder()
             .proxy(reqwest::Proxy::all(format!("http://{}", proxy.local_addr().unwrap())).unwrap())
             .timeout(Duration::from_secs(1))
@@ -1271,7 +1271,7 @@ mod net_tests {
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base_url = format!("http://{}", listener.local_addr().unwrap());
-        let mut api = LinerApi::with_base_url(base_url.clone(), None);
+        let mut api = VasyanApi::with_base_url(base_url.clone(), None);
         api.client = Client::builder().no_proxy().build().unwrap();
         let responses = [
             ("/v1/stream/resolve?videoId=sp%3AalbumTrack1&", "502 Bad Gateway", json!({
@@ -1336,17 +1336,17 @@ mod net_tests {
             "source": "soundcloud", "isHls": true
         }))
         .unwrap();
-        assert!(LinerApi::validate_relay_recording(&track, &stream).is_err());
+        assert!(VasyanApi::validate_relay_recording(&track, &stream).is_err());
         stream.recording_id = Some("sc:123".to_string());
         stream.duration_ms = 166_000;
-        assert!(LinerApi::validate_relay_recording(&track, &stream).is_err());
+        assert!(VasyanApi::validate_relay_recording(&track, &stream).is_err());
         stream.url = "https://worker.test/v1/stream/play.m3u8?videoId=sc%3A123".to_string();
-        assert!(LinerApi::validate_relay_recording(&track, &stream).is_ok());
+        assert!(VasyanApi::validate_relay_recording(&track, &stream).is_ok());
         stream.duration_ms = 234_000;
-        assert!(LinerApi::validate_relay_recording(&track, &stream).is_err());
+        assert!(VasyanApi::validate_relay_recording(&track, &stream).is_err());
         stream.duration_ms = 165_000;
         track.id = "sc:999".to_string();
-        assert!(LinerApi::validate_relay_recording(&track, &stream).is_err());
+        assert!(VasyanApi::validate_relay_recording(&track, &stream).is_err());
     }
 
     #[test]
@@ -1377,7 +1377,7 @@ mod net_tests {
         stream.url = "https://worker.test/v1/stream/play.m3u8?videoId=sc%3A5".to_string();
         confirm_exact_soundcloud_id(&mut stream, id).unwrap();
         stream.duration_ms = matches[0].duration_ms;
-        assert!(LinerApi::validate_relay_recording(&reference, &stream).is_ok());
+        assert!(VasyanApi::validate_relay_recording(&reference, &stream).is_ok());
     }
 
     #[test]

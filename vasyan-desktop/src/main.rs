@@ -6,7 +6,7 @@ mod player;
 mod ui;
 mod views;
 
-use api::LinerApi;
+use api::VasyanApi;
 use audio::{effective_audio_volume, normalization_gain, ActiveStreamSource, AudioEngine};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
@@ -172,7 +172,7 @@ pub(crate) enum Message {
 }
 
 pub(crate) struct VasyanApp {
-    pub(crate) api: LinerApi,
+    pub(crate) api: VasyanApi,
     pub(crate) audio: AudioEngine,
     pub(crate) session: Option<AuthSession>,
 
@@ -246,7 +246,7 @@ impl VasyanApp {
     fn new() -> (Self, Task<Message>) {
         let saved_session = storage::load_session();
         let settings = storage::load_settings();
-        let api = LinerApi::new(saved_session.clone());
+        let api = VasyanApi::new(saved_session.clone());
         let audio = AudioEngine::new();
         let is_logged_in = saved_session.is_some();
 
@@ -325,14 +325,14 @@ impl VasyanApp {
         (app, init_task)
     }
 
-    fn load_liked_ids_task(api: LinerApi) -> Task<Message> {
+    fn load_liked_ids_task(api: VasyanApi) -> Task<Message> {
         Task::perform(
             async move { api.list_liked_tracks().await.unwrap_or_default() },
             Message::LikedIdsLoaded,
         )
     }
 
-    fn load_home_task(api: LinerApi) -> Task<Message> {
+    fn load_home_task(api: VasyanApi) -> Task<Message> {
         Task::perform(
             async move {
                 let mixes = api.get_daily_mixes().await.unwrap_or_default();
@@ -343,7 +343,7 @@ impl VasyanApp {
         )
     }
 
-    fn load_library_task(api: LinerApi) -> Task<Message> {
+    fn load_library_task(api: VasyanApi) -> Task<Message> {
         Task::perform(
             async move {
                 let liked = api.list_liked_tracks().await.unwrap_or_default();

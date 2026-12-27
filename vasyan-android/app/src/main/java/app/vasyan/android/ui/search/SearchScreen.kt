@@ -79,13 +79,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.vasyan.android.AppContainer
 import app.vasyan.android.R
-import app.vasyan.android.ui.components.LinerCoverArt
-import app.vasyan.android.ui.components.LinerPanel
+import app.vasyan.android.ui.components.VasyanCoverArt
+import app.vasyan.android.ui.components.VasyanPanel
 import app.vasyan.android.ui.components.TrackRow
 import app.vasyan.android.ui.components.formatTrackCountRu
-import app.vasyan.android.ui.theme.LinerColors
-import app.vasyan.android.ui.theme.LinerMotion
-import app.vasyan.android.ui.theme.LinerShapes
+import app.vasyan.android.ui.theme.VasyanColors
+import app.vasyan.android.ui.theme.VasyanMotion
+import app.vasyan.android.ui.theme.VasyanShapes
 import app.vasyan.android.ui.theme.pressScale
 import app.vasyan.android.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -201,8 +201,8 @@ fun SearchScreen(
             state.playlists.isEmpty() -> SearchContentPhase.EMPTY
         else -> SearchContentPhase.RESULTS
     }
-    val fastDuration = if (reducedMotion) 0 else LinerMotion.DURATION_FAST
-    val normalDuration = if (reducedMotion) 0 else LinerMotion.DURATION_NORMAL
+    val fastDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_FAST
+    val normalDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_NORMAL
 
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
@@ -213,7 +213,7 @@ fun SearchScreen(
         ) {
             Crossfade(
                 targetState = contentPhase,
-                animationSpec = LinerMotion.easeOutTween(normalDuration),
+                animationSpec = VasyanMotion.easeOutTween(normalDuration),
                 label = "searchContentPhase"
             ) { phase ->
                 when (phase) {
@@ -233,15 +233,15 @@ fun SearchScreen(
                                 .padding(horizontal = 16.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            LinerPanel(
-                                shape = LinerShapes.Panel,
+                            VasyanPanel(
+                                shape = VasyanShapes.Panel,
                                 containerColor = Color.White.copy(alpha = 0.07f),
                                 borderColor = Color.Transparent
                             ) {
                                 Text(
                                     text = state.errorMessage.orEmpty(),
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = LinerColors.TextSecondary,
+                                    color = VasyanColors.TextSecondary,
                                     modifier = Modifier.padding(20.dp)
                                 )
                             }
@@ -259,7 +259,7 @@ fun SearchScreen(
                                         Icon(
                                             painter = painterResource(R.drawable.ic_mgc_search_line),
                                             contentDescription = null,
-                                            tint = LinerColors.TextTertiary,
+                                            tint = VasyanColors.TextTertiary,
                                             modifier = Modifier.size(26.dp)
                                         )
                                     }
@@ -268,7 +268,7 @@ fun SearchScreen(
                                 Text(
                                     text = "Найдите треки, артистов или альбомы",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = LinerColors.TextTertiary
+                                    color = VasyanColors.TextTertiary
                                 )
                             }
                         }
@@ -278,7 +278,7 @@ fun SearchScreen(
                             Text(
                                 text = "Ничего не найдено",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = LinerColors.TextTertiary
+                                color = VasyanColors.TextTertiary
                             )
                         }
                     }
@@ -298,7 +298,7 @@ fun SearchScreen(
                                             Text(
                                                 text = "Артисты",
                                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                color = LinerColors.TextSecondary,
+                                                color = VasyanColors.TextSecondary,
                                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                                             )
                                         }
@@ -317,7 +317,7 @@ fun SearchScreen(
                                             Text(
                                                 text = "Альбомы",
                                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                color = LinerColors.TextSecondary,
+                                                color = VasyanColors.TextSecondary,
                                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                                             )
                                         }
@@ -337,7 +337,7 @@ fun SearchScreen(
                                             Text(
                                                 text = "Треки",
                                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                color = LinerColors.TextSecondary,
+                                                color = VasyanColors.TextSecondary,
                                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                                             )
                                         }
@@ -361,7 +361,7 @@ fun SearchScreen(
                                         Text(
                                             text = "Треки",
                                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = LinerColors.TextSecondary,
+                                            color = VasyanColors.TextSecondary,
                                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                                         )
                                     }
@@ -503,7 +503,7 @@ fun SearchScreen(
                 Text(
                     text = "Поиск",
                     style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                    color = LinerColors.TextPrimary
+                    color = VasyanColors.TextPrimary
                 )
                 Row(
                     modifier = Modifier
@@ -518,12 +518,12 @@ fun SearchScreen(
                         val srcInteraction = remember(src) { MutableInteractionSource() }
                         val pillBg by animateColorAsState(
                             targetValue = if (active) Color.White else Color.Transparent,
-                            animationSpec = LinerMotion.easeOutTween(fastDuration),
+                            animationSpec = VasyanMotion.easeOutTween(fastDuration),
                             label = "searchSourceBg"
                         )
                         val pillText by animateColorAsState(
-                            targetValue = if (active) LinerColors.BgCanvas else LinerColors.TextSecondary,
-                            animationSpec = LinerMotion.easeOutTween(fastDuration),
+                            targetValue = if (active) VasyanColors.BgCanvas else VasyanColors.TextSecondary,
+                            animationSpec = VasyanMotion.easeOutTween(fastDuration),
                             label = "searchSourceText"
                         )
                         Box(
@@ -572,10 +572,10 @@ fun SearchScreen(
                 trailingIcon = {
                     AnimatedVisibility(
                         visible = state.query.isNotEmpty(),
-                        enter = fadeIn(LinerMotion.easeOutTween(fastDuration)) +
-                            scaleIn(LinerMotion.easeOutTween(fastDuration), initialScale = 0.85f),
-                        exit = fadeOut(LinerMotion.easeOutTween(fastDuration)) +
-                            scaleOut(LinerMotion.easeOutTween(fastDuration), targetScale = 0.85f)
+                        enter = fadeIn(VasyanMotion.easeOutTween(fastDuration)) +
+                            scaleIn(VasyanMotion.easeOutTween(fastDuration), initialScale = 0.85f),
+                        exit = fadeOut(VasyanMotion.easeOutTween(fastDuration)) +
+                            scaleOut(VasyanMotion.easeOutTween(fastDuration), targetScale = 0.85f)
                     ) {
                         IconButton(onClick = viewModel::clearQuery) {
                             Icon(
@@ -588,14 +588,14 @@ fun SearchScreen(
                     }
                 },
                 singleLine = true,
-                shape = LinerShapes.Item,
+                shape = VasyanShapes.Item,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = Color.Transparent,
                     unfocusedBorderColor = Color.Transparent,
                     focusedContainerColor = Color.White.copy(alpha = 0.08f),
                     unfocusedContainerColor = Color.White.copy(alpha = 0.08f),
-                    focusedTextColor = LinerColors.TextPrimary,
-                    unfocusedTextColor = LinerColors.TextPrimary,
+                    focusedTextColor = VasyanColors.TextPrimary,
+                    unfocusedTextColor = VasyanColors.TextPrimary,
                     cursorColor = Color.White
                 ),
                 modifier = Modifier
@@ -615,18 +615,18 @@ fun SearchScreen(
                     val filterInteraction = remember(filter) { MutableInteractionSource() }
                     val chipBg by animateColorAsState(
                         targetValue = if (isSelected) Color(0xFFFFFFFF) else Color.White.copy(alpha = 0.08f),
-                        animationSpec = LinerMotion.easeOutTween(fastDuration),
+                        animationSpec = VasyanMotion.easeOutTween(fastDuration),
                         label = "searchFilterBg"
                     )
                     val chipText by animateColorAsState(
-                        targetValue = if (isSelected) LinerColors.BgCanvas else Color.White.copy(alpha = 0.65f),
-                        animationSpec = LinerMotion.easeOutTween(fastDuration),
+                        targetValue = if (isSelected) VasyanColors.BgCanvas else Color.White.copy(alpha = 0.65f),
+                        animationSpec = VasyanMotion.easeOutTween(fastDuration),
                         label = "searchFilterText"
                     )
                     Surface(
                         onClick = { selectedFilter = filter },
                         interactionSource = filterInteraction,
-                        shape = LinerShapes.Control,
+                        shape = VasyanShapes.Control,
                         color = chipBg,
                         modifier = Modifier.pressScale(filterInteraction, targetScale = 0.95f)
                     ) {
@@ -659,7 +659,7 @@ private fun EntityResultRow(
             .fillMaxWidth()
             .padding(horizontal = 4.dp)
             .pressScale(interactionSource, targetScale = 0.98f)
-            .clip(LinerShapes.Item)
+            .clip(VasyanShapes.Item)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -668,7 +668,7 @@ private fun EntityResultRow(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        LinerCoverArt(
+        VasyanCoverArt(
             url = coverUrl,
             contentDescription = title,
             size = 48.dp,
@@ -679,7 +679,7 @@ private fun EntityResultRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                color = LinerColors.TextPrimary,
+                color = VasyanColors.TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -687,7 +687,7 @@ private fun EntityResultRow(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = LinerColors.TextTertiary,
+                color = VasyanColors.TextTertiary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -701,7 +701,7 @@ private fun EntityResultRow(
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = null,
-                    tint = LinerColors.TextSecondary,
+                    tint = VasyanColors.TextSecondary,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -723,14 +723,14 @@ private fun EmptyFilterState(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = LinerColors.TextTertiary,
+            tint = VasyanColors.TextTertiary,
             modifier = Modifier.size(28.dp)
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = message,
             style = MaterialTheme.typography.bodyMedium,
-            color = LinerColors.TextSecondary
+            color = VasyanColors.TextSecondary
         )
     }
 }

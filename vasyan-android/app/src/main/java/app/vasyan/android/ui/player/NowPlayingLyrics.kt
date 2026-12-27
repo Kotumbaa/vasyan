@@ -30,7 +30,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import app.vasyan.android.ui.components.CoverAmbientResult
-import app.vasyan.android.ui.theme.LinerMotion
+import app.vasyan.android.ui.theme.VasyanMotion
 import app.vasyan.android.ui.theme.pressScale
 import app.vasyan.android.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.launch
@@ -129,7 +129,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.vasyan.android.LinerApplication
+import app.vasyan.android.VasyanApplication
 import app.vasyan.android.R
 import app.vasyan.android.core.lyrics.LyricLine
 import app.vasyan.android.core.lyrics.SyncedLyrics
@@ -148,10 +148,10 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import app.vasyan.android.playback.PlaybackUiState
 import app.vasyan.android.playback.RemotePlaybackState
 import app.vasyan.android.playback.RepeatMode
-import app.vasyan.android.ui.components.LinerCoverArt
+import app.vasyan.android.ui.components.VasyanCoverArt
 import app.vasyan.android.ui.components.formatDurationMs
 import app.vasyan.android.ui.components.rememberCoverAmbient
-import app.vasyan.android.ui.theme.LinerColors
+import app.vasyan.android.ui.theme.VasyanColors
 
 
 @Composable
@@ -164,8 +164,8 @@ internal fun NowPlayingLyricsView(
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = rememberReducedMotion()
-    val normalDuration = if (reducedMotion) 0 else LinerMotion.DURATION_NORMAL
-    val fastDuration = if (reducedMotion) 0 else LinerMotion.DURATION_FAST
+    val normalDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_NORMAL
+    val fastDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_FAST
     val fadeMaskModifier = modifier
         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithContent {
@@ -193,8 +193,8 @@ internal fun NowPlayingLyricsView(
     AnimatedContent(
         targetState = Pair(trackId, stateKey),
         transitionSpec = {
-            fadeIn(LinerMotion.easeOutTween(normalDuration)) togetherWith
-                fadeOut(LinerMotion.easeOutTween(fastDuration))
+            fadeIn(VasyanMotion.easeOutTween(normalDuration)) togetherWith
+                fadeOut(VasyanMotion.easeOutTween(fastDuration))
         },
         label = "fullscreenLyricsState"
     ) { (_, currentKey) ->
@@ -249,7 +249,7 @@ internal fun NowPlayingLyricsView(
                             items = activeLyrics.lines,
                             key = { index, line -> "${index}_${line.startMs}" }
                         ) { index, line ->
-                            NowPlayingLyricLineRow(
+                            NowPlayingLyricRow(
                                 line = line,
                                 isActive = index == activeIndex,
                                 reducedMotion = reducedMotion,
@@ -292,16 +292,16 @@ internal fun NowPlayingLyricsView(
 }
 
 @Composable
-internal fun NowPlayingLyricLineRow(
+internal fun NowPlayingLyricRow(
     line: LyricLine,
     isActive: Boolean,
     reducedMotion: Boolean,
     onClick: () -> Unit
 ) {
-    val lyricsDuration = if (reducedMotion) 0 else LinerMotion.DURATION_LYRICS
+    val lyricsDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_LYRICS
     val textColor by animateColorAsState(
         targetValue = if (isActive) Color.White else Color.White.copy(alpha = 0.28f),
-        animationSpec = LinerMotion.easeOutTween(lyricsDuration),
+        animationSpec = VasyanMotion.easeOutTween(lyricsDuration),
         label = "lyricLineColor"
     )
 

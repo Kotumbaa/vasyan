@@ -22,7 +22,7 @@ const ACCESS_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 const REFRESH_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 90; // 90 days
 const USERNAME_REGEX = /^[a-z0-9_]{3,24}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const DEV_FALLBACK_SECRET = "liner-worker-dev-secret-change-in-production";
+const DEV_FALLBACK_SECRET = "vasyan-worker-dev-secret-change-in-production";
 
 interface UserRow {
   id: string;
@@ -139,7 +139,7 @@ export async function handleAuthRequest(reqCtx: RequestContext): Promise<Respons
 
   // GET /v1/edge/key
   if (method === "GET" && path === "/v1/edge/key") {
-    const key = env.EDGE_KEY?.trim() || "liner-edge-dev-key";
+    const key = env.EDGE_KEY?.trim() || "vasyan-edge-dev-key";
     const rotatesAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     const payload: EdgeKeyResponse = { key, rotatesAt };
     return jsonResponse(payload, requestId);

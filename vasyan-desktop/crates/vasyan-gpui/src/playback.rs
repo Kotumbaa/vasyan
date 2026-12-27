@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::task::AbortHandle;
-use vasyan_core::api::LinerApi;
+use vasyan_core::api::VasyanApi;
 use vasyan_core::audio::{
     cached_track_level, effective_audio_volume, normalization_gain, play_cached_bytes_fade,
     prefetch_progressive_bytes, prepare_and_play_fade_stream, ActiveStreamSource, AudioEngine,
@@ -62,7 +62,7 @@ pub fn cancel_hover_pre_resolve(track_id: &str) {
 }
 
 /// Immediately pre-resolves a track's stream URL (no probe) so clicking finishes faster.
-pub fn pre_resolve_track(api: LinerApi, track: Track, preferred_platform: String) {
+pub fn pre_resolve_track(api: VasyanApi, track: Track, preferred_platform: String) {
     if track.id.is_empty() || shared_stream_resolver().get_cached(&track.id).is_some() {
         return;
     }
@@ -112,7 +112,7 @@ pub fn pre_resolve_track(api: LinerApi, track: Track, preferred_platform: String
 }
 
 /// Debounced hover pre-resolve: waits 150 ms so sweeping across rows does not spam requests.
-pub fn schedule_hover_pre_resolve(api: LinerApi, track: Track, preferred_platform: String) {
+pub fn schedule_hover_pre_resolve(api: VasyanApi, track: Track, preferred_platform: String) {
     let hover_gen = HOVER_RESOLVE_GEN.fetch_add(1, Ordering::Relaxed) + 1;
     let lock = HOVER_RESOLVE_TRACK.get_or_init(|| Mutex::new(None));
     if let Ok(mut cur) = lock.lock() {
@@ -145,7 +145,7 @@ impl Drop for InflightGuard<'_> {
 }
 
 async fn analyze_recording(
-    api: LinerApi,
+    api: VasyanApi,
     track_id: String,
     bytes: Arc<Vec<u8>>,
     correction: tokio::sync::oneshot::Sender<(f32, f32)>,
@@ -173,7 +173,7 @@ pub fn cancel_prefetches() {
 /// Prefetches up to 3 upcoming tracks sequentially on the Tokio runtime.
 /// Cancels any previous stale prefetch batch and skips already cached/in-flight tracks.
 pub fn schedule_prefetch_upcoming(
-    api: LinerApi,
+    api: VasyanApi,
     tracks: Vec<Track>,
     preferred_platform: String,
     cache_max_mb: u64,
@@ -274,7 +274,7 @@ pub fn schedule_prefetch_upcoming(
 }
 
 pub async fn resolve_and_play_track(
-    api: LinerApi,
+    api: VasyanApi,
     engine: AudioEngine,
     track: Track,
     epoch: u64,
@@ -515,7 +515,7 @@ fn shared_stream_resolver() -> &'static vasyan_core::stream_resolver::StreamReso
 }
 
 pub async fn recover_and_seek(
-    api: LinerApi,
+    api: VasyanApi,
     engine: AudioEngine,
     track: Track,
     epoch: u64,
@@ -587,7 +587,7 @@ pub async fn recover_and_seek(
 }
 
 async fn resolve_with_priority(
-    api: &LinerApi,
+    api: &VasyanApi,
     track: &Track,
     preferred_platform: &str,
 ) -> Result<ResolvedRelayStream, String> {

@@ -1,9 +1,9 @@
-# AGENTS.md — `liner-worker`
+# AGENTS.md — `vasyan-worker`
 
-Cloudflare Worker + D1 (SQLite) backend for **vasyan** (`https://liner-worker.vasyan.workers.dev`).
+Cloudflare Worker + D1 (SQLite) backend for **vasyan** (`https://vasyan-worker.vasyan.workers.dev`).
 
 ## File Map
-- `wrangler.toml` — Worker config (`DB` D1 binding -> `liner-db`, `da54d369-1579-47ef-9fce-d0110fbde605`; `AI` Workers AI binding).
+- `wrangler.toml` — Worker config (`DB` D1 binding -> `DB`, `da54d369-1579-47ef-9fce-d0110fbde605`; `AI` Workers AI binding).
 - `schema.sql` — D1 tables: `users`, `refresh_tokens`, `liked_tracks`, `playlists`, `playlist_items`, `playback_history`, `daily_mix_cache`.
 - `src/index.ts` — Main `fetch` router, CORS `OPTIONS`, `/health`, auth middleware, sub-router dispatch, and desktop stub routes (`/v1/me/library/artists`, `/v1/tracks/:id/ambient`, `/v1/presence/heartbeat`).
 - `src/types.ts` — Shared `Env` (`DB`, `AI`, `LASTFM_API_KEY`, `JWT_SECRET`, `EDGE_KEY`, `ENVIRONMENT`), media/auth/library types, and `SubRouterHandler`.
@@ -21,7 +21,7 @@ Cloudflare Worker + D1 (SQLite) backend for **vasyan** (`https://liner-worker.va
 - Typecheck: `npx tsc --noEmit`
 - Dry-run bundle: `npx wrangler deploy --dry-run --outdir dist`
 - Local D1 init & dev:
-  `npx wrangler d1 execute liner-db --local --file=./schema.sql; npx wrangler dev`
+  `npx wrangler d1 execute DB --local --file=./schema.sql; npx wrangler dev`
 - Remote D1 & deploy:
-  `npx wrangler d1 execute liner-db --remote --file=./schema.sql`
+  `npx wrangler d1 execute DB --remote --file=./schema.sql`
   `npx wrangler deploy`

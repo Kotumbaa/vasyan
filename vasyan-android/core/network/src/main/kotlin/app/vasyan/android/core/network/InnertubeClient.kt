@@ -66,7 +66,7 @@ class InnertubeException(
 class InnertubeClient(
     private val httpClient: OkHttpClient = defaultOkHttpClient(),
     private val baseUrlOverride: String? = null,
-    private val json: Json = LinerApiClient.defaultJson(),
+    private val json: Json = VasyanApiClient.defaultJson(),
 ) {
     @Volatile
     private var lastWorkingProfile: InnertubeProfile? = null

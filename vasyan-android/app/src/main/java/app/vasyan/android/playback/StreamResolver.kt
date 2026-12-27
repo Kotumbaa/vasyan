@@ -7,7 +7,7 @@ import app.vasyan.android.core.RustCoreBridge
 import app.vasyan.android.core.model.SearchResult
 import app.vasyan.android.core.model.Track
 import app.vasyan.android.core.network.InnertubeClient
-import app.vasyan.android.core.network.LinerApiClient
+import app.vasyan.android.core.network.VasyanApiClient
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -28,7 +28,7 @@ internal data class CachedResolvedStream(
 )
 
 internal class StreamResolver(
-    private val apiClient: LinerApiClient,
+    private val apiClient: VasyanApiClient,
     private val innertubeClient: InnertubeClient,
     private val playbackPreferencesStore: PlaybackPreferencesStore?,
 ) {
@@ -58,7 +58,7 @@ internal class StreamResolver(
         synchronized(streamCacheLock) {
             streamCache.remove(trackId)
         }
-        RustCoreBridge.getStreamResolver(BuildConfig.LINER_API_BASE_URL)?.invalidate(trackId)
+        RustCoreBridge.getStreamResolver(BuildConfig.VASYAN_API_BASE_URL)?.invalidate(trackId)
     }
 
     fun clearCache() {
@@ -66,18 +66,18 @@ internal class StreamResolver(
             streamCache.clear()
         }
         preferRelayUntilMs = 0L
-        RustCoreBridge.getStreamResolver(BuildConfig.LINER_API_BASE_URL)?.clearCache()
+        RustCoreBridge.getStreamResolver(BuildConfig.VASYAN_API_BASE_URL)?.clearCache()
     }
 
     fun markPreferRelay(durationMs: Long = RELAY_PREFERENCE_TTL_MS) {
         preferRelayUntilMs = System.currentTimeMillis() + durationMs
-        RustCoreBridge.getStreamResolver(BuildConfig.LINER_API_BASE_URL)?.markPreferRelay()
+        RustCoreBridge.getStreamResolver(BuildConfig.VASYAN_API_BASE_URL)?.markPreferRelay()
     }
 
     suspend fun resolveDirectOrRelay(track: Track, now: Long): CachedResolvedStream {
         Log.i(TAG, "Resolving stream for ${track.id} (${track.title})")
         val prefs = playbackPreferencesStore?.preferences?.value ?: PlaybackPreferences()
-        val rustResolver = RustCoreBridge.getStreamResolver(BuildConfig.LINER_API_BASE_URL)
+        val rustResolver = RustCoreBridge.getStreamResolver(BuildConfig.VASYAN_API_BASE_URL)
         if (rustResolver != null) {
             val preferred = when (prefs.preferredPlatform) {
                 PreferredPlatform.SOUNDCLOUD -> "soundcloud"

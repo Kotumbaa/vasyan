@@ -36,7 +36,7 @@ pub const FONT_BOLD: Font = Font {
     ..Font::DEFAULT
 };
 
-// Android LinerColors tokens (Atmospheric Monochrome Glass)
+// Android VasyanColors tokens (Atmospheric Monochrome Glass)
 pub const BG_CANVAS: Color = Color::from_rgb(13.0 / 255.0, 15.0 / 255.0, 20.0 / 255.0);
 pub const BG_ELEVATED: Color = Color::from_rgb(20.0 / 255.0, 23.0 / 255.0, 31.0 / 255.0);
 #[allow(dead_code)]
@@ -67,7 +67,7 @@ pub const LIKED_VIOLET_START: Color = Color::from_rgb(90.0 / 255.0, 66.0 / 255.0
 pub const LIKED_VIOLET_END: Color = Color::from_rgb(36.0 / 255.0, 24.0 / 255.0, 72.0 / 255.0);
 pub const DANGER: Color = Color::from_rgb(0.937, 0.267, 0.267);
 
-// Android LinerShapes radius scale (px)
+// Android VasyanShapes radius scale (px)
 #[allow(dead_code)]
 pub const RADIUS_TILE: f32 = 6.0;
 pub const RADIUS_CONTROL: f32 = 8.0;

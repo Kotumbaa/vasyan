@@ -4,7 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import app.vasyan.android.core.model.ApiError
-import app.vasyan.android.core.network.LinerApiClient
+import app.vasyan.android.core.network.VasyanApiClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,7 +34,7 @@ data class LoginUiState(
 }
 
 class LoginViewModel(
-    private val apiClient: LinerApiClient
+    private val apiClient: VasyanApiClient
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(LoginUiState())
@@ -193,7 +193,7 @@ class LoginViewModel(
         private val EMAIL_REGEX = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
     }
 
-    class Factory(private val apiClient: LinerApiClient) : ViewModelProvider.Factory {
+    class Factory(private val apiClient: VasyanApiClient) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return LoginViewModel(apiClient) as T

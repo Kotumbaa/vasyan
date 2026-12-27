@@ -5,7 +5,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Shapes
 import androidx.compose.ui.unit.dp
 
-object LinerShapes {
+object VasyanShapes {
     val Tile = RoundedCornerShape(6.dp)       // rounded-md for compact cover tiles
     val Control = RoundedCornerShape(8.dp)    // --radius-control (small controls, chips)
     val HeroButton = RoundedCornerShape(9.dp) // desktop hero button radius
@@ -17,10 +17,10 @@ object LinerShapes {
     val Pill = CircleShape
 }
 
-val LinerMaterialShapes = Shapes(
-    extraSmall = LinerShapes.Control,
-    small = LinerShapes.Control,
-    medium = LinerShapes.Item,
-    large = LinerShapes.BigArt,
-    extraLarge = LinerShapes.Panel
+val VasyanMaterialShapes = Shapes(
+    extraSmall = VasyanShapes.Control,
+    small = VasyanShapes.Control,
+    medium = VasyanShapes.Item,
+    large = VasyanShapes.BigArt,
+    extraLarge = VasyanShapes.Panel
 )

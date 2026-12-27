@@ -1,4 +1,4 @@
--- Liner Cloudflare Worker + D1 Schema
+-- Vasyan Cloudflare Worker + D1 Schema
 
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,

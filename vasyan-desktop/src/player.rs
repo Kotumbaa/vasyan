@@ -1,4 +1,4 @@
-use crate::api::LinerApi;
+use crate::api::VasyanApi;
 use crate::audio::{
     effective_audio_volume, normalization_gain, play_cached_bytes, play_from_source,
     prepare_and_play,
@@ -458,7 +458,7 @@ impl VasyanApp {
 }
 
 async fn resolve_with_priority(
-    api: &LinerApi,
+    api: &VasyanApi,
     track: &Track,
     preferred_platform: &str,
 ) -> Result<ResolvedRelayStream, String> {

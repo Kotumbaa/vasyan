@@ -20,7 +20,7 @@ import app.vasyan.android.core.lyrics.SyncedLyrics
 import app.vasyan.android.core.model.LyricsStreamEvent
 import app.vasyan.android.core.model.Track
 import app.vasyan.android.core.network.InnertubeClient
-import app.vasyan.android.core.network.LinerApiClient
+import app.vasyan.android.core.network.VasyanApiClient
 import app.vasyan.android.core.network.ResolvedAudioStream
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -90,7 +90,7 @@ data class PlaybackUiState(
 
 class PlayerController(
     private val context: Context,
-    private val apiClient: LinerApiClient,
+    private val apiClient: VasyanApiClient,
     private val innertubeClient: InnertubeClient,
     private val scope: CoroutineScope,
     private val loudnessStore: TrackLoudnessStore? = null,
@@ -255,7 +255,7 @@ class PlayerController(
             mediaController?.let { return@withLock it }
             val token = SessionToken(
                 context,
-                ComponentName(context, LinerPlaybackService::class.java)
+                ComponentName(context, VasyanPlaybackService::class.java)
             )
             val controller = MediaController.Builder(context, token).buildAsync().await()
             controller.addListener(playerListener)

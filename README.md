@@ -13,12 +13,12 @@
 
 | Платформа | Версия | Установка |
 | --- | --- | --- |
-| **iPhone** · iOS 17+ | [1.0.0](https://github.com/Kotumbaa/vasyan/releases/tag/ios-v1.0.0) | [Скачать IPA](https://github.com/Kotumbaa/vasyan/releases/download/ios-v1.0.0/Vasyan-1.0.0-unsigned.ipa) · [Как подписать](liner-ios/README.md#установка-из-ipa) |
+| **iPhone** · iOS 17+ | [1.0.0](https://github.com/Kotumbaa/vasyan/releases/tag/ios-v1.0.0) | [Скачать IPA](https://github.com/Kotumbaa/vasyan/releases/download/ios-v1.0.0/Vasyan-1.0.0-unsigned.ipa) · [Как подписать](vasyan-ios/README.md#установка-из-ipa) |
 | **Mac** · Apple Silicon, macOS 13+ | [0.3.4](https://github.com/Kotumbaa/vasyan/releases/tag/macos-v0.3.4) | [Скачать ZIP](https://github.com/Kotumbaa/vasyan/releases/download/macos-v0.3.4/Vasyan-0.3.4-macos-arm64.zip) |
 | **Windows** · 10/11 x64 | [0.3.2](https://github.com/Kotumbaa/vasyan/releases/tag/win-v0.3.2) | [Скачать EXE](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.3.2/vasyan-gpui.exe) · [ZIP](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.3.2/Vasyan-0.3.2-win-x64.zip) |
 | **Android** · 8.0+, arm64 | [0.4.0](https://github.com/Kotumbaa/vasyan/releases/tag/v0.4.0) | [Скачать APK](https://github.com/Kotumbaa/vasyan/releases/download/v0.4.0/app-debug.apk) |
 
-**На iPhone** подпишите IPA своим Apple Account на компьютере или откройте проект в Xcode. Для обновления используйте прежние Team и Bundle Identifier. [Инструкция для Xcode](liner-ios/README.md#установка-через-xcode)
+**На iPhone** подпишите IPA своим Apple Account на компьютере или откройте проект в Xcode. Для обновления используйте прежние Team и Bundle Identifier. [Инструкция для Xcode](vasyan-ios/README.md#установка-через-xcode)
 
 **На Mac** распакуйте ZIP и перенесите приложение в «Программы». Сборка подписана локально, без нотариализации Apple. Следующие версии можно проверять в настройках Васяна.
 
@@ -47,7 +47,7 @@
 
 | Компонент | Стек | С чего начать |
 | --- | --- | --- |
-| [iPhone](liner-ios/) | SwiftUI, AVFoundation, URLSession | [Xcode и сборка IPA](liner-ios/README.md) |
+| [iPhone](vasyan-ios/) | SwiftUI, AVFoundation, URLSession | [Xcode и сборка IPA](vasyan-ios/README.md) |
 | [Mac и Windows](vasyan-desktop/) | Rust, GPUI, Symphonia | [macOS](docs/MACOS.md) · [Настольный клиент](docs/DESKTOP.md) |
 | [Android](vasyan-android/) | Kotlin, Compose, Media3, UniFFI | [Android](docs/ANDROID.md) |
 | [Сервер](vasyan-worker/) | TypeScript, Cloudflare Workers, D1 | [API и публикация](docs/WORKER.md) |
@@ -61,13 +61,13 @@
 
 ```sh
 # iPhone
-bash liner-ios/ci.sh
+bash vasyan-ios/ci.sh
 
 # Mac
 (cd vasyan-desktop && bash scripts/package-macos.sh)
 ```
 
-IPA и контрольная сумма появятся в `liner-ios/build/unsigned/`, архив Mac и его контрольная сумма — в `vasyan-desktop/dist/`.
+IPA и контрольная сумма появятся в `vasyan-ios/build/unsigned/`, архив Mac и его контрольная сумма — в `vasyan-desktop/dist/`.
 
 </details>
 

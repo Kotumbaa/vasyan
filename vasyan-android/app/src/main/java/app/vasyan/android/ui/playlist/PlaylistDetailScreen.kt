@@ -19,7 +19,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
-import app.vasyan.android.ui.components.LinerShimmerBox
+import app.vasyan.android.ui.components.VasyanShimmerBox
 import app.vasyan.android.ui.components.rememberShimmerAlphaState
 import app.vasyan.android.ui.theme.pressScale
 import app.vasyan.android.ui.theme.rememberReducedMotion
@@ -101,18 +101,18 @@ import app.vasyan.android.AppContainer
 import app.vasyan.android.R
 import app.vasyan.android.playback.TrackDownloadState
 import app.vasyan.android.ui.components.LikedTracksArtwork
-import app.vasyan.android.ui.components.LinerCoverArt
+import app.vasyan.android.ui.components.VasyanCoverArt
 import app.vasyan.android.ui.components.LocalTrackDownloads
 import app.vasyan.android.ui.components.TrackRow
 import app.vasyan.android.ui.components.formatDurationMs
 import app.vasyan.android.ui.components.formatTrackCountRu
 import app.vasyan.android.ui.components.rememberCoverAmbient
-import app.vasyan.android.ui.theme.LinerColors
-import app.vasyan.android.ui.theme.LinerMotion
-import app.vasyan.android.ui.theme.LinerShapes
+import app.vasyan.android.ui.theme.VasyanColors
+import app.vasyan.android.ui.theme.VasyanMotion
+import app.vasyan.android.ui.theme.VasyanShapes
 import kotlin.math.abs
 
-private val PlaylistBackdropTarget = LinerColors.BgCanvas
+private val PlaylistBackdropTarget = VasyanColors.BgCanvas
 
 private val PlaylistHeaderTints = listOf(
     Color(0xFF27304D),
@@ -140,9 +140,9 @@ fun PlaylistDetailScreen(
         initialValue = container.playerController.state.value.currentTrack?.id
     )
     val reducedMotion = rememberReducedMotion()
-    val fastDuration = if (reducedMotion) 0 else LinerMotion.DURATION_FAST
-    val normalDuration = if (reducedMotion) 0 else LinerMotion.DURATION_NORMAL
-    val ambientDuration = if (reducedMotion) 0 else LinerMotion.DURATION_AMBIENT
+    val fastDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_FAST
+    val normalDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_NORMAL
+    val ambientDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_AMBIENT
     var showImportDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val showStickyTitle by remember {
@@ -155,7 +155,7 @@ fun PlaylistDetailScreen(
     }
     val headerBlurAlpha by animateFloatAsState(
         targetValue = if (isScrolled) 1f else 0f,
-        animationSpec = LinerMotion.easeOutTween(fastDuration),
+        animationSpec = VasyanMotion.easeOutTween(fastDuration),
         label = "playlistHeaderBlurAlpha"
     )
     val haptics = LocalHapticFeedback.current
@@ -175,7 +175,7 @@ fun PlaylistDetailScreen(
     }
     val animatedTopTintState = animateColorAsState(
         targetValue = topTint,
-        animationSpec = LinerMotion.easeOutTween(ambientDuration),
+        animationSpec = VasyanMotion.easeOutTween(ambientDuration),
         label = "playlistAmbientTopTint"
     )
 
@@ -214,7 +214,7 @@ fun PlaylistDetailScreen(
             }
             Crossfade(
                 targetState = contentPhase,
-                animationSpec = LinerMotion.easeOutTween(normalDuration),
+                animationSpec = VasyanMotion.easeOutTween(normalDuration),
                 label = "playlistContentPhase"
             ) { phase ->
                 when (phase) {
@@ -231,9 +231,9 @@ fun PlaylistDetailScreen(
                                     .padding(horizontal = 16.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                LinerShimmerBox(
+                                VasyanShimmerBox(
                                     modifier = Modifier.size(112.dp),
-                                    shape = LinerShapes.HeroCover,
+                                    shape = VasyanShapes.HeroCover,
                                     shimmerAlpha = sharedAlpha
                                 )
                                 Spacer(modifier = Modifier.width(16.dp))
@@ -241,23 +241,23 @@ fun PlaylistDetailScreen(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    LinerShimmerBox(
+                                    VasyanShimmerBox(
                                         modifier = Modifier
                                             .fillMaxWidth(0.72f)
                                             .height(22.dp),
                                         shimmerAlpha = sharedAlpha
                                     )
-                                    LinerShimmerBox(
+                                    VasyanShimmerBox(
                                         modifier = Modifier
                                             .fillMaxWidth(0.48f)
                                             .height(14.dp),
                                         shimmerAlpha = sharedAlpha
                                     )
-                                    LinerShimmerBox(
+                                    VasyanShimmerBox(
                                         modifier = Modifier
                                             .width(96.dp)
                                             .height(24.dp),
-                                        shape = LinerShapes.HeroButton,
+                                        shape = VasyanShapes.HeroButton,
                                         shimmerAlpha = sharedAlpha
                                     )
                                 }
@@ -267,21 +267,21 @@ fun PlaylistDetailScreen(
                                 modifier = Modifier.padding(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                LinerShimmerBox(
+                                VasyanShimmerBox(
                                     modifier = Modifier
                                         .width(120.dp)
                                         .height(40.dp),
                                     shape = CircleShape,
                                     shimmerAlpha = sharedAlpha
                                 )
-                                LinerShimmerBox(
+                                VasyanShimmerBox(
                                     modifier = Modifier.size(40.dp),
                                     shape = CircleShape,
                                     shimmerAlpha = sharedAlpha
                                 )
-                                LinerShimmerBox(
+                                VasyanShimmerBox(
                                     modifier = Modifier.size(40.dp),
-                                    shape = LinerShapes.HeroButton,
+                                    shape = VasyanShapes.HeroButton,
                                     shimmerAlpha = sharedAlpha
                                 )
                             }
@@ -300,11 +300,11 @@ fun PlaylistDetailScreen(
                                 Text(
                                     text = state.errorMessage.orEmpty(),
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = LinerColors.TextSecondary
+                                    color = VasyanColors.TextSecondary
                                 )
                                 Spacer(modifier = Modifier.height(10.dp))
                                 TextButton(onClick = viewModel::load) {
-                                    Text("Повторить", color = LinerColors.TextPrimary)
+                                    Text("Повторить", color = VasyanColors.TextPrimary)
                                 }
                             }
                         }
@@ -325,8 +325,8 @@ fun PlaylistDetailScreen(
                                 PullToRefreshDefaults.Indicator(
                                     state = pullToRefreshState,
                                     isRefreshing = isRefreshing,
-                                    containerColor = LinerColors.SurfaceGlass,
-                                    color = LinerColors.TextPrimary,
+                                    containerColor = VasyanColors.SurfaceGlass,
+                                    color = VasyanColors.TextPrimary,
                                     modifier = Modifier
                                         .align(Alignment.TopCenter)
                                         .padding(top = headerOverlayHeight + 4.dp)
@@ -382,7 +382,7 @@ fun PlaylistDetailScreen(
                                             Text(
                                                 text = "Пока нет треков",
                                                 style = MaterialTheme.typography.bodyMedium,
-                                                color = LinerColors.TextTertiary
+                                                color = VasyanColors.TextTertiary
                                             )
                                         }
                                     }
@@ -395,7 +395,7 @@ fun PlaylistDetailScreen(
                                         val isLiked = likedIds.contains(track.id)
                                         val isPlayingCurrent = currentPlayingTrackId == track.id
                                         val panelShape = when {
-                                            trackTotal == 1 -> LinerShapes.Item
+                                            trackTotal == 1 -> VasyanShapes.Item
                                             index == 0 -> RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
                                             index == trackTotal - 1 -> RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
                                             else -> RoundedCornerShape(0.dp)
@@ -404,7 +404,7 @@ fun PlaylistDetailScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(panelShape)
-                                                .background(LinerColors.FillSubtle)
+                                                .background(VasyanColors.FillSubtle)
                                                 .padding(
                                                     start = 4.dp,
                                                     end = 4.dp,
@@ -445,8 +445,8 @@ fun PlaylistDetailScreen(
                         .hazeEffect(
                             state = appHazeState,
                             style = HazeStyle(
-                                backgroundColor = LinerColors.BgCanvas,
-                                tint = HazeTint(LinerColors.BgCanvas.copy(alpha = 0.56f)),
+                                backgroundColor = VasyanColors.BgCanvas,
+                                tint = HazeTint(VasyanColors.BgCanvas.copy(alpha = 0.56f)),
                                 blurRadius = 24.dp
                             )
                         )
@@ -495,13 +495,13 @@ fun PlaylistDetailScreen(
                 ) {
                     androidx.compose.animation.AnimatedVisibility(
                         visible = showStickyTitle,
-                        enter = fadeIn(LinerMotion.easeOutTween(fastDuration)),
-                        exit = fadeOut(LinerMotion.easeOutTween(fastDuration))
+                        enter = fadeIn(VasyanMotion.easeOutTween(fastDuration)),
+                        exit = fadeOut(VasyanMotion.easeOutTween(fastDuration))
                     ) {
                         Text(
                             text = if (state.isLikedCollection) "Понравившиеся" else state.title,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = LinerColors.TextPrimary,
+                            color = VasyanColors.TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -510,10 +510,10 @@ fun PlaylistDetailScreen(
 
                 AnimatedVisibility(
                     visible = showStickyTitle && state.tracks.isNotEmpty(),
-                    enter = fadeIn(LinerMotion.easeOutTween(fastDuration)) +
-                        scaleIn(LinerMotion.easeOutTween(fastDuration), initialScale = 0.92f),
-                    exit = fadeOut(LinerMotion.easeOutTween(fastDuration)) +
-                        scaleOut(LinerMotion.easeOutTween(fastDuration), targetScale = 0.92f)
+                    enter = fadeIn(VasyanMotion.easeOutTween(fastDuration)) +
+                        scaleIn(VasyanMotion.easeOutTween(fastDuration), initialScale = 0.92f),
+                    exit = fadeOut(VasyanMotion.easeOutTween(fastDuration)) +
+                        scaleOut(VasyanMotion.easeOutTween(fastDuration), targetScale = 0.92f)
                 ) {
                     Surface(
                         onClick = {
@@ -562,7 +562,7 @@ private fun EntityHeroHeader(
     onShuffle: () -> Unit,
     onOpenImport: (() -> Unit)? = null
 ) {
-    val coverShape = LinerShapes.HeroCover
+    val coverShape = VasyanShapes.HeroCover
 
     Column(
         modifier = Modifier
@@ -581,7 +581,7 @@ private fun EntityHeroHeader(
                     modifier = Modifier.shadow(16.dp, coverShape, clip = false)
                 )
             } else {
-                LinerCoverArt(
+                VasyanCoverArt(
                     url = state.coverUrl,
                     contentDescription = state.title,
                     size = 112.dp,
@@ -599,7 +599,7 @@ private fun EntityHeroHeader(
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold
                     ),
-                    color = LinerColors.TextPrimary,
+                    color = VasyanColors.TextPrimary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -609,7 +609,7 @@ private fun EntityHeroHeader(
                     Text(
                         text = state.subtitle.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
-                        color = LinerColors.TextSecondary,
+                        color = VasyanColors.TextSecondary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -623,13 +623,13 @@ private fun EntityHeroHeader(
                     ""
                 }
                 Surface(
-                    shape = LinerShapes.HeroButton,
-                    color = LinerColors.HeroGlass
+                    shape = VasyanShapes.HeroButton,
+                    color = VasyanColors.HeroGlass
                 ) {
                     Text(
                         text = "${formatTrackCountRu(state.tracks.size)}$durationText",
                         style = MaterialTheme.typography.bodySmall,
-                        color = LinerColors.TextSecondary,
+                        color = VasyanColors.TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -662,9 +662,9 @@ private fun EntityHeroHeader(
                 ),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Color.White,
-                    contentColor = LinerColors.BtnPrimaryText,
+                    contentColor = VasyanColors.BtnPrimaryText,
                     disabledContainerColor = Color.White.copy(alpha = 0.25f),
-                    disabledContentColor = LinerColors.BtnPrimaryText.copy(alpha = 0.6f)
+                    disabledContentColor = VasyanColors.BtnPrimaryText.copy(alpha = 0.6f)
                 ),
                 contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
                 modifier = Modifier
@@ -688,7 +688,7 @@ private fun EntityHeroHeader(
                 enabled = state.tracks.isNotEmpty(),
                 interactionSource = shuffleInteraction,
                 shape = CircleShape,
-                color = LinerColors.HeroGlass,
+                color = VasyanColors.HeroGlass,
                 modifier = Modifier
                     .size(40.dp)
                     .pressScale(shuffleInteraction)
@@ -698,9 +698,9 @@ private fun EntityHeroHeader(
                         painter = painterResource(R.drawable.ic_solar_shuffle),
                         contentDescription = stringResource(R.string.cd_shuffle),
                         tint = if (state.tracks.isNotEmpty()) {
-                            LinerColors.TextPrimary
+                            VasyanColors.TextPrimary
                         } else {
-                            LinerColors.TextTertiary
+                            VasyanColors.TextTertiary
                         },
                         modifier = Modifier.size(18.dp)
                     )
@@ -714,7 +714,7 @@ private fun EntityHeroHeader(
                     onClick = onOpenImport,
                     interactionSource = importInteraction,
                     shape = CircleShape,
-                    color = LinerColors.HeroGlass,
+                    color = VasyanColors.HeroGlass,
                     modifier = Modifier
                         .height(40.dp)
                         .pressScale(importInteraction)
@@ -727,13 +727,13 @@ private fun EntityHeroHeader(
                         Icon(
                             painter = painterResource(R.drawable.ic_mgc_download_line),
                             contentDescription = "Импорт в понравившиеся",
-                            tint = LinerColors.TextPrimary,
+                            tint = VasyanColors.TextPrimary,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = "Импорт",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                            color = LinerColors.TextPrimary
+                            color = VasyanColors.TextPrimary
                         )
                     }
                 }
@@ -765,8 +765,8 @@ private fun ImportLikedDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = LinerShapes.Panel,
-            color = LinerColors.SurfaceGlass,
+            shape = VasyanShapes.Panel,
+            color = VasyanColors.SurfaceGlass,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -778,12 +778,12 @@ private fun ImportLikedDialog(
                 Text(
                     text = "Импорт в Понравившиеся",
                     style = MaterialTheme.typography.titleLarge,
-                    color = LinerColors.TextPrimary
+                    color = VasyanColors.TextPrimary
                 )
                 Text(
                     text = "Вставь ссылку на Spotify / YouTube плейлист или список треков (по одному на строку: Исполнитель - Трек).",
                     style = MaterialTheme.typography.bodySmall,
-                    color = LinerColors.TextSecondary
+                    color = VasyanColors.TextSecondary
                 )
 
                 OutlinedTextField(
@@ -793,21 +793,21 @@ private fun ImportLikedDialog(
                     placeholder = {
                         Text(
                             text = "https://open.spotify.com/playlist/...\nhttps://music.youtube.com/playlist?list=...\nили: Артист - Трек",
-                            color = LinerColors.TextTertiary,
+                            color = VasyanColors.TextTertiary,
                             style = MaterialTheme.typography.bodySmall
                         )
                     },
                     minLines = 4,
                     maxLines = 7,
-                    shape = LinerShapes.Item,
+                    shape = VasyanShapes.Item,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Color.Transparent,
                         unfocusedBorderColor = Color.Transparent,
-                        focusedContainerColor = LinerColors.Fill,
-                        unfocusedContainerColor = LinerColors.FillSubtle,
-                        focusedTextColor = LinerColors.TextPrimary,
-                        unfocusedTextColor = LinerColors.TextPrimary,
-                        cursorColor = LinerColors.TextPrimary
+                        focusedContainerColor = VasyanColors.Fill,
+                        unfocusedContainerColor = VasyanColors.FillSubtle,
+                        focusedTextColor = VasyanColors.TextPrimary,
+                        unfocusedTextColor = VasyanColors.TextPrimary,
+                        cursorColor = VasyanColors.TextPrimary
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -832,7 +832,7 @@ private fun ImportLikedDialog(
                             Text(
                                 text = "Обработано ${importState.done} из ${importState.total} (добавлено: ${importState.imported})",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = LinerColors.TextSecondary
+                                color = VasyanColors.TextSecondary
                             )
                         } else {
                             LinearProgressIndicator(
@@ -846,7 +846,7 @@ private fun ImportLikedDialog(
                             Text(
                                 text = "Загружаю список треков…",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = LinerColors.TextSecondary
+                                color = VasyanColors.TextSecondary
                             )
                         }
                     }
@@ -854,13 +854,13 @@ private fun ImportLikedDialog(
                     Text(
                         text = "Готово! Добавлено в Понравившиеся: ${importState.imported} из ${importState.total}.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = LinerColors.TextPrimary
+                        color = VasyanColors.TextPrimary
                     )
                 } else if (!importState.error.isNullOrBlank()) {
                     Text(
                         text = importState.error.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
-                        color = LinerColors.AccentWarning
+                        color = VasyanColors.AccentWarning
                     )
                 }
 
@@ -873,12 +873,12 @@ private fun ImportLikedDialog(
                         onClick = { filePicker.launch(arrayOf("text/plain", "text/csv", "*/*")) },
                         enabled = !importState.isImporting,
                         shape = CircleShape,
-                        color = LinerColors.HeroGlass
+                        color = VasyanColors.HeroGlass
                     ) {
                         Text(
                             text = "Из файла",
                             style = MaterialTheme.typography.labelMedium,
-                            color = LinerColors.TextPrimary,
+                            color = VasyanColors.TextPrimary,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         )
                     }
@@ -890,7 +890,7 @@ private fun ImportLikedDialog(
                         ) {
                             Text(
                                 text = if (importState.finished) "Закрыть" else "Отмена",
-                                color = LinerColors.TextSecondary
+                                color = VasyanColors.TextSecondary
                             )
                         }
                         if (!importState.finished) {
@@ -900,7 +900,7 @@ private fun ImportLikedDialog(
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = Color.White,
-                                    contentColor = LinerColors.BtnPrimaryText
+                                    contentColor = VasyanColors.BtnPrimaryText
                                 )
                             ) {
                                 Text("Импортировать", fontWeight = FontWeight.SemiBold)
@@ -919,7 +919,7 @@ private fun PlaylistDownloadButton(
 ) {
     val manager = LocalTrackDownloads.current ?: return
     val reducedMotion = rememberReducedMotion()
-    val fastDuration = if (reducedMotion) 0 else LinerMotion.DURATION_FAST
+    val fastDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_FAST
     val interactionSource = remember { MutableInteractionSource() }
     val states by manager.states.collectAsStateWithLifecycle()
     var confirmDeleteAll by remember { mutableStateOf(false) }
@@ -945,8 +945,8 @@ private fun PlaylistDownloadButton(
         },
         enabled = tracks.isNotEmpty(),
         interactionSource = interactionSource,
-        shape = LinerShapes.HeroButton,
-        color = LinerColors.HeroGlass,
+        shape = VasyanShapes.HeroButton,
+        color = VasyanColors.HeroGlass,
         modifier = Modifier
             .size(40.dp)
             .pressScale(interactionSource)
@@ -955,8 +955,8 @@ private fun PlaylistDownloadButton(
             AnimatedContent(
                 targetState = stateKey,
                 transitionSpec = {
-                    fadeIn(LinerMotion.easeOutTween(fastDuration)) togetherWith
-                        fadeOut(LinerMotion.easeOutTween(fastDuration))
+                    fadeIn(VasyanMotion.easeOutTween(fastDuration)) togetherWith
+                        fadeOut(VasyanMotion.easeOutTween(fastDuration))
                 },
                 label = "playlistDownloadState"
             ) { key ->
@@ -966,21 +966,21 @@ private fun PlaylistDownloadButton(
                             val rawProgress = if (tracks.isNotEmpty()) downloadedCount.toFloat() / tracks.size else 0f
                             val progress by animateFloatAsState(
                                 targetValue = rawProgress,
-                                animationSpec = LinerMotion.easeOutTween(if (reducedMotion) 0 else 180),
+                                animationSpec = VasyanMotion.easeOutTween(if (reducedMotion) 0 else 180),
                                 label = "playlistDownloadProgress"
                             )
                             if (progress <= 0f) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(20.dp),
                                     strokeWidth = 2.dp,
-                                    color = LinerColors.TextPrimary
+                                    color = VasyanColors.TextPrimary
                                 )
                             } else {
                                 CircularProgressIndicator(
                                     progress = { progress },
                                     modifier = Modifier.size(20.dp),
                                     strokeWidth = 2.dp,
-                                    color = LinerColors.TextPrimary,
+                                    color = VasyanColors.TextPrimary,
                                     trackColor = Color.White.copy(alpha = 0.15f)
                                 )
                             }
@@ -994,16 +994,16 @@ private fun PlaylistDownloadButton(
                         2 -> Icon(
                             painter = painterResource(R.drawable.ic_mgc_check_line),
                             contentDescription = "Плейлист скачан",
-                            tint = LinerColors.AccentPrimary,
+                            tint = VasyanColors.AccentPrimary,
                             modifier = Modifier.size(19.dp)
                         )
                         else -> Icon(
                             painter = painterResource(R.drawable.ic_mgc_download_line),
                             contentDescription = "Скачать весь плейлист",
                             tint = if (tracks.isNotEmpty()) {
-                                LinerColors.TextPrimary
+                                VasyanColors.TextPrimary
                             } else {
-                                LinerColors.TextTertiary
+                                VasyanColors.TextTertiary
                             },
                             modifier = Modifier.size(19.dp)
                         )

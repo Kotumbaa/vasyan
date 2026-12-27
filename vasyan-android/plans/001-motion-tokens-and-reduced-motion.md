@@ -3,19 +3,19 @@
 - **Commit:** `bcb517b`
 - **Severity:** MEDIUM (Cohesion & Accessibility)
 - **Files:**
-  - Create: `app/src/main/java/fun/tryliner/android/ui/theme/Motion.kt`
-  - Update: `app/src/main/java/fun/tryliner/android/ui/components/LinerComponents.kt`
-  - Update: `app/src/main/java/fun/tryliner/android/ui/components/SyncedLyricsView.kt`
-  - Update: `app/src/main/java/fun/tryliner/android/ui/player/MiniPlayerBar.kt`
-  - Update: `app/src/main/java/fun/tryliner/android/ui/player/NowPlayingScreen.kt`
+  - Create: `app/src/main/java/app/vasyan/android/ui/theme/Motion.kt`
+  - Update: `app/src/main/java/app/vasyan/android/ui/components/VasyanComponents.kt`
+  - Update: `app/src/main/java/app/vasyan/android/ui/components/SyncedLyricsView.kt`
+  - Update: `app/src/main/java/app/vasyan/android/ui/player/MiniPlayerBar.kt`
+  - Update: `app/src/main/java/app/vasyan/android/ui/player/NowPlayingScreen.kt`
 
 ## Problem
 Easing curves, durations, and spring specs are duplicated inline across 5 files (`CubicBezierEasing(0.22f, 1f, 0.36f, 1f)` in `NowPlayingScreen.kt:685`, `tween(180..650)` and `spring(stiffness = 380f/400f, dampingRatio = 0.8f/0.85f)` across components), and none of the animations respect Android's system reduced-motion setting (`Settings.Global.ANIMATOR_DURATION_SCALE == 0f`).
 
 ## Exact Target Spec
-Create `app/src/main/java/fun/tryliner/android/ui/theme/Motion.kt`:
+Create `app/src/main/java/app/vasyan/android/ui/theme/Motion.kt`:
 ```kotlin
-package `fun`.tryliner.android.ui.theme
+package app.vasyan.android.ui.theme
 
 import android.provider.Settings
 import androidx.compose.animation.core.CubicBezierEasing
@@ -28,7 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 
-object LinerMotion {
+object VasyanMotion {
     /** Desktop DESIGN.md default curve: [0.22, 1, 0.36, 1] */
     val EaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
@@ -63,9 +63,9 @@ fun rememberReducedMotion(): Boolean {
 ```
 
 ## Steps
-1. Create `Motion.kt` with `LinerMotion` and `rememberReducedMotion()`.
-2. Replace inline `CubicBezierEasing(0.22f, 1f, 0.36f, 1f)` in `NowPlayingScreen.kt:685` with `LinerMotion.EaseOut`.
-3. Replace inline `tween(...)` and `spring(...)` calls in `LinerComponents.kt`, `SyncedLyricsView.kt`, `MiniPlayerBar.kt`, and `NowPlayingScreen.kt` with `LinerMotion.easeOutTween(...)` and `LinerMotion.snapSpring()`.
+1. Create `Motion.kt` with `VasyanMotion` and `rememberReducedMotion()`.
+2. Replace inline `CubicBezierEasing(0.22f, 1f, 0.36f, 1f)` in `NowPlayingScreen.kt:685` with `VasyanMotion.EaseOut`.
+3. Replace inline `tween(...)` and `spring(...)` calls in `VasyanComponents.kt`, `SyncedLyricsView.kt`, `MiniPlayerBar.kt`, and `NowPlayingScreen.kt` with `VasyanMotion.easeOutTween(...)` and `VasyanMotion.snapSpring()`.
 4. Where `rememberReducedMotion()` is `true`, pass `0` duration (`tween(0)`) to `animateColorAsState`, `AnimatedVisibility`, and `AnimatedContent` transitions.
 
 ## Scope Boundary

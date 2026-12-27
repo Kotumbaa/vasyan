@@ -204,7 +204,7 @@ fn preferences_survive_serialization_and_older_files_default_to_stable() {
 #[tokio::test]
 #[ignore = "Downloads a real Windows release from GitHub without running it"]
 async fn live_github_package_verifies() {
-    let client = crate::api::LinerApi::new(None);
+    let client = crate::api::VasyanApi::new(None);
     let update = check(client.http(), "0.0.1", Beta).await.unwrap().unwrap();
     let mut progress = 0;
     let exe = fetch(client.http(), &update, |p| progress = p)

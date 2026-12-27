@@ -44,3 +44,6 @@ local.properties
 Thumbs.db
 scratch/
 test.py
+
+# Generated Kotlin classes and IDE output
+vasyan-android/core/*/bin/

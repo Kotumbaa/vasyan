@@ -1,15 +1,15 @@
-# Desktop-клиенты (`liner-desktop` и `liner-desktop-rs`)
+# Desktop-клиенты (`vasyan-desktop` и `vasyan-desktop`)
 
 В Windows 0.3.2 плеер начинает воспроизведение YouTube MP4 после загрузки первых 64 КиБ и продолжает загрузку при перемотке. При ошибке 403 клиент запрашивает свежий адрес потока. В настройках можно переключаться между Cloudflare и Railway без перезапуска приложения. Вход через YouTube TV временно скрыт.
 На Mac и Windows работает единый клиент в `vasyan-desktop/crates/vasyan-gpui`. [Перенос на macOS и проверки](MACOS.md) · [Локальная сборка](DEVELOPMENT.md#mac-с-apple-silicon).
 
 С версии 0.3.0 Windows один раз при первом прослушивании проверяет `GET /health`. Если `playbackSnapshots` отсутствует или запрос не удался, клиент отправляет только итог прослушивания. После обновления Worker перезапустите клиент для повторной проверки.
 
-## 1. `liner-desktop` (Electron + React + Vite, бренд `vasyan`)
+## 1. `vasyan-desktop` (Electron + React + Vite, бренд `vasyan`)
 
 ### Структура
 ```text
-liner-desktop\
+vasyan-desktop\
 ├── docs\                         # DESIGN.md, FAQ.md, I18N.md, PRIVACY.md, STORAGE.md
 ├── electron\                     # Main/Preload процесс Electron и нативные модули
 │   ├── main.ts, preload.ts       # Точка входа Electron и IPC bridge
@@ -36,24 +36,24 @@ liner-desktop\
                                   # player-bar, right-drawer, settings-modal, sidebar
 ```
 
-### Ключевые механизмы `liner-desktop`
+### Ключевые механизмы `vasyan-desktop`
 - **Громкость и сэмплирование:** `innertubeAudioFormats` / `webRemixAudio` / `tvPlayerResponse` извлекают `loudnessDb` (`playerConfig.audioConfig`) и прокидывают через `PlaybackStream`. `PlayerRuntime` кэширует `trackLoudnessDb` (до 200 треков), при отсутствии `loudnessDb` запускает сэмплирование `sampleTrackLoudnessDb` (`loudnessSampler.ts` через HTTP Range / Web Audio `decodeAudioData`) и синхронизирует с воркером (`POST /v1/stream/loudness`). Целевая громкость масштабируется в `effectiveVolume()` (`10 ** (-loudnessDb / 20)` в `[0.25, 1.0]`, либо `0.9` при отсутствии `loudnessDb`). `pitchShifter.ts` (`GRAPH_VERSION = 3`) пропускает выход через `DynamicsCompressorNode` limiter (`threshold -2 dB, ratio 4:1`).
 - **Рекомендации:** `playerEngine.startMyWave` + `wave:<vibe>` в `radioMode.ts` интегрированы в автодозаправку `radioMode`.
-- **Упаковка Windows:** `electron-builder --win` падает с `EBUSY`, если запущен `liner-desktop/release/win-unpacked/liner.exe` — закрывать `liner.exe` (включая трей) перед сборкой.
+- **Упаковка Windows:** `electron-builder --win` падает с `EBUSY`, если запущен `vasyan-desktop/release/win-unpacked/vasyan.exe` — закрывать `vasyan.exe` (включая трей) перед сборкой.
 
 ---
 
-## 2. `liner-desktop-rs` (Rust + `iced` + `rodio` + `symphonia`, ветка `desktop-rust`)
+## 2. `vasyan-desktop` (Rust + `iced` + `rodio` + `symphonia`, ветка `desktop-rust`)
 
 Нативный лёгкий десктоп-клиент без Electron/Chromium:
 ```text
-liner-desktop-rs\
+vasyan-desktop\
 ├── Cargo.toml                    # Cargo workspace: vasyan (iced 0.13 UI), crates/vasyan-core, crates/vasyan-gpui
 ├── assets\                       # Встроенные шрифты sf_pro_*.ttf (iced), geist_*.ttf и ibm_plex_sans_*.ttf (vasyan-gpui), logo.png
 ├── crates\vasyan-core\           # UI-независимое ядро (общее для iced и GPUI фронтендов)
 │   └── src\
 │       ├── lib.rs                # Экспорт модулей ядра (без зависимости от iced/wgpu/gpui)
-│       ├── api.rs                # HTTP-клиент к liner-worker (системные правила прокси, репорт loudnessDb, лирика, CRUD плейлистов)
+│       ├── api.rs                # HTTP-клиент к vasyan-worker (системные правила прокси, репорт loudnessDb, лирика, CRUD плейлистов)
 │       ├── innertube.rs          # Прямой YouTube Innertube (TVHTML5 OAuth при входе → VISIONOS → ANDROID_VR → IOS), sw.js_data visitorData, 1MB probe
 │       ├── youtube_auth.rs       # YouTube TV OAuth 2.0 Device Code (динамический парсинг clientId/secret с youtube.com/tv, refresh в %APPDATA%\vasyan-rs\youtube_oauth.json)
 │       ├── audio\                # Модульный аудио-стек: decoder.rs (общий probe_audio_bytes + SymphoniaSource), loudness.rs (BS.1770), output.rs (WASAPI/cpal), engine.rs (AudioEngine, idle recv без 200ms поллинга), streaming.rs (4-поточный googlevideo + HLS)
@@ -69,7 +69,7 @@ liner-desktop-rs\
 │       ├── playback.rs           # Резолв и воспроизведение треков (кэш, YouTube, SoundCloud relay)
 │       ├── theme.rs              # Палитра «Atmospheric Monochrome Glass», шрифты (FONT_FAMILY=Geist, FONT_META=IBM Plex Sans) и конвертация RGBA → RenderImage
 │       ├── icons.rs              # Встроенные векторные SVG-иконки (AssetSource)
-│       ├── motion.rs             # Единые motion-токены (LinerMotion), Spring1D, HoverMap (180Hz+ VSync), cubic-bezier(0.23,1,0.32,1), reduced_motion
+│       ├── motion.rs             # Единые motion-токены (VasyanMotion), Spring1D, HoverMap (180Hz+ VSync), cubic-bezier(0.23,1,0.32,1), reduced_motion
 │       ├── win32_window.rs       # Win32 FFI: перетаскивание окна (WM_NCLBUTTONDOWN/HTCAPTION) и toggle maximize/restore (IsZoomed/SW_RESTORE)
 │       ├── smooth_scroll.rs      # Инерционный скролл колеса (VSync 180Hz+) + 1:1 тачпад + 3.5s cooldown автоскролла лирики
 │       ├── input.rs              # Лёгкий SimpleInput (кириллица, маска пароля, Ctrl+V)
@@ -81,21 +81,21 @@ liner-desktop-rs\
     ├── player.rs                 # Управление очередью, воспроизведением, перемоткой и кэшем обложек
     ├── ui\                       # Дизайн-система «Atmospheric Monochrome Glass»
     │   ├── anim.rs               # UiAnimations: централизованный контроллер плавных hover/ambient/gradient/tab анимаций
-    │   ├── theme.rs              # Токены LinerColors/LinerShapes, шрифты SF Pro, анимированные стили кнопок и стекла
+    │   ├── theme.rs              # Токены VasyanColors/VasyanShapes, шрифты SF Pro, анимированные стили кнопок и стекла
     │   ├── icons.rs              # Встроенные SVG-иконки и логотип (vasyan-core::cover)
     │   ├── ambient.rs            # Тонкая обёртка iced над vasyan-core::cover
     │   └── components.rs         # atmospheric_backdrop, кастомный titlebar, cover_art, track_row
     └── views\                    # Модульные экраны (login, sidebar, home, search, library, queue, settings, player_bar, now_playing, queue_drawer, mini_player)
 ```
 
-### Особенности `liner-desktop-rs`
+### Особенности `vasyan-desktop`
 - **Сеть и YouTube.** На Windows и macOS API, visitorData, Innertube, проверка и загрузка Googlevideo используют один клиент reqwest с системными правилами прокси. Ошибка соединения не включает принудительный прямой IPv4. После изменения системных правил перезапустите приложение, чтобы клиент перечитал их.
 - **Диагностика маршрута.** В строках `[route]` журнала `debug.log` сравните `stage=innertube` и `stage=googlevideo-probe`, `googlevideo-download` или `googlevideo-live`. Для каждой стадии видны политика, класс TCP-узла (`loopback`, `non-loopback`, `unknown`) и HTTP-статус либо категория ошибки. Адреса, URL, токены и visitorData в эти строки не попадают. Локальный узел означает соединение с локальной службой. Страна выхода VPN из этого не следует. Ответ HTTP 200 от Innertube может содержать отказ в воспроизведении, тогда запроса Googlevideo для этой публикации не будет.
 - **Иконка и логотип:** `crates/vasyan-gpui/build.rs` через `rc.exe` вшивает мультиразмерную иконку `assets/logo.ico` (`1 ICON`) в бинарник и окно Windows, а логотип `assets/logo.png` в `step_frame_animations` плавно тонируется от серого под текущий `accent_rgb` (`theme::tint_grayscale_render_image` + `window.drop_image`).
 - **Инерция скролла:** все `SmoothScroll` (включая `detail_scroll` на страницах исполнителя и альбома) тикаются в `VasyanApp::step_frame_animations` на VSync `on_next_frame`.
 - **Аудиовывод (WASAPI) и потоковое декодирование:** `audio.rs` декодирует треки потоково по пакетам через `SymphoniaSource` (и потоково считает BS.1770 `loudnessDb` через `LoudnessAccumulator`, не держа весь несжатый PCM в RAM); поток вывода открывается через `rodio::cpal` напрямую с shared-mode буфером ~150 ms (`BufferSize::Fixed`, с fallback на `Default`) и повышением приоритета рендер-потока внутри callback (`SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL)` + MMCSS `"Pro Audio"`/`"Audio"` через `avrt.dll`), обходя баги `cpal 0.15.3`.
 - **UI, анимации и кэш:** Дизайн «Atmospheric Monochrome Glass» (база `#0D0F14`, без рамок, плавно перетекающие акцент, фон и градиенты от обложки, SF Pro, кэшированные SVG-иконки, логотип `assets/logo.png`, бесшовное безрамочное окно с прозрачным `titlebar`, парящий узкий сайдбар `176px` и правая панель очереди поверх интерфейса, выровненная 4-колоночная сетка миксов с hover Play, экран «Сейчас играет» с плавным раскрытием, переключением треков, LRC-лирикой `/v1/me/lyrics/search`, плавным переходом и автоскроллом строк, сворачиваемый поверх всех окон мини-плеер `390×156`, GPU-рендер `wgpu` с fallback на `tiny-skia`; на Windows по умолчанию выставляются `WGPU_BACKEND=gl` и `WGPU_POWER_PREF=low`, чтобы не грузить дискретную GPU и избежать ~500 МБ аллокаций Intel DX12). Все hover-, градиент-, скролл- и цветовые переходы централизованы в `UiAnimations` (`src/ui/anim.rs`, vsync `iced::window::frames()` только пока есть активные анимации), а `PlaySource` избавляет `view()` от клонирования `Vec<Track>` на каждый кадр. Поддерживается локальный кэш аудио (лимит 512 MB), очередь с перемешиванием/повтором и измерение громкости.
-- Бинарник release-сборки: `liner-desktop-rs/target/release/vasyan.exe` (для быстрых итераций по UI настроен `[profile.dev]` с `debug = "line-tables-only"` и `opt-level = 2` для зависимостей: `cargo run` собирается за ~5 сек).
+- Бинарник release-сборки: `vasyan-desktop/target/release/vasyan.exe` (для быстрых итераций по UI настроен `[profile.dev]` с `debug = "line-tables-only"` и `opt-level = 2` для зависимостей: `cargo run` собирается за ~5 сек).
 
 ### Вход, регистрация и стабильность подключения (#3)
 

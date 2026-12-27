@@ -1,33 +1,33 @@
-# Unify Liked Heart Accent to `LinerColors.AccentRed`
+# Unify Liked Heart Accent to `VasyanColors.AccentRed`
 
 Written against: `a58c81a`
 
 ## Evidence chain
 
-- Surface: `MiniPlayerBar` (`app/src/main/java/fun/tryliner/android/ui/player/MiniPlayerBar.kt:290`), `NowPlayingScreen` (`app/src/main/java/fun/tryliner/android/ui/player/NowPlayingScreen.kt:525`), `TrackRow` (`app/src/main/java/fun/tryliner/android/ui/components/TrackRow.kt:183`)
-- Problem: The active liked heart icon renders in `#FF4D4D` (`LinerColors.AccentRed`) inside `TrackRow`, while `MiniPlayerBar` and `NowPlayingScreen` hardcode Spotify green `Color(0xFF1ED760)` for the exact same `isLiked == true` state.
-- Design evidence: `liner-desktop/docs/DESIGN.md:30` (`Accent | accent-primary (liked heart, active state)`), `liner-desktop/src/app/globals.css:172` (`--accent-primary: #ff4d4d`), `app/src/main/java/fun/tryliner/android/ui/theme/Color.kt:23` (`val AccentRed = Color(0xFFFF4D4D)`).
-- Owner: `LinerColors` in `app/src/main/java/fun/tryliner/android/ui/theme/Color.kt`
+- Surface: `MiniPlayerBar` (`app/src/main/java/app/vasyan/android/ui/player/MiniPlayerBar.kt:290`), `NowPlayingScreen` (`app/src/main/java/app/vasyan/android/ui/player/NowPlayingScreen.kt:525`), `TrackRow` (`app/src/main/java/app/vasyan/android/ui/components/TrackRow.kt:183`)
+- Problem: The active liked heart icon renders in `#FF4D4D` (`VasyanColors.AccentRed`) inside `TrackRow`, while `MiniPlayerBar` and `NowPlayingScreen` hardcode Spotify green `Color(0xFF1ED760)` for the exact same `isLiked == true` state.
+- Design evidence: `vasyan-desktop/docs/DESIGN.md:30` (`Accent | accent-primary (liked heart, active state)`), `vasyan-desktop/src/app/globals.css:172` (`--accent-primary: #ff4d4d`), `app/src/main/java/app/vasyan/android/ui/theme/Color.kt:23` (`val AccentRed = Color(0xFFFF4D4D)`).
+- Owner: `VasyanColors` in `app/src/main/java/app/vasyan/android/ui/theme/Color.kt`
 - Scope and affected surfaces: `MiniPlayerBar.kt`, `NowPlayingScreen.kt`
 - Uncertainty: none
 
 ## Design decision
 
-Replace the hardcoded `Color(0xFF1ED760)` on the liked heart icon in `MiniPlayerBar` and `NowPlayingScreen` with `LinerColors.AccentRed` so every liked-track indicator across lists and players uses the same documented accent token.
+Replace the hardcoded `Color(0xFF1ED760)` on the liked heart icon in `MiniPlayerBar` and `NowPlayingScreen` with `VasyanColors.AccentRed` so every liked-track indicator across lists and players uses the same documented accent token.
 
 ## Reuse
 
-- `LinerColors.AccentRed` (`app/src/main/java/fun/tryliner/android/ui/theme/Color.kt:23`)
-- Exemplar: `app/src/main/java/fun/tryliner/android/ui/components/TrackRow.kt:183`
+- `VasyanColors.AccentRed` (`app/src/main/java/app/vasyan/android/ui/theme/Color.kt:23`)
+- Exemplar: `app/src/main/java/app/vasyan/android/ui/components/TrackRow.kt:183`
 
 ## Changes
 
-1. `app/src/main/java/fun/tryliner/android/ui/player/MiniPlayerBar.kt:290`
-   - Change: Replace `tint = if (isLiked) Color(0xFF1ED760) else Color.White.copy(alpha = 0.72f)` with `tint = if (isLiked) LinerColors.AccentRed else Color.White.copy(alpha = 0.72f)`.
+1. `app/src/main/java/app/vasyan/android/ui/player/MiniPlayerBar.kt:290`
+   - Change: Replace `tint = if (isLiked) Color(0xFF1ED760) else Color.White.copy(alpha = 0.72f)` with `tint = if (isLiked) VasyanColors.AccentRed else Color.White.copy(alpha = 0.72f)`.
    - Preserve: `Animatable` heart spring pop (`1.22f -> 1f`) and `ic_mgc_heart_fill` / `ic_mgc_heart_line` icons.
    - Verify: Liking a track in `MiniPlayerBar` renders `#FF4D4D`, matching `TrackRow`.
-2. `app/src/main/java/fun/tryliner/android/ui/player/NowPlayingScreen.kt:525`
-   - Change: Replace `tint = if (isLiked) Color(0xFF1ED760) else Color.White.copy(alpha = 0.75f)` with `tint = if (isLiked) LinerColors.AccentRed else Color.White.copy(alpha = 0.75f)`.
+2. `app/src/main/java/app/vasyan/android/ui/player/NowPlayingScreen.kt:525`
+   - Change: Replace `tint = if (isLiked) Color(0xFF1ED760) else Color.White.copy(alpha = 0.75f)` with `tint = if (isLiked) VasyanColors.AccentRed else Color.White.copy(alpha = 0.75f)`.
    - Preserve: `Animatable` heart spring pop and `26.dp` icon sizing.
    - Verify: Opening `NowPlayingScreen` for a liked track shows `#FF4D4D` on the heart icon.
 
@@ -46,7 +46,7 @@ Replace the hardcoded `Color(0xFF1ED760)` on the liked heart icon in `MiniPlayer
 
 ## Stop conditions
 
-- Stop if `LinerColors.AccentRed` is removed or renamed in `Color.kt`.
+- Stop if `VasyanColors.AccentRed` is removed or renamed in `Color.kt`.
 
 ## Design documentation
 

@@ -18,7 +18,7 @@ Move all newly added hardcoded Russian UI strings into `res/values/strings.xml` 
 ## Reuse
 
 - `stringResource(R.string.*)` in Compose
-- Exemplar: `app/src/main/java/fun/tryliner/android/ui/components/TrackRow.kt:182`
+- Exemplar: `app/src/main/java/app/vasyan/android/ui/components/TrackRow.kt:182`
 
 ## Changes
 

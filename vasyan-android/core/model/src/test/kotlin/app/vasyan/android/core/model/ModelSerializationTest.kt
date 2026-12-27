@@ -44,7 +44,7 @@ class ModelSerializationTest {
                 {"type": "track", "id": "t1", "title": "Song", "artists": [{"id": "a1", "name": "Artist"}], "durationMs": 180000},
                 {"type": "artist", "id": "a1", "name": "Artist"},
                 {"type": "album", "id": "al1", "title": "Album", "artists": [{"id": "a1", "name": "Artist"}], "year": 2024},
-                {"type": "playlist", "id": "p1", "title": "Playlist", "author": "Liner"}
+                {"type": "playlist", "id": "p1", "title": "Playlist", "author": "Vasyan"}
               ]
             }
         """.trimIndent()
@@ -57,7 +57,7 @@ class ModelSerializationTest {
         val albumItem = assertInstanceOf(SearchResult.AlbumItem::class.java, response.items[2])
         assertEquals(2024, albumItem.year)
         val playlistItem = assertInstanceOf(SearchResult.PlaylistItem::class.java, response.items[3])
-        assertEquals("Liner", playlistItem.author)
+        assertEquals("Vasyan", playlistItem.author)
     }
 
     @Test

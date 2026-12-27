@@ -545,7 +545,7 @@ fileprivate struct FfiConverterString: FfiConverter {
 
 
 /**
- * Shared cross-platform API client backed by `vasyan-core::api::LinerApi`
+ * Shared cross-platform API client backed by `vasyan-core::api::VasyanApi`
  * (reqwest + rustls-tls + HTTP/2 + resilient direct-IPv4 fallback).
  */
 public protocol VasyanApiClientProtocol : AnyObject {
@@ -563,7 +563,7 @@ public protocol VasyanApiClientProtocol : AnyObject {
 }
 
 /**
- * Shared cross-platform API client backed by `vasyan-core::api::LinerApi`
+ * Shared cross-platform API client backed by `vasyan-core::api::VasyanApi`
  * (reqwest + rustls-tls + HTTP/2 + resilient direct-IPv4 fallback).
  */
 open class VasyanApiClient:

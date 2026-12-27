@@ -11,7 +11,7 @@ import app.vasyan.android.core.RustCoreBridge
 import app.vasyan.android.core.model.SearchResult
 import app.vasyan.android.core.model.Track
 import app.vasyan.android.core.network.InnertubeClient
-import app.vasyan.android.core.network.LinerApiClient
+import app.vasyan.android.core.network.VasyanApiClient
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -59,7 +59,7 @@ sealed interface TrackDownloadState {
 class TrackDownloadManager(
     context: Context,
     private val innertubeClient: InnertubeClient,
-    private val apiClient: LinerApiClient,
+    private val apiClient: VasyanApiClient,
     private val scope: CoroutineScope,
     private val loudnessStore: TrackLoudnessStore? = null,
     private val playbackPreferencesStore: PlaybackPreferencesStore? = null,

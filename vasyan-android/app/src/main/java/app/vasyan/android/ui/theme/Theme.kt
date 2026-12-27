@@ -5,32 +5,32 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-private val LinerDarkColorScheme = darkColorScheme(
-    primary = LinerColors.AccentPrimary,
-    onPrimary = LinerColors.BtnPrimaryText,
-    secondary = LinerColors.AccentSecondary,
-    onSecondary = LinerColors.BtnPrimaryText,
-    background = LinerColors.AmbientBase,
-    onBackground = LinerColors.TextPrimary,
-    surface = LinerColors.SurfaceGlass,
-    onSurface = LinerColors.TextPrimary,
-    surfaceVariant = LinerColors.BgPanel,
-    onSurfaceVariant = LinerColors.TextSecondary,
-    surfaceContainerHigh = LinerColors.BgElevated,
+private val VasyanDarkColorScheme = darkColorScheme(
+    primary = VasyanColors.AccentPrimary,
+    onPrimary = VasyanColors.BtnPrimaryText,
+    secondary = VasyanColors.AccentSecondary,
+    onSecondary = VasyanColors.BtnPrimaryText,
+    background = VasyanColors.AmbientBase,
+    onBackground = VasyanColors.TextPrimary,
+    surface = VasyanColors.SurfaceGlass,
+    onSurface = VasyanColors.TextPrimary,
+    surfaceVariant = VasyanColors.BgPanel,
+    onSurfaceVariant = VasyanColors.TextSecondary,
+    surfaceContainerHigh = VasyanColors.BgElevated,
     outline = Color.Transparent,
-    outlineVariant = LinerColors.BorderAlpha20,
-    error = LinerColors.AccentWarning,
-    onError = LinerColors.BtnPrimaryText
+    outlineVariant = VasyanColors.BorderAlpha20,
+    error = VasyanColors.AccentWarning,
+    onError = VasyanColors.BtnPrimaryText
 )
 
 @Composable
-fun LinerTheme(
+fun VasyanTheme(
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = LinerDarkColorScheme,
-        typography = LinerTypography,
-        shapes = LinerMaterialShapes,
+        colorScheme = VasyanDarkColorScheme,
+        typography = VasyanTypography,
+        shapes = VasyanMaterialShapes,
         content = content
     )
 }

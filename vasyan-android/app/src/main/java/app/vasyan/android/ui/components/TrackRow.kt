@@ -17,7 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import app.vasyan.android.ui.theme.LinerMotion
+import app.vasyan.android.ui.theme.VasyanMotion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,8 +69,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.vasyan.android.R
 import app.vasyan.android.core.model.Track
-import app.vasyan.android.ui.theme.LinerColors
-import app.vasyan.android.ui.theme.LinerShapes
+import app.vasyan.android.ui.theme.VasyanColors
+import app.vasyan.android.ui.theme.VasyanShapes
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -85,12 +85,12 @@ fun TrackRow(
     val haptics = LocalHapticFeedback.current
     val openTrackMenu = LocalTrackMenuOpener.current
     val reducedMotion = rememberReducedMotion()
-    val fastDuration = if (reducedMotion) 0 else LinerMotion.DURATION_FAST
+    val fastDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_FAST
     val rowShape = RoundedCornerShape(10.dp)
-    val coverShape = LinerShapes.Tile
+    val coverShape = VasyanShapes.Tile
     val rowBg by animateColorAsState(
-        targetValue = if (isPlayingCurrent) LinerColors.Fill else Color.Transparent,
-        animationSpec = LinerMotion.easeOutTween(fastDuration),
+        targetValue = if (isPlayingCurrent) VasyanColors.Fill else Color.Transparent,
+        animationSpec = VasyanMotion.easeOutTween(fastDuration),
         label = "trackRowBg"
     )
     val rowModifier = modifier
@@ -116,7 +116,7 @@ fun TrackRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(contentAlignment = Alignment.Center) {
-            LinerCoverArt(
+            VasyanCoverArt(
                 url = track.cover?.url ?: track.cover?.fallbackUrl,
                 contentDescription = track.title,
                 size = 44.dp,
@@ -124,20 +124,20 @@ fun TrackRow(
             )
             androidx.compose.animation.AnimatedVisibility(
                 visible = isPlayingCurrent,
-                enter = fadeIn(LinerMotion.easeOutTween(fastDuration)),
-                exit = fadeOut(LinerMotion.easeOutTween(fastDuration))
+                enter = fadeIn(VasyanMotion.easeOutTween(fastDuration)),
+                exit = fadeOut(VasyanMotion.easeOutTween(fastDuration))
             ) {
                 Box(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(coverShape)
-                        .background(LinerColors.AmbientBase.copy(alpha = 0.56f)),
+                        .background(VasyanColors.AmbientBase.copy(alpha = 0.56f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.GraphicEq,
                         contentDescription = null,
-                        tint = LinerColors.TextPrimary,
+                        tint = VasyanColors.TextPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -152,7 +152,7 @@ fun TrackRow(
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontWeight = if (isPlayingCurrent) FontWeight.SemiBold else FontWeight.Medium
                 ),
-                color = LinerColors.TextPrimary,
+                color = VasyanColors.TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -182,7 +182,7 @@ fun TrackRow(
                 Text(
                     text = track.artistNames.ifBlank { "Неизвестный артист" },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = LinerColors.TextSecondary,
+                    color = VasyanColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -193,7 +193,7 @@ fun TrackRow(
             Text(
                 text = formatDurationMs(track.durationMs),
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = LinerColors.TextTertiary,
+                color = VasyanColors.TextTertiary,
                 modifier = Modifier.padding(horizontal = 6.dp)
             )
         }
@@ -203,14 +203,14 @@ fun TrackRow(
         val heartScale = remember(track.id) { Animatable(1f) }
         var previousLiked by remember(track.id) { mutableStateOf(isLiked) }
         val heartTint by animateColorAsState(
-            targetValue = if (isLiked) LinerColors.TextPrimary else Color.White.copy(alpha = 0.36f),
-            animationSpec = LinerMotion.easeOutTween(fastDuration),
+            targetValue = if (isLiked) VasyanColors.TextPrimary else Color.White.copy(alpha = 0.36f),
+            animationSpec = VasyanMotion.easeOutTween(fastDuration),
             label = "trackHeartTint"
         )
         LaunchedEffect(track.id, isLiked, reducedMotion) {
             if (isLiked && !previousLiked && !reducedMotion) {
-                heartScale.animateTo(1.22f, tween(90, easing = LinerMotion.EaseOut))
-                heartScale.animateTo(1f, LinerMotion.bounceSpring())
+                heartScale.animateTo(1.22f, tween(90, easing = VasyanMotion.EaseOut))
+                heartScale.animateTo(1f, VasyanMotion.bounceSpring())
             } else if (!isLiked || reducedMotion) {
                 heartScale.snapTo(1f)
             }
@@ -257,7 +257,7 @@ fun TrackRow(
     }
 }
 
-/** Provided in LinerApp so every track row can offer offline downloads. */
+/** Provided in VasyanApp so every track row can offer offline downloads. */
 val LocalTrackDownloads = staticCompositionLocalOf<TrackDownloadManager?> { null }
 
 @Composable
@@ -269,7 +269,7 @@ fun DownloadButton(
 ) {
     val manager = LocalTrackDownloads.current ?: return
     val reducedMotion = rememberReducedMotion()
-    val fastDuration = if (reducedMotion) 0 else LinerMotion.DURATION_FAST
+    val fastDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_FAST
     val stateFlow = remember(manager, track.id) {
         manager.states.map { it[track.id] }.distinctUntilChanged()
     }
@@ -295,8 +295,8 @@ fun DownloadButton(
         AnimatedContent(
             targetState = stateKey,
             transitionSpec = {
-                fadeIn(LinerMotion.easeOutTween(fastDuration)) togetherWith
-                    fadeOut(LinerMotion.easeOutTween(fastDuration))
+                fadeIn(VasyanMotion.easeOutTween(fastDuration)) togetherWith
+                    fadeOut(VasyanMotion.easeOutTween(fastDuration))
             },
             label = "downloadBtnState"
         ) { key ->
@@ -305,7 +305,7 @@ fun DownloadButton(
                     val progressTarget = (state as? TrackDownloadState.Downloading)?.progress ?: 0f
                     val smoothProgress by animateFloatAsState(
                         targetValue = progressTarget,
-                        animationSpec = LinerMotion.easeOutTween(if (reducedMotion) 0 else 180),
+                        animationSpec = VasyanMotion.easeOutTween(if (reducedMotion) 0 else 180),
                         label = "trackDownloadProgress"
                     )
                     Box(contentAlignment = Alignment.Center) {
@@ -335,19 +335,19 @@ fun DownloadButton(
                 2 -> Icon(
                     painter = painterResource(R.drawable.ic_mgc_check_line),
                     contentDescription = "Скачано",
-                    tint = LinerColors.AccentPrimary,
+                    tint = VasyanColors.AccentPrimary,
                     modifier = Modifier.size(iconSize)
                 )
                 3 -> Icon(
                     painter = painterResource(R.drawable.ic_mgc_warning_line),
                     contentDescription = "Ошибка загрузки, повторить",
-                    tint = LinerColors.AccentRed,
+                    tint = VasyanColors.AccentRed,
                     modifier = Modifier.size(iconSize)
                 )
                 else -> Icon(
                     painter = painterResource(R.drawable.ic_mgc_download_line),
                     contentDescription = "Скачать",
-                    tint = LinerColors.TextTertiary,
+                    tint = VasyanColors.TextTertiary,
                     modifier = Modifier.size(iconSize)
                 )
             }

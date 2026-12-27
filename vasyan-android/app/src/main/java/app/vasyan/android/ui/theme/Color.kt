@@ -2,7 +2,7 @@ package app.vasyan.android.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-object LinerColors {
+object VasyanColors {
     // Atmospheric dark theme tokens (matching desktop DESIGN.md + #0D0F14 / #101218 base)
     val BgCanvas = Color(0xFF0D0F14)
     val AmbientBase = Color(0xFF0D0F14)

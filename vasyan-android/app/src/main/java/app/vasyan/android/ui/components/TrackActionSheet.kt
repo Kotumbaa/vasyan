@@ -10,7 +10,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import app.vasyan.android.ui.theme.LinerMotion
+import app.vasyan.android.ui.theme.VasyanMotion
 import app.vasyan.android.ui.theme.pressScale
 import app.vasyan.android.ui.theme.rememberReducedMotion
 import androidx.compose.foundation.layout.Arrangement
@@ -67,8 +67,8 @@ import app.vasyan.android.AppContainer
 import app.vasyan.android.core.model.Track
 import app.vasyan.android.core.model.UserPlaylist
 import app.vasyan.android.playback.TrackDownloadState
-import app.vasyan.android.ui.theme.LinerColors
-import app.vasyan.android.ui.theme.LinerShapes
+import app.vasyan.android.ui.theme.VasyanColors
+import app.vasyan.android.ui.theme.VasyanShapes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -87,8 +87,8 @@ fun TrackActionSheet(
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotion()
-    val fastDuration = if (reducedMotion) 0 else LinerMotion.DURATION_FAST
-    val normalDuration = if (reducedMotion) 0 else LinerMotion.DURATION_NORMAL
+    val fastDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_FAST
+    val normalDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_NORMAL
     val likedIds by container.likedTrackIds.collectAsStateWithLifecycle()
     val downloadStates by container.downloadManager.states.collectAsStateWithLifecycle()
     val isLiked = likedIds.contains(track.id)
@@ -133,7 +133,7 @@ fun TrackActionSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = LinerColors.BgElevated,
+        containerColor = VasyanColors.BgElevated,
         contentColor = Color.White,
         dragHandle = {
             Box(
@@ -151,7 +151,7 @@ fun TrackActionSheet(
                 .navigationBarsPadding()
                 .padding(bottom = 16.dp)
                 .animateContentSize(
-                    animationSpec = if (reducedMotion) tween(0) else LinerMotion.appleDefaultSpring()
+                    animationSpec = if (reducedMotion) tween(0) else VasyanMotion.appleDefaultSpring()
                 )
         ) {
             // Header
@@ -161,25 +161,25 @@ fun TrackActionSheet(
                     .padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LinerCoverArt(
+                VasyanCoverArt(
                     url = track.cover?.url ?: track.cover?.fallbackUrl,
                     contentDescription = track.title,
                     size = 48.dp,
-                    shape = LinerShapes.Tile
+                    shape = VasyanShapes.Tile
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = track.title,
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = LinerColors.TextPrimary,
+                        color = VasyanColors.TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = track.artistNames.ifBlank { "Неизвестный артист" },
                         style = MaterialTheme.typography.bodySmall,
-                        color = LinerColors.TextSecondary,
+                        color = VasyanColors.TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -188,8 +188,8 @@ fun TrackActionSheet(
 
             AnimatedVisibility(
                 visible = statusMessage != null,
-                enter = fadeIn(LinerMotion.easeOutTween(fastDuration)),
-                exit = fadeOut(LinerMotion.easeOutTween(fastDuration))
+                enter = fadeIn(VasyanMotion.easeOutTween(fastDuration)),
+                exit = fadeOut(VasyanMotion.easeOutTween(fastDuration))
             ) {
                 Text(
                     text = statusMessage.orEmpty(),
@@ -207,8 +207,8 @@ fun TrackActionSheet(
             AnimatedContent(
                 targetState = showPlaylistPicker,
                 transitionSpec = {
-                    fadeIn(LinerMotion.easeOutTween(normalDuration)) togetherWith
-                        fadeOut(LinerMotion.easeOutTween(fastDuration))
+                    fadeIn(VasyanMotion.easeOutTween(normalDuration)) togetherWith
+                        fadeOut(VasyanMotion.easeOutTween(fastDuration))
                 },
                 label = "trackActionSheetMode"
             ) { isPicker ->
@@ -217,7 +217,7 @@ fun TrackActionSheet(
                         Text(
                             text = "Выберите плейлист",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = LinerColors.TextSecondary,
+                            color = VasyanColors.TextSecondary,
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
                         )
                         val pickerState = when {
@@ -228,8 +228,8 @@ fun TrackActionSheet(
                         AnimatedContent(
                             targetState = pickerState,
                             transitionSpec = {
-                                fadeIn(LinerMotion.easeOutTween(normalDuration)) togetherWith
-                                    fadeOut(LinerMotion.easeOutTween(fastDuration))
+                                fadeIn(VasyanMotion.easeOutTween(normalDuration)) togetherWith
+                                    fadeOut(VasyanMotion.easeOutTween(fastDuration))
                             },
                             label = "playlistPickerState"
                         ) { stateKey ->
@@ -249,7 +249,7 @@ fun TrackActionSheet(
                                 1 -> Text(
                                     text = "Нет плейлистов",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = LinerColors.TextTertiary,
+                                    color = VasyanColors.TextTertiary,
                                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)
                                 )
                                 else -> LazyColumn(
@@ -281,17 +281,17 @@ fun TrackActionSheet(
                                                 .padding(horizontal = 20.dp, vertical = 12.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            LinerCoverArt(
+                                            VasyanCoverArt(
                                                 url = pl.coverUrls?.firstOrNull(),
                                                 contentDescription = pl.title,
                                                 size = 40.dp,
-                                                shape = LinerShapes.Tile
+                                                shape = VasyanShapes.Tile
                                             )
                                             Spacer(modifier = Modifier.width(12.dp))
                                             Text(
                                                 text = pl.title,
                                                 style = MaterialTheme.typography.bodyLarge,
-                                                color = LinerColors.TextPrimary,
+                                                color = VasyanColors.TextPrimary,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -388,7 +388,7 @@ private fun SheetActionRow(
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
-            color = LinerColors.TextPrimary
+            color = VasyanColors.TextPrimary
         )
     }
 }

@@ -787,7 +787,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn test_live_youtube_resolve() {
-        let api = crate::api::LinerApi::new(None);
+        let api = crate::api::VasyanApi::new(None);
 
         for id in ["enIs5hIdA_A", "fPDo_OA5nJg", "WcqzljWYK4s"] {
             let t0 = Instant::now();

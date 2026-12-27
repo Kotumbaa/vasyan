@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::runtime::Runtime;
-use vasyan_core::api::LinerApi;
+use vasyan_core::api::VasyanApi;
 use vasyan_core::lan_connect::{
     LanCommandPayload, LanConnectHandle, LanPlaybackStatePayload,
 };
@@ -128,11 +128,11 @@ pub struct FfiHttpResponse {
     pub headers: Vec<FfiHttpHeader>,
 }
 
-/// Shared cross-platform API client backed by `vasyan-core::api::LinerApi`
+/// Shared cross-platform API client backed by `vasyan-core::api::VasyanApi`
 /// (reqwest + rustls-tls + HTTP/2 + resilient direct-IPv4 fallback).
 #[derive(uniffi::Object)]
 pub struct VasyanApiClient {
-    api: LinerApi,
+    api: VasyanApi,
 }
 
 #[uniffi::export]
@@ -141,7 +141,7 @@ impl VasyanApiClient {
     pub fn new(base_url: String) -> Arc<Self> {
         let _ = runtime();
         Arc::new(Self {
-            api: LinerApi::with_base_url(base_url, None),
+            api: VasyanApi::with_base_url(base_url, None),
         })
     }
 
@@ -236,7 +236,7 @@ impl VasyanApiClient {
 /// and 600ms YT-vs-Relay racing.
 #[derive(uniffi::Object)]
 pub struct VasyanStreamResolver {
-    api: LinerApi,
+    api: VasyanApi,
     resolver: StreamResolver,
 }
 
@@ -246,7 +246,7 @@ impl VasyanStreamResolver {
     pub fn new(base_url: String) -> Arc<Self> {
         let _ = runtime();
         Arc::new(Self {
-            api: LinerApi::with_base_url(base_url, None),
+            api: VasyanApi::with_base_url(base_url, None),
             resolver: StreamResolver::new(),
         })
     }

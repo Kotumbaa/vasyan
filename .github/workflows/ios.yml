@@ -2,11 +2,11 @@ name: Vasyan iOS
 on:
   push:
     branches: [main]
-    paths: ['liner-ios/**', '.github/workflows/ios.yml']
+    paths: ['vasyan-ios/**', '.github/workflows/ios.yml']
     tags: ['ios-v*']
   pull_request:
     branches: [main]
-    paths: ['liner-ios/**', '.github/workflows/ios.yml']
+    paths: ['vasyan-ios/**', '.github/workflows/ios.yml']
 
 permissions:
   contents: read
@@ -20,14 +20,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: liner-ios
+          sparse-checkout: vasyan-ios
           persist-credentials: false
       - name: Run Swift tests and package unsigned arm64 IPA
-        run: bash liner-ios/ci.sh
+        run: bash vasyan-ios/ci.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vasyan-ios
-          path: liner-ios/build/unsigned/Vasyan-*-unsigned.ipa*
+          path: vasyan-ios/build/unsigned/Vasyan-*-unsigned.ipa*
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
@@ -59,4 +59,4 @@ jobs:
           sha256sum --check "$ipa.sha256"
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then exit 0; fi
           gh release create "$GITHUB_REF_NAME" "$ipa" "$ipa.sha256" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
-            --title "Васян $version · iPhone" --notes "iOS 17+. Подпишите IPA перед установкой. [Инструкция](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/liner-ios/README.md)"
+            --title "Васян $version · iPhone" --notes "iOS 17+. Подпишите IPA перед установкой. [Инструкция](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/vasyan-ios/README.md)"

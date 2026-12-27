@@ -8,11 +8,11 @@
 
 ## Problem
 
-Animation durations (`280ms`, `260ms`, `240ms`, `220ms`, `210ms`, `900ms`) and exponential decay constants (`7.5`, `15.0`, `16.0`) are scattered across `app.rs:251-368`, `views/now_playing.rs:109,286`, and `views/player_bar.rs:72,218`. There is no shared `motion.rs` aligned with `docs/DESIGN_SYSTEM.md` (`LinerMotion`), no `Spring1D` critically damped spring for interruptible transitions, and no `reduced_motion` support. In addition, `app.rs:266-368` wakes the UI loop every `240ms` forever even when paused with zero active animations.
+Animation durations (`280ms`, `260ms`, `240ms`, `220ms`, `210ms`, `900ms`) and exponential decay constants (`7.5`, `15.0`, `16.0`) are scattered across `app.rs:251-368`, `views/now_playing.rs:109,286`, and `views/player_bar.rs:72,218`. There is no shared `motion.rs` aligned with `docs/DESIGN_SYSTEM.md` (`VasyanMotion`), no `Spring1D` critically damped spring for interruptible transitions, and no `reduced_motion` support. In addition, `app.rs:266-368` wakes the UI loop every `240ms` forever even when paused with zero active animations.
 
 ## Target
 
-1. Create `liner-desktop-rs/crates/vasyan-gpui/src/motion.rs` containing:
+1. Create `vasyan-desktop/crates/vasyan-gpui/src/motion.rs` containing:
    - Duration constants matching `docs/DESIGN_SYSTEM.md`:
      - `DURATION_PRESS = Duration::from_millis(110)`
      - `DURATION_FAST = Duration::from_millis(140)`
@@ -39,10 +39,10 @@ Animation durations (`280ms`, `260ms`, `240ms`, `220ms`, `210ms`, `900ms`) and e
 
 ## Steps
 
-1. Create `liner-desktop-rs/crates/vasyan-gpui/src/motion.rs` with tokens, `ease_out_strong`, `Spring1D`, `system_reduced_motion()`, and unit tests.
-2. Register `mod motion;` in `liner-desktop-rs/crates/vasyan-gpui/src/main.rs`.
+1. Create `vasyan-desktop/crates/vasyan-gpui/src/motion.rs` with tokens, `ease_out_strong`, `Spring1D`, `system_reduced_motion()`, and unit tests.
+2. Register `mod motion;` in `vasyan-desktop/crates/vasyan-gpui/src/main.rs`.
 3. Add `reduced_motion: bool` and event-driven `ticker_wake` channel (`futures::future::select` or `smol`/GPUI executor + `tokio::sync::Notify` / `async_channel` — note: check `Cargo.toml` dependencies; we can use a `tokio::sync::Notify` awaited via `runtime::run_tokio` OR simple `std::sync::Arc<tokio::sync::Notify>` without adding any new crates!).
-4. Add a «Движение и анимации» card in `liner-desktop-rs/crates/vasyan-gpui/src/views/settings.rs` to toggle `reduced_motion`.
+4. Add a «Движение и анимации» card in `vasyan-desktop/crates/vasyan-gpui/src/views/settings.rs` to toggle `reduced_motion`.
 
 ## Boundaries
 

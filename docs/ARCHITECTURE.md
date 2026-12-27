@@ -21,12 +21,12 @@ flowchart TD
 
 The diagram shows the shared backend and LAN link. The clients also make direct requests to media providers. Spotify import brings in track metadata, and playback depends on finding an available audio source.
 
-The iPhone client in `liner-ios` uses SwiftUI, AVFoundation and URLSession. The desktop client in `vasyan-desktop` uses GPUI and the Rust core shared with Android. Each platform has its own release tags. [Downloads](../README.md#скачать)
+The iPhone client in `vasyan-ios` uses SwiftUI, AVFoundation and URLSession. The desktop client in `vasyan-desktop` uses GPUI and the Rust core shared with Android. Each platform has its own release tags. [Downloads](../README.md#скачать)
 
 ---
 
 ## 2. Backend (`vasyan-worker`)
-- **Hosting:** Cloudflare Workers + Cloudflare D1 (`liner-db`, region `EEUR`) + Workers AI (`AI` binding).
+- **Hosting:** Cloudflare Workers + Cloudflare D1 (`DB`, region `EEUR`) + Workers AI (`AI` binding).
 - **Auth & Edge:**
   - `POST /v1/auth/challenge` returns `mode: "off"` and `turnstile.mode: "off"` so clients do not require PoW or Cloudflare Turnstile.
   - Registration and login use PBKDF2 for passwords. `POST /v1/auth/register`, `POST /v1/auth/login` and `POST /v1/auth/refresh` return a session with an HMAC-SHA256 access token. `GET /v1/auth/username-available` checks name availability. `/v1/auth/refresh` is non-destructive (does not revoke refresh tokens).
@@ -46,12 +46,12 @@ The iPhone client in `liner-ios` uses SwiftUI, AVFoundation and URLSession. The 
 
 ---
 
-## 3. Archived Electron Client (`liner-desktop`)
+## 3. Archived Electron Client (`vasyan-desktop`)
 - **Main process (`electron/main.ts`):**
   - Packaged clients load the bundled `dist/index.html`. The separate Electron updater checks for app updates. An update check does not guarantee that a signed update is available.
-  - Hosts `LanConnectManager` (`electron/lan-connect.ts`) and exposes `window.linerElectron.lanConnect` via `electron/preload.ts`.
+  - Hosts `LanConnectManager` (`electron/lan-connect.ts`) and exposes `window.vasyanElectron.lanConnect` via `electron/preload.ts`.
 - **Renderer (`src/`):**
-  - `src/shared/api/baseUrl.ts`: `DEFAULT_PRIMARY_API` is `https://liner-worker.vasyan.workers.dev` (overridable via `VITE_API_URL` in `.env`).
+  - `src/shared/api/baseUrl.ts`: `DEFAULT_PRIMARY_API` is `https://vasyan-worker.vasyan.workers.dev` (overridable via `VITE_API_URL` in `.env`).
   - `src/features/player/lan/useLanConnectSync.ts` & `lanConnectStore.ts`: publishes desktop playback state (`state` every ~1s while playing + on changes) and executes incoming remote commands.
   - `src/features/navigation/ui/AppFrame.tsx`: renders `<LanConnectBanner />` directly above `<MiniPlayer />` so remote Android playback controls are visible even when no local track is loaded on PC.
 
@@ -59,15 +59,15 @@ The iPhone client in `liner-ios` uses SwiftUI, AVFoundation and URLSession. The 
 
 ## 4. Android Client (`vasyan-android`)
 - **Networking (`:core:network`):**
-  - `LinerApiClient.kt` targets `BuildConfig.LINER_API_BASE_URL` (configured in `gradle.properties` / `app/build.gradle.kts`).
+  - `VasyanApiClient.kt` targets `BuildConfig.VASYAN_API_BASE_URL` (configured in `gradle.properties` / `app/build.gradle.kts`).
   - `InnertubeClient.kt` resolves direct `*.googlevideo.com` audio stream URLs locally on the device.
 - **Audio Playback, 4-Thread Streaming & Disk Cache (`:app/playback`):**
   - `PlayerController.kt`: caches `ResolvedAudioStream` in memory (`streamCache`) by `track.id` until `expiresAt` so skipping back to recent tracks avoids redundant InnerTube calls. Sets `MediaItem.setCustomCacheKey("track_${track.id}")`.
-  - `LinerPlaybackService.kt`: configures `DefaultLoadControl` (`500 ms` playback buffer, `1000 ms` rebuffer) and wraps `ChunkedGoogleVideoDataSource.Factory()` inside Media3 `CacheDataSource.Factory` backed by a `512 MB` `SimpleCache` (`cacheDir/audio_cache`).
-  - `ChunkedGoogleVideoDataSource.kt`: splits `*.googlevideo.com` streams into `512 KB` `&range=start-end` HTTP requests with a **4-thread concurrent prefetch window** (`PREFETCH_CONCURRENCY = 4`), matching `liner-desktop`'s `chunkedAudioDownload.ts`.
+  - `VasyanPlaybackService.kt`: configures `DefaultLoadControl` (`500 ms` playback buffer, `1000 ms` rebuffer) and wraps `ChunkedGoogleVideoDataSource.Factory()` inside Media3 `CacheDataSource.Factory` backed by a `512 MB` `SimpleCache` (`cacheDir/audio_cache`).
+  - `ChunkedGoogleVideoDataSource.kt`: splits `*.googlevideo.com` streams into `512 KB` `&range=start-end` HTTP requests with a **4-thread concurrent prefetch window** (`PREFETCH_CONCURRENCY = 4`), matching `vasyan-desktop`'s `chunkedAudioDownload.ts`.
 - **LAN Connect (`:app/playback` & `:app/ui`):**
   - `LanConnectManager.kt`: discovers Desktop over UDP `45788`, connects via OkHttp WebSocket to `ws://<peerIp>:45789`, exchanges `hello`/`state`/`command`, and supports `"Play on Phone"` handoff.
   - `network_security_config.xml`: permits cleartext `ws://` for LAN IPs.
-  - `MiniPlayerBar.kt` + `LinerApp.kt` + `NowPlayingScreen.kt`: display `RemotePlayerBanner` and LAN Connect handoff controls.
+  - `MiniPlayerBar.kt` + `VasyanApp.kt` + `NowPlayingScreen.kt`: display `RemotePlayerBanner` and LAN Connect handoff controls.
 - **UI & Theme:**
   - Atmospheric Monochrome Glass theme (see root `AGENTS.md` §6: `BgCanvas = 0xFF0D0F14`, no `#000000`, no visible `1.dp` borders, `SfProFamily`, unified `LocalAppHazeState`, 100% Russian UI).

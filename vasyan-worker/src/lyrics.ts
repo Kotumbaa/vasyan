@@ -23,7 +23,7 @@ interface LrclibRecord {
 }
 
 const LRCLIB_BASE = "https://lrclib.net/api";
-const LRCLIB_USER_AGENT = "Liner-Worker/1.0";
+const LRCLIB_USER_AGENT = "Vasyan-Worker/1.0";
 const REQUEST_TIMEOUT_MS = 10_000;
 
 function normalizeText(value: string): string {

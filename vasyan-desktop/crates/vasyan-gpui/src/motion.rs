@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::time::Duration;
 
-// Unified motion durations aligned with docs/DESIGN_SYSTEM.md (LinerMotion)
+// Unified motion durations aligned with docs/DESIGN_SYSTEM.md (VasyanMotion)
 #[allow(dead_code)]
 pub const DURATION_PRESS: Duration = Duration::from_millis(110);
 #[allow(dead_code)]

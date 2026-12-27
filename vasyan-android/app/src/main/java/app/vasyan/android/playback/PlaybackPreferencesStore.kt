@@ -1,6 +1,7 @@
 package app.vasyan.android.playback
 
 import android.content.Context
+import app.vasyan.android.preferenceFileName
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,7 +23,7 @@ data class PlaybackPreferences(
 
 class PlaybackPreferencesStore(context: Context) {
     private val prefs = context.applicationContext
-        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .getSharedPreferences(context.preferenceFileName(PREFS_NAME), Context.MODE_PRIVATE)
 
     private val _preferences = MutableStateFlow(load())
     val preferences: StateFlow<PlaybackPreferences> = _preferences.asStateFlow()
@@ -47,7 +48,7 @@ class PlaybackPreferencesStore(context: Context) {
     }
 
     private companion object {
-        const val PREFS_NAME = "liner_playback_prefs"
+        const val PREFS_NAME = "vasyan_playback_prefs"
         const val KEY_HAS_PRIORITY = "has_platform_priority"
         const val KEY_PLATFORM = "preferred_platform"
     }

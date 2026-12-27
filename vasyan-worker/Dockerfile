@@ -19,7 +19,7 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=8787
-ENV DB_PATH=/data/liner-db.sqlite
+ENV DB_DIR=/data
 
 COPY --from=build /app/dist/worker.mjs ./dist/worker.mjs
 COPY railway/server.mjs ./railway/server.mjs

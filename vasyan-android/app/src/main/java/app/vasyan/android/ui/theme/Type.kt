@@ -15,7 +15,7 @@ val SfProFamily = FontFamily(
     Font(R.font.sf_pro_bold, FontWeight.Bold),
 )
 
-val LinerTypography = Typography(
+val VasyanTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = SfProFamily,
         fontWeight = FontWeight.Bold,

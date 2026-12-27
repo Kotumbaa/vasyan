@@ -28,7 +28,7 @@ export default {
     try {
       const url = new URL(request.url);
       if (method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
-        return jsonResponse({ ok: true, service: "liner-worker", playbackSnapshots: true }, requestId);
+        return jsonResponse({ ok: true, service: "vasyan-worker", playbackSnapshots: true }, requestId);
       }
 
       const user = routeNeedsAuth(method, url.pathname)
@@ -73,7 +73,7 @@ export default {
 
       return errorResponse(404, "Endpoint not found.", requestId, "NOT_FOUND");
     } catch (err) {
-      console.error("[liner-worker] unhandled error", requestId, err);
+      console.error("[vasyan-worker] unhandled error", requestId, err);
       return errorResponse(500, "Internal server error.", requestId, "INTERNAL_ERROR");
     }
   },

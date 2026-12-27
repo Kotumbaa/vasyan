@@ -14,7 +14,7 @@ import app.vasyan.android.core.network.HumanCheckProvider
 import app.vasyan.android.core.network.HumanCheckRequest
 import app.vasyan.android.core.network.HumanCheckResult
 import app.vasyan.android.core.network.InnertubeClient
-import app.vasyan.android.core.network.LinerApiClient
+import app.vasyan.android.core.network.VasyanApiClient
 import app.vasyan.android.data.EncryptedSessionStorage
 import app.vasyan.android.playback.LanConnectManager
 import app.vasyan.android.playback.PlaybackPreferencesStore
@@ -59,10 +59,10 @@ class AppContainer(context: Context) {
         _availableUpdate.value = null
     }
 
-    val apiBaseUrl: String = BuildConfig.LINER_API_BASE_URL
+    val apiBaseUrl: String = BuildConfig.VASYAN_API_BASE_URL
     val sessionStorage = EncryptedSessionStorage(appContext)
     val signer = WasmRequestSigner()
-    val apiClient = LinerApiClient(
+    val apiClient = VasyanApiClient(
         sessionStorage = sessionStorage,
         signer = signer,
         baseUrl = apiBaseUrl,

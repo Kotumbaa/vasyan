@@ -1,4 +1,4 @@
-use super::{friendly_network_error, friendly_register_network_error, AuthSession, LinerApi};
+use super::{friendly_network_error, friendly_register_network_error, AuthSession, VasyanApi};
 use serde_json::{json, Value};
 
 fn registration(email: &str, password: &str, username: &str) -> Result<Value, String> {
@@ -58,7 +58,7 @@ fn parse_session(status: u16, body: &[u8]) -> Result<AuthSession, String> {
         .ok_or_else(|| "Сервер не вернул данные для входа. Попробуйте войти снова.".into())
 }
 
-impl LinerApi {
+impl VasyanApi {
     pub async fn login(&self, email: String, password: String) -> Result<AuthSession, String> {
         let payload = json!({ "email": email.trim(), "password": password });
         let url = format!("{}/v1/auth/login", self.base_url());
