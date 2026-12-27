@@ -61,6 +61,7 @@ vasyan-desktop\
 │       ├── lan_connect.rs        # LAN Connect (UDP discovery 45788 + WebSocket 45789, совместим с Android)
 │       ├── models.rs             # Доменные модели треков/плейлистов/сессии/лирики
 │       ├── storage.rs            # Сессия/громкость/платформа (%APPDATA%\vasyan-rs) и кэш аудио (%LOCALAPPDATA%\vasyan-rs\cache)
+│       ├── yt_dlp.rs             # Опциональный desktop fallback через yt-dlp (VASYAN_YT_DLP_PATH / рядом с exe / %APPDATA%\vasyan-rs\bin / PATH, Symphonia-совместимые m4a/aac/mp3, CREATE_NO_WINDOW)
 │       └── logger.rs             # Логирование в %APPDATA%\vasyan-rs\debug.log и секцию «Дебаг-лог» в Настройках
 ├── crates\vasyan-gpui\           # Фронтенд на GPUI 0.2.2 поверх vasyan-core (с патчем vendor/gpui для DX11 backdrop_blur)
 │   └── src\
@@ -115,6 +116,7 @@ vasyan-desktop\
   - Замеры этапов (`cache_ms`, `resolve_ms`, `play_ms`, `total_ms`) пишутся в `[perf]` лог; последний `startup_ms` отображается в Настройках.
   - Измерение громкости BS.1770 вынесено в фоновую задачу (`spawn_background_loudness_report`) **после** возврата `PlayTrackOutcome`, поэтому `startup_ms` и `play_ms` измеряют только время до старта звука и не задерживают UI/предзагрузку.
   - В автоматическом режиме запасной источник получает запрос через 160 мс ожидания основного, при явном приоритете через 350 мс. Ошибка основного запускает второй запрос сразу. Плеер берёт первый успешный результат.
+  - **Устойчивость fallback (SoundCloud + `yt-dlp`):** при `403`/`Forbidden` от YouTube/GoogleVideo `StreamResolver` включает `mark_prefer_relay()` на 5 минут. `VasyanApi::resolve_stream` для YouTube-ID сначала пробует точный матч каталога SoundCloud, а при промахе падает на воркерский `/v1/stream/resolve` (с проверкой закреплённого `sc:*` и длительности). Если при активном воспроизведении или восстановлении перемотки падают и Innertube, и SoundCloud relay (либо первичный резолв), `vasyan-gpui` использует опциональный `yt-dlp` (`vasyan-core/src/yt_dlp.rs`, только `m4a`/`mp4a`/`mp3` для совместимости с Symphonia, без всплывающего окна консоли на Windows и без вызова на hover pre-resolve). При явном приоритете `YouTube` `yt-dlp` пробуется до SoundCloud relay.
   - `schedule_prefetch_upcoming` готовит две позиции независимо. Для ближайшего трека плеер кэширует прогрессивное аудио или сохраняет адрес HLS. Для второго через 750 мс запрашивает только адрес потока. При изменении очереди отменяет устаревшие задачи. При повторе одного трека подготовку очереди отключает.
   - `FadeInSource` (120 мс ease-out) обеспечивает мягкий переход без щелчков (опция «Плавный переход между треками» в Настройках).
   - **Ускорение старта YouTube (первый чанк + без лишнего probe + прогрев):**

@@ -10,7 +10,7 @@ desktop-audio = ["dep:rodio"]
 
 [dependencies]
 image = { version = "0.24", default-features = false, features = ["jpeg", "png", "webp"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "process"] }
 tokio-tungstenite = "0.24"
 futures-util = "0.3"
 base64 = "0.22"

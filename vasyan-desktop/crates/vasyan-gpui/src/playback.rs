@@ -313,26 +313,63 @@ pub async fn resolve_and_play_track(
     let resolved = match resolve_with_priority(&api, &track, &preferred_platform).await {
         Ok(s) => s,
         Err(e) => {
-            return PlayTrackOutcome {
-                epoch,
-                track_id,
-                source_label: String::new(),
-                norm_gain: 0.90,
-                duration_ms: track_dur,
-                active_stream: None,
-                measured_loudness: None,
-                startup_path,
-                resolve_ms: t_resolve.elapsed().as_millis() as u64,
-                startup_ms: t_total.elapsed().as_millis() as u64,
-                result: Err(e),
-            };
+            if vasyan_core::yt_dlp::is_available() && engine.current_epoch() == epoch {
+                logger::log(
+                    "player",
+                    format!("Primary resolve failed for {} ({e}), trying yt-dlp", track.id),
+                );
+                match vasyan_core::yt_dlp::resolve_youtube_track(&track).await {
+                    Ok(s) => {
+                        shared_stream_resolver().put_cached(
+                            &track.id,
+                            s.clone(),
+                            Duration::from_secs(12 * 60),
+                        );
+                        s
+                    }
+                    Err(yt_err) => {
+                        logger::log(
+                            "player",
+                            format!("yt-dlp fallback failed for {}: {yt_err}", track.id),
+                        );
+                        return PlayTrackOutcome {
+                            epoch,
+                            track_id,
+                            source_label: String::new(),
+                            norm_gain: 0.90,
+                            duration_ms: track_dur,
+                            active_stream: None,
+                            measured_loudness: None,
+                            startup_path,
+                            resolve_ms: t_resolve.elapsed().as_millis() as u64,
+                            startup_ms: t_total.elapsed().as_millis() as u64,
+                            result: Err(e),
+                        };
+                    }
+                }
+            } else {
+                return PlayTrackOutcome {
+                    epoch,
+                    track_id,
+                    source_label: String::new(),
+                    norm_gain: 0.90,
+                    duration_ms: track_dur,
+                    active_stream: None,
+                    measured_loudness: None,
+                    startup_path,
+                    resolve_ms: t_resolve.elapsed().as_millis() as u64,
+                    startup_ms: t_total.elapsed().as_millis() as u64,
+                    result: Err(e),
+                };
+            }
         }
     };
     let resolve_ms = t_resolve.elapsed().as_millis() as u64;
 
     let mut current_stream = resolved;
-    let mut retried_yt = false;
+    let mut retried_yt = current_stream.source == "yt-dlp";
     let mut retried_relay = false;
+    let mut retried_yt_dlp = current_stream.source == "yt-dlp";
 
     loop {
         let source_label = stream_label(&current_stream.source);
@@ -435,8 +472,41 @@ pub async fn resolve_and_play_track(
                         }).await;
                         if let Ok(Ok(fresh)) = fresh {
                             if fresh.source == "soundcloud" { retried_relay = true; }
+                            if fresh.source == "yt-dlp" { retried_yt_dlp = true; }
                             current_stream = fresh;
                             continue;
+                        }
+                    }
+                    if stream_source == "youtube" && e.contains("403") {
+                        shared_stream_resolver().mark_prefer_relay();
+                    }
+                    let prefer_youtube = preferred_platform.eq_ignore_ascii_case("youtube");
+                    if prefer_youtube
+                        && !retried_yt_dlp
+                        && stream_source == "youtube"
+                        && vasyan_core::yt_dlp::is_available()
+                    {
+                        retried_yt_dlp = true;
+                        logger::log(
+                            "player",
+                            format!("{stream_source} stream failed ({e}), trying yt-dlp"),
+                        );
+                        match vasyan_core::yt_dlp::resolve_youtube_track(&track).await {
+                            Ok(yt_stream) => {
+                                shared_stream_resolver().put_cached(
+                                    &track.id,
+                                    yt_stream.clone(),
+                                    Duration::from_secs(12 * 60),
+                                );
+                                current_stream = yt_stream;
+                                continue;
+                            }
+                            Err(yt_err) => {
+                                logger::log(
+                                    "player",
+                                    format!("yt-dlp fallback failed for {}: {yt_err}", track.id),
+                                );
+                            }
                         }
                     }
                     if !retried_relay && stream_source != "soundcloud" {
@@ -445,9 +515,47 @@ pub async fn resolve_and_play_track(
                             "player",
                             format!("{stream_source} stream failed ({e}), falling back to relay"),
                         );
-                        if let Ok(Ok(relay_stream)) = tokio::time::timeout(Duration::from_secs(8), api.resolve_stream(&track)).await {
-                            current_stream = relay_stream;
-                            continue;
+                        match tokio::time::timeout(Duration::from_secs(8), api.resolve_stream(&track)).await {
+                            Ok(Ok(relay_stream)) => {
+                                current_stream = relay_stream;
+                                continue;
+                            }
+                            Ok(Err(relay_err)) => {
+                                logger::log(
+                                    "player",
+                                    format!("SoundCloud relay failed for {}: {relay_err}", track.id),
+                                );
+                            }
+                            Err(_) => {
+                                logger::log(
+                                    "player",
+                                    format!("SoundCloud relay timed out for {}", track.id),
+                                );
+                            }
+                        }
+                    }
+                    if !retried_yt_dlp && vasyan_core::yt_dlp::is_available() {
+                        retried_yt_dlp = true;
+                        logger::log(
+                            "player",
+                            format!("Trying yt-dlp fallback for {} after {stream_source} ({e})", track.id),
+                        );
+                        match vasyan_core::yt_dlp::resolve_youtube_track(&track).await {
+                            Ok(yt_stream) => {
+                                shared_stream_resolver().put_cached(
+                                    &track.id,
+                                    yt_stream.clone(),
+                                    Duration::from_secs(12 * 60),
+                                );
+                                current_stream = yt_stream;
+                                continue;
+                            }
+                            Err(yt_err) => {
+                                logger::log(
+                                    "player",
+                                    format!("yt-dlp fallback failed for {}: {yt_err}", track.id),
+                                );
+                            }
                         }
                     }
 
@@ -493,7 +601,26 @@ pub async fn recover_and_seek(
     shared_stream_resolver().invalidate(&track.id);
     let stream = match resolve_youtube_recording_with_probe(&api, &track, true, false).await {
         Ok(s) => s,
-        Err(_) => resolve_with_priority(&api, &track, &preferred_platform).await?,
+        Err(_) => match resolve_with_priority(&api, &track, &preferred_platform).await {
+            Ok(s) => s,
+            Err(primary_err) => {
+                if vasyan_core::yt_dlp::is_available() {
+                    logger::log(
+                        "player",
+                        format!("Seek recovery primary resolve failed for {} ({primary_err}), trying yt-dlp", track.id),
+                    );
+                    let yt = vasyan_core::yt_dlp::resolve_youtube_track(&track).await?;
+                    shared_stream_resolver().put_cached(
+                        &track.id,
+                        yt.clone(),
+                        Duration::from_secs(12 * 60),
+                    );
+                    yt
+                } else {
+                    return Err(primary_err);
+                }
+            }
+        },
     };
     if engine.current_epoch() != epoch {
         return Err("Прервано переключением трека".to_string());

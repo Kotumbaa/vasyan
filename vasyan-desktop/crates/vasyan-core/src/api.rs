@@ -863,10 +863,24 @@ impl VasyanApi {
             Self::validate_relay_recording(track, &stream)?;
             return Ok(stream);
         }
-        // For a YouTube original, an opaque relay ID and a similar duration alone
-        // cannot distinguish a remix. Match catalog metadata before opening an exact SC ID.
+        // For a YouTube original, try an exact catalog match first so official SoundCloud uploads
+        // remain preferred. If that misses, fall through to `/v1/stream/resolve`, which handles
+        // "Artist - Title", label uploads, and benign tags while validating the pinned recording.
+        let mut tried_catalog = false;
         if crate::innertube::normalize_video_id(&track.id).is_ok() {
-            return self.resolve_catalog_soundcloud_match(track).await;
+            tried_catalog = true;
+            match self.resolve_catalog_soundcloud_match(track).await {
+                Ok(stream) => return Ok(stream),
+                Err(err) => {
+                    crate::logger::log(
+                        "relay",
+                        format!(
+                            "Catalog SC exact match missed for {}: {err}; falling back to /v1/stream/resolve",
+                            track.id
+                        ),
+                    );
+                }
+            }
         }
         let primary_artist = track
             .artists
@@ -885,7 +899,10 @@ impl VasyanApi {
             let status = res.status();
             let body = res.text().await.unwrap_or_default();
             let relay_error = format!("HTTP {status}: {body}");
-            if status == reqwest::StatusCode::BAD_GATEWAY && is_legacy_soundcloud_search_miss(&body) {
+            if !tried_catalog
+                && status == reqwest::StatusCode::BAD_GATEWAY
+                && is_legacy_soundcloud_search_miss(&body)
+            {
                 return self
                     .resolve_catalog_soundcloud_match(track)
                     .await
@@ -899,7 +916,10 @@ impl VasyanApi {
             .await
             .map_err(|e| format!("Ошибка JSON ({path}): {e}"))?;
         if stream.recording_id.is_none() {
-            return self.resolve_catalog_soundcloud_match(track).await;
+            if !tried_catalog {
+                return self.resolve_catalog_soundcloud_match(track).await;
+            }
+            return Err("SoundCloud не подтвердил соответствие записи".to_string());
         }
         Self::validate_relay_recording(track, &stream)?;
         Ok(stream)
@@ -1258,6 +1278,61 @@ mod net_tests {
     #[tokio::test]
     async fn youtube_fallback_skips_a_same_length_remix_and_pins_the_original() {
         check_catalog_fallback("albumTrack1", false).await;
+    }
+
+    #[tokio::test]
+    async fn youtube_fallback_uses_worker_edge_match_when_catalog_exact_match_misses() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let mut api = VasyanApi::with_base_url(base_url.clone(), None);
+        api.client = Client::builder().no_proxy().build().unwrap();
+        let responses = [
+            ("/v1/catalog/search?", "200 OK", json!({ "items": [] })),
+            (
+                "/v1/stream/resolve?videoId=albumTrack1&",
+                "200 OK",
+                json!({
+                    "url": format!("{base_url}/v1/stream/play.m3u8?videoId=sc%3A22"),
+                    "source": "soundcloud",
+                    "isHls": true,
+                    "recordingId": "sc:22",
+                    "durationMs": 165_000
+                }),
+            ),
+        ];
+        let server = std::thread::spawn(move || {
+            for (path, status, body) in responses {
+                let (mut client, _) = listener.accept().unwrap();
+                client.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut reader = BufReader::new(&client);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert!(line.starts_with(&format!("GET {path}")), "{line}");
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let body = body.to_string();
+                write!(client, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        let reference: Track = serde_json::from_value(json!({
+            "id": "albumTrack1", "title": "Song", "durationMs": 165_000,
+            "artists": [{ "name": "Artist" }]
+        }))
+        .unwrap();
+        let stream = tokio::time::timeout(Duration::from_secs(5), api.resolve_stream(&reference))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stream.recording_id.as_deref(), Some("sc:22"));
+        assert_eq!(stream.duration_ms, 165_000);
+        server.join().unwrap();
     }
 
     #[tokio::test]

@@ -15,3 +15,4 @@ pub mod stream_resolver;
 #[cfg(any(windows, target_os = "macos"))]
 pub mod updater;
 pub mod youtube_auth;
+pub mod yt_dlp;

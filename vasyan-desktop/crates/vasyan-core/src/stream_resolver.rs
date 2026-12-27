@@ -187,9 +187,19 @@ impl StreamResolver {
                 resolve_youtube_recording_with_probe(api, track, verify_stream, verify_probe),
             ).await.unwrap_or_else(|_| Err("Истекло время проверки YouTube".to_string()));
             if let Err(error) = &result {
-                let lower = error.to_ascii_lowercase();
-                if automatic && ["timed out", "timeout", "unreachable", "network:", "Истекло время"]
-                    .iter().any(|message| lower.contains(*message))
+                let lower = error.to_lowercase();
+                if automatic
+                    && [
+                        "timed out",
+                        "timeout",
+                        "unreachable",
+                        "network:",
+                        "истекло время",
+                        "403",
+                        "forbidden",
+                    ]
+                    .iter()
+                    .any(|message| lower.contains(*message))
                 {
                     self.mark_prefer_relay();
                 }
