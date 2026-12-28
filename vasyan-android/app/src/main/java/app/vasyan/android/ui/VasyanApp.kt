@@ -1,7 +1,7 @@
 package app.vasyan.android.ui
 
+import android.app.Activity
 import android.net.Uri
-import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -17,19 +17,23 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import app.vasyan.android.core.model.Track
 import app.vasyan.android.ui.components.LocalAppHazeState
 import app.vasyan.android.ui.components.LocalTrackMenuOpener
 import app.vasyan.android.ui.components.TrackActionSheet
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -88,8 +92,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import androidx.navigation.NavDestination
-import androidx.navigation.NavDestination.Companion.hierarchy
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -97,7 +99,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import androidx.navigation.navigation
 import app.vasyan.android.AppContainer
 import app.vasyan.android.ui.artist.ArtistScreen
 import app.vasyan.android.ui.artist.ArtistViewModel
@@ -171,7 +172,60 @@ private fun VasyanAppContent(container: AppContainer) {
         )
         LoginScreen(viewModel = loginViewModel)
     } else {
-        val navController = rememberNavController()
+        val homeNavController = rememberNavController()
+        val libraryNavController = rememberNavController()
+        val searchNavController = rememberNavController()
+        var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
+        // Bitmask of mounted tabs: bit 0 = Home, bit 1 = Library, bit 2 = Search.
+        // Home mounts immediately; Library and Search pre-warm gently after startup and stay alive forever.
+        var mountedTabMask by rememberSaveable { mutableIntStateOf(1) }
+        LaunchedEffect(Unit) {
+            delay(650L)
+            mountedTabMask = mountedTabMask or (1 shl 1)
+            delay(350L)
+            mountedTabMask = mountedTabMask or (1 shl 2)
+        }
+
+        val activeNavController = when (selectedTabIndex) {
+            0 -> homeNavController
+            1 -> libraryNavController
+            else -> searchNavController
+        }
+        val activeTabPrefix = when (selectedTabIndex) {
+            0 -> VasyanRoutes.TAB_HOME
+            1 -> VasyanRoutes.TAB_LIBRARY
+            else -> VasyanRoutes.TAB_SEARCH
+        }
+
+        var homeCanGoBack by remember { mutableStateOf(false) }
+        var libraryCanGoBack by remember { mutableStateOf(false) }
+        var searchCanGoBack by remember { mutableStateOf(false) }
+        DisposableEffect(homeNavController, libraryNavController, searchNavController) {
+            val homeListener = NavController.OnDestinationChangedListener { c, _, _ ->
+                homeCanGoBack = c.previousBackStackEntry != null
+            }
+            val libraryListener = NavController.OnDestinationChangedListener { c, _, _ ->
+                libraryCanGoBack = c.previousBackStackEntry != null
+            }
+            val searchListener = NavController.OnDestinationChangedListener { c, _, _ ->
+                searchCanGoBack = c.previousBackStackEntry != null
+            }
+            homeNavController.addOnDestinationChangedListener(homeListener)
+            libraryNavController.addOnDestinationChangedListener(libraryListener)
+            searchNavController.addOnDestinationChangedListener(searchListener)
+            onDispose {
+                homeNavController.removeOnDestinationChangedListener(homeListener)
+                libraryNavController.removeOnDestinationChangedListener(libraryListener)
+                searchNavController.removeOnDestinationChangedListener(searchListener)
+            }
+        }
+        val activeCanGoBack = when (selectedTabIndex) {
+            0 -> homeCanGoBack
+            1 -> libraryCanGoBack
+            else -> searchCanGoBack
+        }
+        val anyTabCanGoBack = homeCanGoBack || libraryCanGoBack || searchCanGoBack
+        val context = LocalContext.current
         val reducedMotion = rememberReducedMotion()
 
         val currentTrack by remember(container) {
@@ -182,18 +236,6 @@ private fun VasyanAppContent(container: AppContainer) {
         val likedIds by container.likedTrackIds.collectAsStateWithLifecycle()
         var isNowPlayingOpen by rememberSaveable { mutableStateOf(false) }
         var menuTrack by remember { mutableStateOf<Track?>(null) }
-        var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
-        DisposableEffect(navController) {
-            val listener = NavController.OnDestinationChangedListener { _, destination, _ ->
-                val destTab = tabIndex(destination)
-                Log.d("VasyanTabBar", "destChanged route=${destination.route} destTab=$destTab current=$selectedTabIndex")
-                if (destTab != null && destTab != selectedTabIndex) {
-                    selectedTabIndex = destTab
-                }
-            }
-            navController.addOnDestinationChangedListener(listener)
-            onDispose { navController.removeOnDestinationChangedListener(listener) }
-        }
         val tabBarStyle = remember { GlassTabBarStyle.Calm(dark = true) }
         val haptics = LocalHapticFeedback.current
         val bottomBarHazeState = remember { HazeState() }
@@ -275,161 +317,108 @@ private fun VasyanAppContent(container: AppContainer) {
                         clip = openFactor > 0.002f
                     }
             ) {
-                NavHost(
-                    navController = navController,
-                    startDestination = VasyanRoutes.TAB_HOME,
-                    enterTransition = {
-                        if (reducedMotion) {
-                            fadeIn(tween(0))
-                        } else {
-                            val from = tabIndex(initialState.destination)
-                            val to = tabIndex(targetState.destination)
-                            if (from != null && to != null && from != to) {
-                                fadeIn(VasyanMotion.easeOutTween(140))
-                            } else if (isDetailDestination(targetState.destination)) {
-                                slideInHorizontally(VasyanMotion.easeOutTween(VasyanMotion.DURATION_NORMAL)) { it / 8 } +
-                                    fadeIn(VasyanMotion.easeOutTween(180))
-                            } else {
-                                fadeIn(VasyanMotion.easeOutTween(VasyanMotion.DURATION_FAST))
-                            }
-                        }
-                    },
-                    exitTransition = {
-                        if (reducedMotion) {
-                            fadeOut(tween(0))
-                        } else {
-                            val from = tabIndex(initialState.destination)
-                            val to = tabIndex(targetState.destination)
-                            if (from != null && to != null && from != to) {
-                                fadeOut(VasyanMotion.easeOutTween(110))
-                            } else if (isDetailDestination(targetState.destination)) {
-                                slideOutHorizontally(VasyanMotion.easeOutTween(VasyanMotion.DURATION_NORMAL)) { -it / 12 } +
-                                    fadeOut(VasyanMotion.easeOutTween(180))
-                            } else {
-                                fadeOut(VasyanMotion.easeOutTween(VasyanMotion.DURATION_FAST))
-                            }
-                        }
-                    },
-                    popEnterTransition = {
-                        if (reducedMotion) {
-                            fadeIn(tween(0))
-                        } else {
-                            val from = tabIndex(initialState.destination)
-                            val to = tabIndex(targetState.destination)
-                            if (from != null && to != null && from != to) {
-                                fadeIn(VasyanMotion.easeOutTween(140))
-                            } else if (isDetailDestination(initialState.destination)) {
-                                slideInHorizontally(VasyanMotion.easeOutTween(VasyanMotion.DURATION_NORMAL)) { -it / 12 } +
-                                    fadeIn(VasyanMotion.easeOutTween(VasyanMotion.DURATION_NORMAL))
-                            } else {
-                                fadeIn(VasyanMotion.easeOutTween(VasyanMotion.DURATION_FAST))
-                            }
-                        }
-                    },
-                    popExitTransition = {
-                        if (reducedMotion) {
-                            fadeOut(tween(0))
-                        } else {
-                            val from = tabIndex(initialState.destination)
-                            val to = tabIndex(targetState.destination)
-                            if (from != null && to != null && from != to) {
-                                fadeOut(VasyanMotion.easeOutTween(110))
-                            } else if (isDetailDestination(initialState.destination)) {
-                                slideOutHorizontally(VasyanMotion.easeOutTween(200)) { it / 8 } +
-                                    fadeOut(VasyanMotion.easeOutTween(160))
-                            } else {
-                                fadeOut(VasyanMotion.easeOutTween(VasyanMotion.DURATION_FAST))
-                            }
-                        }
-                    },
+                KeepAliveTabDeck(
+                    selectedIndex = selectedTabIndex,
+                    mountedMask = mountedTabMask,
                     modifier = Modifier.fillMaxSize()
-                ) {
-                    navigation(
-                        startDestination = VasyanRoutes.HOME,
-                        route = VasyanRoutes.TAB_HOME
-                    ) {
-                        composable(VasyanRoutes.HOME) {
-                            val homeViewModel: HomeViewModel = viewModel(
-                                factory = HomeViewModel.Factory(container)
-                            )
-                            HomeScreen(
-                                viewModel = homeViewModel,
-                                onOpenDailyMix = { mix ->
-                                    navController.navigate(VasyanRoutes.dailyMixDetail(VasyanRoutes.TAB_HOME, mix.id))
-                                },
-                                onOpenLikedTracks = {
-                                    navController.navigate(VasyanRoutes.playlistDetail(VasyanRoutes.TAB_HOME, LIKED_PLAYLIST_ID))
-                                },
-                                bottomContentPadding = PaddingValues(bottom = settledBottomPadding)
-                            )
-                        }
-                        addTabDetailDestinations(
-                            tabPrefix = VasyanRoutes.TAB_HOME,
-                            navController = navController,
-                            container = container,
-                            reducedMotion = reducedMotion,
-                            bottomPadding = settledBottomPadding
-                        )
-                    }
-
-                    navigation(
-                        startDestination = VasyanRoutes.SEARCH,
-                        route = VasyanRoutes.TAB_SEARCH
-                    ) {
-                        composable(VasyanRoutes.SEARCH) {
-                            val searchViewModel: SearchViewModel = viewModel(
-                                factory = SearchViewModel.Factory(container)
-                            )
-                            SearchScreen(
-                                viewModel = searchViewModel,
+                ) { tab ->
+                    when (tab) {
+                        0 -> TabNavHost(
+                            navController = homeNavController,
+                            startDestination = VasyanRoutes.HOME,
+                            reducedMotion = reducedMotion
+                        ) {
+                            composable(VasyanRoutes.HOME) {
+                                val homeViewModel: HomeViewModel = viewModel(
+                                    factory = HomeViewModel.Factory(container)
+                                )
+                                HomeScreen(
+                                    viewModel = homeViewModel,
+                                    onOpenDailyMix = { mix ->
+                                        homeNavController.navigate(VasyanRoutes.dailyMixDetail(VasyanRoutes.TAB_HOME, mix.id))
+                                    },
+                                    onOpenLikedTracks = {
+                                        homeNavController.navigate(VasyanRoutes.playlistDetail(VasyanRoutes.TAB_HOME, LIKED_PLAYLIST_ID))
+                                    },
+                                    bottomContentPadding = PaddingValues(bottom = settledBottomPadding)
+                                )
+                            }
+                            addTabDetailDestinations(
+                                tabPrefix = VasyanRoutes.TAB_HOME,
+                                navController = homeNavController,
                                 container = container,
-                                onOpenArtist = { artistId ->
-                                    navController.navigate(VasyanRoutes.artistDetail(VasyanRoutes.TAB_SEARCH, artistId))
-                                },
-                                onOpenAlbum = { albumId ->
-                                    navController.navigate(VasyanRoutes.albumDetail(VasyanRoutes.TAB_SEARCH, albumId))
-                                },
-                                onOpenCatalogPlaylist = { playlistId ->
-                                    navController.navigate(VasyanRoutes.catalogPlaylistDetail(VasyanRoutes.TAB_SEARCH, playlistId))
-                                },
-                                bottomContentPadding = PaddingValues(bottom = settledBottomPadding)
+                                reducedMotion = reducedMotion,
+                                bottomPadding = settledBottomPadding
                             )
                         }
-                        addTabDetailDestinations(
-                            tabPrefix = VasyanRoutes.TAB_SEARCH,
-                            navController = navController,
-                            container = container,
-                            reducedMotion = reducedMotion,
-                            bottomPadding = settledBottomPadding
-                        )
+                        1 -> TabNavHost(
+                            navController = libraryNavController,
+                            startDestination = VasyanRoutes.LIBRARY,
+                            reducedMotion = reducedMotion
+                        ) {
+                            composable(VasyanRoutes.LIBRARY) {
+                                val libraryViewModel: LibraryViewModel = viewModel(
+                                    factory = LibraryViewModel.Factory(container)
+                                )
+                                LibraryScreen(
+                                    viewModel = libraryViewModel,
+                                    onOpenLikedTracks = {
+                                        libraryNavController.navigate(VasyanRoutes.playlistDetail(VasyanRoutes.TAB_LIBRARY, LIKED_PLAYLIST_ID))
+                                    },
+                                    onOpenPlaylist = { playlistId ->
+                                        libraryNavController.navigate(VasyanRoutes.playlistDetail(VasyanRoutes.TAB_LIBRARY, playlistId))
+                                    },
+                                    bottomContentPadding = PaddingValues(bottom = settledBottomPadding)
+                                )
+                            }
+                            addTabDetailDestinations(
+                                tabPrefix = VasyanRoutes.TAB_LIBRARY,
+                                navController = libraryNavController,
+                                container = container,
+                                reducedMotion = reducedMotion,
+                                bottomPadding = settledBottomPadding
+                            )
+                        }
+                        else -> TabNavHost(
+                            navController = searchNavController,
+                            startDestination = VasyanRoutes.SEARCH,
+                            reducedMotion = reducedMotion
+                        ) {
+                            composable(VasyanRoutes.SEARCH) {
+                                val searchViewModel: SearchViewModel = viewModel(
+                                    factory = SearchViewModel.Factory(container)
+                                )
+                                SearchScreen(
+                                    viewModel = searchViewModel,
+                                    container = container,
+                                    onOpenArtist = { artistId ->
+                                        searchNavController.navigate(VasyanRoutes.artistDetail(VasyanRoutes.TAB_SEARCH, artistId))
+                                    },
+                                    onOpenAlbum = { albumId ->
+                                        searchNavController.navigate(VasyanRoutes.albumDetail(VasyanRoutes.TAB_SEARCH, albumId))
+                                    },
+                                    onOpenCatalogPlaylist = { playlistId ->
+                                        searchNavController.navigate(VasyanRoutes.catalogPlaylistDetail(VasyanRoutes.TAB_SEARCH, playlistId))
+                                    },
+                                    bottomContentPadding = PaddingValues(bottom = settledBottomPadding)
+                                )
+                            }
+                            addTabDetailDestinations(
+                                tabPrefix = VasyanRoutes.TAB_SEARCH,
+                                navController = searchNavController,
+                                container = container,
+                                reducedMotion = reducedMotion,
+                                bottomPadding = settledBottomPadding
+                            )
+                        }
                     }
+                }
 
-                    navigation(
-                        startDestination = VasyanRoutes.LIBRARY,
-                        route = VasyanRoutes.TAB_LIBRARY
-                    ) {
-                        composable(VasyanRoutes.LIBRARY) {
-                            val libraryViewModel: LibraryViewModel = viewModel(
-                                factory = LibraryViewModel.Factory(container)
-                            )
-                            LibraryScreen(
-                                viewModel = libraryViewModel,
-                                onOpenLikedTracks = {
-                                    navController.navigate(VasyanRoutes.playlistDetail(VasyanRoutes.TAB_LIBRARY, LIKED_PLAYLIST_ID))
-                                },
-                                onOpenPlaylist = { playlistId ->
-                                    navController.navigate(VasyanRoutes.playlistDetail(VasyanRoutes.TAB_LIBRARY, playlistId))
-                                },
-                                bottomContentPadding = PaddingValues(bottom = settledBottomPadding)
-                            )
-                        }
-                        addTabDetailDestinations(
-                            tabPrefix = VasyanRoutes.TAB_LIBRARY,
-                            navController = navController,
-                            container = container,
-                            reducedMotion = reducedMotion,
-                            bottomPadding = settledBottomPadding
-                        )
+                BackHandler(enabled = !isNowPlayingOpen && (selectedTabIndex != 0 || anyTabCanGoBack)) {
+                    when {
+                        activeCanGoBack -> activeNavController.popBackStack()
+                        selectedTabIndex != 0 -> selectedTabIndex = 0
+                        else -> (context as? Activity)?.moveTaskToBack(true)
                     }
                 }
 
@@ -459,39 +448,23 @@ private fun VasyanAppContent(container: AppContainer) {
                         )
                     }
 
-                    fun navigateToTab(idx: Int, tabRoute: String, rootRoute: String) {
-                        val currentRoute = navController.currentDestination?.route
-                        Log.d("VasyanTabBar", "onSelected idx=$idx prev=$selectedTabIndex currentRoute=$currentRoute")
-                        val wasSelected = selectedTabIndex == idx
-                        selectedTabIndex = idx
-                        if (wasSelected) {
-                            if (currentRoute != rootRoute) {
-                                navController.popBackStack(rootRoute, inclusive = false)
-                            }
-                            return
-                        }
-                        navController.navigate(tabRoute) {
-                            popUpTo(navController.graph.findStartDestination().id) {
-                                saveState = true
-                            }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    }
-
-                    SideEffect {
-                        Log.d("VasyanTabBar", "compose selectedTabIndex=$selectedTabIndex")
-                    }
-
                     // Real iOS 26/27 Liquid Glass Tab Bar with draggable lifting lens
                     GlassTabBar(
                         itemCount = 3,
                         selectedIndex = selectedTabIndex,
                         onSelected = { idx ->
-                            when (idx) {
-                                0 -> navigateToTab(0, VasyanRoutes.TAB_HOME, VasyanRoutes.HOME)
-                                1 -> navigateToTab(1, VasyanRoutes.TAB_LIBRARY, VasyanRoutes.LIBRARY)
-                                else -> navigateToTab(2, VasyanRoutes.TAB_SEARCH, VasyanRoutes.SEARCH)
+                            if (selectedTabIndex == idx) {
+                                val rootRoute = when (idx) {
+                                    0 -> VasyanRoutes.HOME
+                                    1 -> VasyanRoutes.LIBRARY
+                                    else -> VasyanRoutes.SEARCH
+                                }
+                                if (activeNavController.currentDestination?.route != rootRoute) {
+                                    activeNavController.popBackStack(rootRoute, inclusive = false)
+                                }
+                            } else {
+                                mountedTabMask = mountedTabMask or (1 shl idx)
+                                selectedTabIndex = idx
                             }
                         },
                         style = tabBarStyle,
@@ -597,14 +570,12 @@ private fun VasyanAppContent(container: AppContainer) {
                         onToggleShuffle = container.playerController::toggleShuffle,
                         onSeekTo = container.playerController::seekTo,
                         onOpenArtist = { artistId ->
-                            val activePrefix = currentTabPrefix(navController.currentDestination)
                             isNowPlayingOpen = false
-                            navController.navigate(VasyanRoutes.artistDetail(activePrefix, artistId))
+                            activeNavController.navigate(VasyanRoutes.artistDetail(activeTabPrefix, artistId))
                         },
                         onOpenAlbum = { albumId ->
-                            val activePrefix = currentTabPrefix(navController.currentDestination)
                             isNowPlayingOpen = false
-                            navController.navigate(VasyanRoutes.albumDetail(activePrefix, albumId))
+                            activeNavController.navigate(VasyanRoutes.albumDetail(activeTabPrefix, albumId))
                         },
                         onCycleRepeat = container.playerController::cycleRepeatMode,
                         onPlayQueueIndex = container.playerController::playQueueIndex,
@@ -625,9 +596,8 @@ private fun VasyanAppContent(container: AppContainer) {
                     track = selectedTrack,
                     container = container,
                     onOpenArtist = { artistId ->
-                        val activePrefix = currentTabPrefix(navController.currentDestination)
                         isNowPlayingOpen = false
-                        navController.navigate(VasyanRoutes.artistDetail(activePrefix, artistId))
+                        activeNavController.navigate(VasyanRoutes.artistDetail(activeTabPrefix, artistId))
                     },
                     onDismiss = { menuTrack = null }
                 )
@@ -818,20 +788,95 @@ private fun NavGraphBuilder.addTabDetailDestinations(
     }
 }
 
+@Composable
+private fun KeepAliveTabDeck(
+    selectedIndex: Int,
+    mountedMask: Int,
+    modifier: Modifier = Modifier,
+    tabContent: @Composable (Int) -> Unit
+) {
+    Layout(
+        content = {
+            for (tab in 0..2) {
+                if ((mountedMask and (1 shl tab)) != 0 || tab == selectedIndex) {
+                    key(tab) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .layoutId(tab)
+                        ) {
+                            tabContent(tab)
+                        }
+                    }
+                }
+            }
+        },
+        modifier = modifier
+    ) { measurables, constraints ->
+        val activeMeasurable = measurables.firstOrNull { it.layoutId == selectedIndex }
+        val placeable = activeMeasurable?.measure(constraints)
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            placeable?.placeRelative(0, 0)
+        }
+    }
+}
+
+@Composable
+private fun TabNavHost(
+    navController: NavHostController,
+    startDestination: String,
+    reducedMotion: Boolean,
+    builder: NavGraphBuilder.() -> Unit
+) {
+    NavHost(
+        navController = navController,
+        startDestination = startDestination,
+        enterTransition = {
+            if (reducedMotion) {
+                fadeIn(tween(0))
+            } else if (isDetailDestination(targetState.destination)) {
+                slideInHorizontally(VasyanMotion.easeOutTween(VasyanMotion.DURATION_NORMAL)) { it / 8 } +
+                    fadeIn(VasyanMotion.easeOutTween(180))
+            } else {
+                fadeIn(VasyanMotion.easeOutTween(VasyanMotion.DURATION_FAST))
+            }
+        },
+        exitTransition = {
+            if (reducedMotion) {
+                fadeOut(tween(0))
+            } else if (isDetailDestination(targetState.destination)) {
+                slideOutHorizontally(VasyanMotion.easeOutTween(VasyanMotion.DURATION_NORMAL)) { -it / 12 } +
+                    fadeOut(VasyanMotion.easeOutTween(180))
+            } else {
+                fadeOut(VasyanMotion.easeOutTween(VasyanMotion.DURATION_FAST))
+            }
+        },
+        popEnterTransition = {
+            if (reducedMotion) {
+                fadeIn(tween(0))
+            } else if (isDetailDestination(initialState.destination)) {
+                slideInHorizontally(VasyanMotion.easeOutTween(VasyanMotion.DURATION_NORMAL)) { -it / 12 } +
+                    fadeIn(VasyanMotion.easeOutTween(VasyanMotion.DURATION_NORMAL))
+            } else {
+                fadeIn(VasyanMotion.easeOutTween(VasyanMotion.DURATION_FAST))
+            }
+        },
+        popExitTransition = {
+            if (reducedMotion) {
+                fadeOut(tween(0))
+            } else if (isDetailDestination(initialState.destination)) {
+                slideOutHorizontally(VasyanMotion.easeOutTween(200)) { it / 8 } +
+                    fadeOut(VasyanMotion.easeOutTween(160))
+            } else {
+                fadeOut(VasyanMotion.easeOutTween(VasyanMotion.DURATION_FAST))
+            }
+        },
+        modifier = Modifier.fillMaxSize(),
+        builder = builder
+    )
+}
+
 private fun isDetailDestination(dest: NavDestination?): Boolean {
     val route = dest?.route ?: return false
     return route.contains("/playlist/") || route.contains("/artist/")
-}
-
-private fun tabIndex(dest: NavDestination?): Int? = when {
-    dest?.hierarchy?.any { it.route == VasyanRoutes.TAB_HOME } == true -> 0
-    dest?.hierarchy?.any { it.route == VasyanRoutes.TAB_LIBRARY } == true -> 1
-    dest?.hierarchy?.any { it.route == VasyanRoutes.TAB_SEARCH } == true -> 2
-    else -> null
-}
-
-private fun currentTabPrefix(dest: NavDestination?): String = when {
-    dest?.hierarchy?.any { it.route == VasyanRoutes.TAB_SEARCH } == true -> VasyanRoutes.TAB_SEARCH
-    dest?.hierarchy?.any { it.route == VasyanRoutes.TAB_LIBRARY } == true -> VasyanRoutes.TAB_LIBRARY
-    else -> VasyanRoutes.TAB_HOME
 }

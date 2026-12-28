@@ -27,12 +27,6 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
-import dev.chrisbanes.haze.hazeSource
-import app.vasyan.android.ui.components.LocalAppHazeState
 import app.vasyan.android.ui.components.TrackListSkeleton
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -180,8 +174,6 @@ fun SearchScreen(
             }
     }
 
-    val localFallbackHaze = remember { HazeState() }
-    val headerHazeState = LocalAppHazeState.current ?: localFallbackHaze
     val density = LocalDensity.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     var topBarHeightPx by remember { mutableIntStateOf(0) }
@@ -208,7 +200,6 @@ fun SearchScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .hazeSource(state = headerHazeState)
                 .imePadding()
         ) {
             Crossfade(
@@ -473,14 +464,7 @@ fun SearchScreen(
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .onSizeChanged { topBarHeightPx = it.height }
-                .hazeEffect(
-                    state = headerHazeState,
-                    style = HazeStyle(
-                        backgroundColor = Color(0xFF14171F),
-                        tint = HazeTint(Color(0xFF14171F).copy(alpha = 0.28f)),
-                        blurRadius = 24.dp
-                    )
-                )
+                .background(VasyanColors.AmbientBase.copy(alpha = 0.88f))
                 .background(
                     Brush.verticalGradient(
                         0.0f to Color.White.copy(alpha = 0.04f),
