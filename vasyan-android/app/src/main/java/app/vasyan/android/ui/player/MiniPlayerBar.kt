@@ -19,8 +19,9 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
@@ -75,6 +76,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -188,60 +190,108 @@ fun MiniPlayerBar(
     )
 
     val swipeOffsetX = remember { Animatable(0f) }
+    val swipeOffsetY = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val swipeThresholdPx = with(LocalDensity.current) { 52.dp.toPx() }
+    val swipeUpThresholdPx = with(LocalDensity.current) { 42.dp.toPx() }
     val rubberbandDimPx = with(LocalDensity.current) { 140.dp.toPx() }
+    val rubberbandYDimPx = with(LocalDensity.current) { 80.dp.toPx() }
     val currentMainNext by rememberUpdatedState(mainNext)
     val currentMainPrevious by rememberUpdatedState(mainPrevious)
+    val currentOnClick by rememberUpdatedState(onClick)
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
             .graphicsLayer {
-                val offset = swipeOffsetX.value
-                translationX = offset
-                alpha = (1f - (abs(offset) / (swipeThresholdPx * 3.0f))).coerceIn(0.68f, 1f)
+                val offsetX = swipeOffsetX.value
+                val offsetY = swipeOffsetY.value
+                translationX = offsetX
+                translationY = offsetY
+                alpha = (1f - (abs(offsetX) / (swipeThresholdPx * 3.0f))).coerceIn(0.68f, 1f)
             }
             .clip(MiniPlayerShape)
             .pointerInput(Unit) {
-                var rawDrag = 0f
+                var rawDragX = 0f
+                var rawDragY = 0f
+                var lockedAxis = 0 // 0 = undecided, 1 = horizontal, 2 = vertical
                 val velocityTracker = VelocityTracker()
-                detectHorizontalDragGestures(
+                detectDragGestures(
                     onDragStart = {
-                        rawDrag = 0f
+                        rawDragX = 0f
+                        rawDragY = 0f
+                        lockedAxis = 0
                         velocityTracker.resetTracking()
                     },
-                    onHorizontalDrag = { change, dragAmount ->
-                        change.consume()
+                    onDrag = { change: PointerInputChange, dragAmount: Offset ->
                         velocityTracker.addPosition(change.uptimeMillis, change.position)
-                        rawDrag += dragAmount
-                        val rubberbanded = VasyanMotion.rubberband(rawDrag, rubberbandDimPx, 0.65f)
-                        scope.launch { swipeOffsetX.snapTo(rubberbanded) }
+                        rawDragX += dragAmount.x
+                        rawDragY += dragAmount.y
+                        if (lockedAxis == 0) {
+                            if (abs(rawDragX) > viewConfiguration.touchSlop || abs(rawDragY) > viewConfiguration.touchSlop) {
+                                lockedAxis = if (abs(rawDragX) >= abs(rawDragY)) 1 else 2
+                            }
+                        }
+                        when (lockedAxis) {
+                            1 -> {
+                                change.consume()
+                                val rubberbanded = VasyanMotion.rubberband(rawDragX, rubberbandDimPx, 0.65f)
+                                scope.launch { swipeOffsetX.snapTo(rubberbanded) }
+                            }
+                            2 -> {
+                                if (rawDragY < 0f) {
+                                    change.consume()
+                                    val rubberbandedY = VasyanMotion.rubberband(rawDragY, rubberbandYDimPx, 0.45f)
+                                        .coerceAtLeast(-22.dp.toPx())
+                                    scope.launch { swipeOffsetY.snapTo(rubberbandedY) }
+                                } else {
+                                    scope.launch { swipeOffsetY.snapTo(0f) }
+                                }
+                            }
+                        }
                     },
                     onDragEnd = {
-                        val vx = velocityTracker.calculateVelocity().x
-                        val projected = rawDrag + VasyanMotion.projectMomentum(vx, decelerationRate = 0.985f)
-                        when {
-                            projected <= -swipeThresholdPx -> {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                currentMainNext()
+                        val velocity = velocityTracker.calculateVelocity()
+                        if (lockedAxis == 1) {
+                            val projected = rawDragX + VasyanMotion.projectMomentum(velocity.x, decelerationRate = 0.985f)
+                            when {
+                                projected <= -swipeThresholdPx -> {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    currentMainNext()
+                                }
+                                projected >= swipeThresholdPx -> {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    currentMainPrevious()
+                                }
                             }
-                            projected >= swipeThresholdPx -> {
+                        } else if (lockedAxis == 2) {
+                            val projectedY = rawDragY + VasyanMotion.projectMomentum(velocity.y, decelerationRate = 0.985f)
+                            if (rawDragY <= -swipeUpThresholdPx || projectedY <= -swipeUpThresholdPx) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                currentMainPrevious()
+                                currentOnClick()
                             }
                         }
                         scope.launch {
                             if (reducedMotion) {
                                 swipeOffsetX.snapTo(0f)
+                                swipeOffsetY.snapTo(0f)
                             } else {
-                                swipeOffsetX.animateTo(
-                                    targetValue = 0f,
-                                    animationSpec = VasyanMotion.appleMomentumSpring(),
-                                    initialVelocity = vx * 0.45f
-                                )
+                                launch {
+                                    swipeOffsetX.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = VasyanMotion.appleMomentumSpring(),
+                                        initialVelocity = velocity.x * 0.45f
+                                    )
+                                }
+                                launch {
+                                    swipeOffsetY.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = VasyanMotion.appleDefaultSpring(),
+                                        initialVelocity = velocity.y * 0.35f
+                                    )
+                                }
                             }
                         }
                     },
@@ -249,8 +299,10 @@ fun MiniPlayerBar(
                         scope.launch {
                             if (reducedMotion) {
                                 swipeOffsetX.snapTo(0f)
+                                swipeOffsetY.snapTo(0f)
                             } else {
-                                swipeOffsetX.animateTo(0f, VasyanMotion.appleDefaultSpring())
+                                launch { swipeOffsetX.animateTo(0f, VasyanMotion.appleDefaultSpring()) }
+                                launch { swipeOffsetY.animateTo(0f, VasyanMotion.appleDefaultSpring()) }
                             }
                         }
                     }
@@ -261,12 +313,7 @@ fun MiniPlayerBar(
         color = baseGlassColor
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .drawDesktopProgressFill(
-                    progressProvider = { animatedProgressState.value },
-                    fillColor = progressFillColor
-                )
+            modifier = Modifier.fillMaxWidth()
         ) {
             AnimatedVisibility(
                 visible = activeRemote != null,
@@ -328,188 +375,193 @@ fun MiniPlayerBar(
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                VasyanCoverArt(
-                    url = coverUrl,
-                    contentDescription = title,
-                    size = 42.dp,
-                    shape = VasyanShapes.Tile
-                )
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                AnimatedContent(
-                    targetState = Pair(title, artist),
-                    transitionSpec = {
-                        (fadeIn(VasyanMotion.easeOutTween(normalDuration)) +
-                            slideInVertically(VasyanMotion.easeOutTween(normalDuration)) { it / 5 }) togetherWith
-                            (fadeOut(VasyanMotion.easeOutTween(fastDuration)) +
-                                slideOutVertically(VasyanMotion.easeOutTween(fastDuration)) { -it / 5 }) using
-                            SizeTransform(clip = false)
-                    },
-                    modifier = Modifier.weight(1f),
-                    label = "miniPlayerMetadata"
-                ) { (displayTitle, displayArtist) ->
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = displayTitle,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = VasyanColors.TextPrimary,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = if (reducedMotion) TextOverflow.Ellipsis else TextOverflow.Clip,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .playerMarquee(reducedMotion = reducedMotion, velocity = 34.dp, spacing = 32.dp)
-                        )
-                        Text(
-                            text = displayArtist,
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                            color = Color.White.copy(alpha = 0.58f),
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = if (reducedMotion) TextOverflow.Ellipsis else TextOverflow.Clip,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .playerMarquee(reducedMotion = reducedMotion, velocity = 30.dp, spacing = 32.dp)
-                        )
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = !showRemoteAsMain,
-                    enter = fadeIn(VasyanMotion.easeOutTween(fastDuration)),
-                    exit = fadeOut(VasyanMotion.easeOutTween(fastDuration))
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val heartScale = remember(localTrack?.id) { Animatable(1f) }
-                    var previousLiked by remember(localTrack?.id) { mutableStateOf(isLiked) }
-                    val heartTint by animateColorAsState(
-                        targetValue = if (isLiked) VasyanColors.TextPrimary else Color.White.copy(alpha = 0.52f),
-                        animationSpec = VasyanMotion.easeOutTween(fastDuration),
-                        label = "miniPlayerHeartTint"
+                    VasyanCoverArt(
+                        url = coverUrl,
+                        contentDescription = title,
+                        size = 40.dp,
+                        shape = RoundedCornerShape(8.dp)
                     )
-                    val likeInteraction = remember { MutableInteractionSource() }
-                    LaunchedEffect(localTrack?.id, isLiked, reducedMotion) {
-                        if (isLiked && !previousLiked && !reducedMotion) {
-                            heartScale.animateTo(1.22f, tween(90, easing = VasyanMotion.EaseOut))
-                            heartScale.animateTo(1f, VasyanMotion.bounceSpring())
-                        } else if (!isLiked || reducedMotion) {
-                            heartScale.snapTo(1f)
+
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    AnimatedContent(
+                        targetState = Pair(title, artist),
+                        transitionSpec = {
+                            (fadeIn(VasyanMotion.easeOutTween(normalDuration)) +
+                                slideInVertically(VasyanMotion.easeOutTween(normalDuration)) { it / 5 }) togetherWith
+                                (fadeOut(VasyanMotion.easeOutTween(fastDuration)) +
+                                    slideOutVertically(VasyanMotion.easeOutTween(fastDuration)) { -it / 5 }) using
+                                SizeTransform(clip = false)
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = "miniPlayerMetadata"
+                    ) { (displayTitle, displayArtist) ->
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = displayTitle,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = VasyanColors.TextPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = if (reducedMotion) TextOverflow.Ellipsis else TextOverflow.Clip,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .playerMarquee(reducedMotion = reducedMotion, velocity = 34.dp, spacing = 32.dp)
+                            )
+                            Text(
+                                text = displayArtist,
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                color = Color.White.copy(alpha = 0.58f),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = if (reducedMotion) TextOverflow.Ellipsis else TextOverflow.Clip,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .playerMarquee(reducedMotion = reducedMotion, velocity = 30.dp, spacing = 32.dp)
+                            )
                         }
-                        previousLiked = isLiked
+                    }
+
+                    AnimatedVisibility(
+                        visible = !showRemoteAsMain,
+                        enter = fadeIn(VasyanMotion.easeOutTween(fastDuration)),
+                        exit = fadeOut(VasyanMotion.easeOutTween(fastDuration))
+                    ) {
+                        val heartScale = remember(localTrack?.id) { Animatable(1f) }
+                        var previousLiked by remember(localTrack?.id) { mutableStateOf(isLiked) }
+                        val heartTint by animateColorAsState(
+                            targetValue = if (isLiked) VasyanColors.TextPrimary else Color.White.copy(alpha = 0.52f),
+                            animationSpec = VasyanMotion.easeOutTween(fastDuration),
+                            label = "miniPlayerHeartTint"
+                        )
+                        val likeInteraction = remember { MutableInteractionSource() }
+                        LaunchedEffect(localTrack?.id, isLiked, reducedMotion) {
+                            if (isLiked && !previousLiked && !reducedMotion) {
+                                heartScale.animateTo(1.22f, tween(90, easing = VasyanMotion.EaseOut))
+                                heartScale.animateTo(1f, VasyanMotion.bounceSpring())
+                            } else if (!isLiked || reducedMotion) {
+                                heartScale.snapTo(1f)
+                            }
+                            previousLiked = isLiked
+                        }
+                        IconButton(
+                            onClick = onToggleLike,
+                            interactionSource = likeInteraction,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .pressScale(likeInteraction, targetScale = 0.92f)
+                        ) {
+                            Icon(
+                                painter = painterResource(
+                                    if (isLiked) R.drawable.ic_mgc_heart_fill else R.drawable.ic_mgc_heart_line
+                                ),
+                                contentDescription = stringResource(if (isLiked) R.string.cd_unlike else R.string.cd_like),
+                                tint = heartTint,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .graphicsLayer {
+                                        scaleX = heartScale.value
+                                        scaleY = heartScale.value
+                                    }
+                            )
+                        }
+                    }
+
+                    val playInteraction = remember { MutableInteractionSource() }
+                    val playStateKey = when {
+                        isBuffering -> 0
+                        isPlaying -> 1
+                        else -> 2
                     }
                     IconButton(
-                        onClick = onToggleLike,
-                        interactionSource = likeInteraction,
+                        onClick = mainTogglePlayPause,
+                        interactionSource = playInteraction,
                         modifier = Modifier
                             .size(36.dp)
-                            .pressScale(likeInteraction, targetScale = 0.92f)
+                            .pressScale(playInteraction, targetScale = 0.92f)
+                    ) {
+                        AnimatedContent(
+                            targetState = playStateKey,
+                            transitionSpec = {
+                                (fadeIn(VasyanMotion.easeOutTween(fastDuration)) +
+                                    scaleIn(VasyanMotion.easeOutTween(fastDuration), initialScale = 0.86f)) togetherWith
+                                    (fadeOut(VasyanMotion.easeOutTween(fastDuration)) +
+                                        scaleOut(VasyanMotion.easeOutTween(fastDuration), targetScale = 0.86f))
+                            },
+                            label = "miniPlayerPlayPauseIcon"
+                        ) { stateKey ->
+                            when (stateKey) {
+                                0 -> CircularProgressIndicator(
+                                    modifier = Modifier.size(17.dp),
+                                    strokeWidth = 2.dp,
+                                    color = VasyanColors.TextPrimary
+                                )
+                                1 -> Icon(
+                                    painter = painterResource(R.drawable.ic_solar_pause),
+                                    contentDescription = stringResource(R.string.cd_pause),
+                                    tint = VasyanColors.TextPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                else -> Icon(
+                                    painter = painterResource(R.drawable.ic_solar_play),
+                                    contentDescription = stringResource(R.string.cd_play),
+                                    tint = VasyanColors.TextPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    val nextInteraction = remember { MutableInteractionSource() }
+                    IconButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            mainNext()
+                        },
+                        interactionSource = nextInteraction,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .pressScale(nextInteraction, targetScale = 0.92f)
                     ) {
                         Icon(
-                            painter = painterResource(
-                                if (isLiked) R.drawable.ic_mgc_heart_fill else R.drawable.ic_mgc_heart_line
-                            ),
-                            contentDescription = stringResource(if (isLiked) R.string.cd_unlike else R.string.cd_like),
-                            tint = heartTint,
-                            modifier = Modifier
-                                .size(19.dp)
-                                .graphicsLayer {
-                                    scaleX = heartScale.value
-                                    scaleY = heartScale.value
-                                }
+                            painter = painterResource(R.drawable.ic_solar_skip_next),
+                            contentDescription = "Следующий трек",
+                            tint = VasyanColors.TextPrimary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
 
-                val playInteraction = remember { MutableInteractionSource() }
-                val playStateKey = when {
-                    isBuffering -> 0
-                    isPlaying -> 1
-                    else -> 2
-                }
-                IconButton(
-                    onClick = mainTogglePlayPause,
-                    interactionSource = playInteraction,
+                // iOS 1.0.0 DockProgress capsule pinned cleanly at the bottom
+                Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .pressScale(playInteraction, targetScale = 0.92f)
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(start = 60.dp, end = 12.dp, bottom = 5.dp)
+                        .height(2.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f))
                 ) {
-                    AnimatedContent(
-                        targetState = playStateKey,
-                        transitionSpec = {
-                            (fadeIn(VasyanMotion.easeOutTween(fastDuration)) +
-                                scaleIn(VasyanMotion.easeOutTween(fastDuration), initialScale = 0.86f)) togetherWith
-                                (fadeOut(VasyanMotion.easeOutTween(fastDuration)) +
-                                    scaleOut(VasyanMotion.easeOutTween(fastDuration), targetScale = 0.86f))
-                        },
-                        label = "miniPlayerPlayPauseIcon"
-                    ) { stateKey ->
-                        when (stateKey) {
-                            0 -> CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = VasyanColors.TextPrimary
-                            )
-                            1 -> Icon(
-                                painter = painterResource(R.drawable.ic_solar_pause),
-                                contentDescription = stringResource(R.string.cd_pause),
-                                tint = VasyanColors.TextPrimary,
-                                modifier = Modifier.size(21.dp)
-                            )
-                            else -> Icon(
-                                painter = painterResource(R.drawable.ic_solar_play),
-                                contentDescription = stringResource(R.string.cd_play),
-                                tint = VasyanColors.TextPrimary,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(animatedProgressState.value.coerceIn(0f, 1f))
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.86f))
+                    )
                 }
             }
         }
     }
 }
 
-private fun Modifier.drawDesktopProgressFill(
-    progressProvider: () -> Float,
-    fillColor: Color
-): Modifier = drawBehind {
-    val progress = progressProvider()
-    if (progress > 0f) {
-        val fillWidth = (size.width * progress).coerceIn(0f, size.width)
-        val featherWidth = 10.dp.toPx()
-        val solidEnd = (fillWidth - featherWidth).coerceAtLeast(0f)
-
-        if (solidEnd > 0f) {
-            drawRect(
-                color = fillColor,
-                size = Size(width = solidEnd, height = size.height)
-            )
-        }
-
-        val edgeStart = solidEnd
-        val edgeEnd = (fillWidth + featherWidth * 0.4f).coerceAtMost(size.width)
-        if (edgeEnd > edgeStart) {
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        fillColor,
-                        Color.Transparent
-                    ),
-                    startX = edgeStart,
-                    endX = edgeEnd
-                ),
-                topLeft = Offset(edgeStart, 0f),
-                size = Size(width = edgeEnd - edgeStart, height = size.height)
-            )
-        }
-    }
-}

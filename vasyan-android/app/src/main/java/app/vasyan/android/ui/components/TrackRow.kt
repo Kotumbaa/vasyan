@@ -137,7 +137,7 @@ fun TrackRow(
                     Icon(
                         imageVector = Icons.Rounded.GraphicEq,
                         contentDescription = null,
-                        tint = VasyanColors.TextPrimary,
+                        tint = VasyanColors.MintAccent,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -153,8 +153,8 @@ fun TrackRow(
                     fontWeight = if (isPlayingCurrent) FontWeight.SemiBold else FontWeight.Medium
                 ),
                 color = VasyanColors.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                maxLines = 2,
+                softWrap = true
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,

@@ -24,6 +24,7 @@ object VasyanColors {
     val AccentRed = Color(0xF2FFFFFF)       // monochrome liked/active accent (no loud red)
     val AccentSecondary = Color(0xFFD0D5DD)
     val AccentWarning = Color(0xFFE5C07B)
+    val MintAccent = Color(0xFF8CF0EB)      // iOS 1.0.0 mint audio accent
 
     val BtnPrimaryBg = Color(0xFFFFFFFF)
     val BtnPrimaryText = Color(0xFF0D0F14)

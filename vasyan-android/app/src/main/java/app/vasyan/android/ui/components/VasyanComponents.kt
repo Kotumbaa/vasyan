@@ -1,6 +1,7 @@
 package app.vasyan.android.ui.components
 
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -9,6 +10,8 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
@@ -42,8 +46,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -69,10 +76,13 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
 import app.vasyan.android.R
+import app.vasyan.android.core.model.AuthUser
 import app.vasyan.android.ui.theme.VasyanColors
 import app.vasyan.android.ui.theme.VasyanShapes
 import kotlin.math.max
@@ -84,11 +94,14 @@ fun AtmosphericBackdrop(
     modifier: Modifier = Modifier,
     tintColor: Color = VasyanColors.AmbientBlue,
     coverUrl: String? = null,
+    opaqueBackground: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val coverAmbient = rememberCoverAmbient(coverUrl)
+    val coverAmbient = if (opaqueBackground) null else rememberCoverAmbient(coverUrl)
     var retainedAmbient by remember { mutableStateOf<CoverAmbientResult?>(null) }
-    if (coverAmbient != null) {
+    if (opaqueBackground) {
+        retainedAmbient = null
+    } else if (coverAmbient != null) {
         retainedAmbient = coverAmbient
     } else if (coverUrl.isNullOrBlank()) {
         retainedAmbient = null
@@ -108,6 +121,11 @@ fun AtmosphericBackdrop(
             .fillMaxSize()
             .background(fullScreenBase)
     ) {
+        if (opaqueBackground) {
+            Box(modifier = Modifier.fillMaxSize(), content = content)
+            return@Box
+        }
+
         val blurredBitmap = effectiveAmbient?.blurredBitmap
         Crossfade(
             targetState = blurredBitmap,
@@ -122,7 +140,7 @@ fun AtmosphericBackdrop(
                     filterQuality = FilterQuality.High,
                     modifier = Modifier
                         .fillMaxSize()
-                        .alpha(0.22f)
+                        .alpha(0.26f)
                 )
             }
         }
@@ -435,6 +453,170 @@ private fun CoverPlaceholder() {
             tint = VasyanColors.TextTertiary,
             modifier = Modifier.size(20.dp)
         )
+    }
+}
+
+@Composable
+fun VasyanWordmark(
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Image(
+            painter = painterResource(R.drawable.vasyan_mark),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(10.dp))
+        )
+        Text(
+            text = "vasyan",
+            style = MaterialTheme.typography.headlineMedium.copy(
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-1.1).sp
+            ),
+            color = VasyanColors.TextPrimary
+        )
+    }
+}
+
+@Composable
+fun ProfileBadge(
+    user: AuthUser?,
+    modifier: Modifier = Modifier,
+    size: Dp = 30.dp
+) {
+    if (user != null) {
+        val name = user.displayName?.takeIf { it.isNotBlank() }
+            ?: user.username?.takeIf { it.isNotBlank() }
+            ?: "V"
+        val initials = name
+            .split(Regex("\\s+"))
+            .filter { it.isNotEmpty() }
+            .take(2)
+            .mapNotNull { it.firstOrNull() }
+            .joinToString("")
+            .ifEmpty { "V" }
+            .uppercase()
+
+        Box(
+            modifier = modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(Color(0xFFE3E3E3)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = initials,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.sp
+                ),
+                color = VasyanColors.AmbientBase,
+                maxLines = 1
+            )
+        }
+    } else {
+        Box(
+            modifier = modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Person,
+                contentDescription = null,
+                tint = VasyanColors.TextPrimary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun VasyanTopActionsCapsule(
+    user: AuthUser?,
+    connectedDeviceName: String?,
+    onDevicesClick: () -> Unit,
+    onProfileClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val reducedMotion = rememberReducedMotion()
+    val fastDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_FAST
+    val isConnected = !connectedDeviceName.isNullOrBlank()
+    val deviceTint by animateColorAsState(
+        targetValue = if (isConnected) VasyanColors.MintAccent else VasyanColors.TextPrimary.copy(alpha = 0.88f),
+        animationSpec = VasyanMotion.easeOutTween(fastDuration),
+        label = "topActionsDeviceTint"
+    )
+    val devicesInteraction = remember { MutableInteractionSource() }
+    val profileInteraction = remember { MutableInteractionSource() }
+
+    Surface(
+        modifier = modifier,
+        shape = VasyanShapes.Pill,
+        color = VasyanColors.HeroGlass
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Surface(
+                onClick = onDevicesClick,
+                interactionSource = devicesInteraction,
+                shape = CircleShape,
+                color = Color.Transparent,
+                modifier = Modifier
+                    .size(40.dp)
+                    .pressScale(devicesInteraction, targetScale = 0.92f)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isConnected) Icons.Rounded.GraphicEq else Icons.Rounded.Devices,
+                        contentDescription = if (isConnected) "Устройства, подключено: $connectedDeviceName" else "Устройства",
+                        tint = deviceTint,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = isConnected,
+                        enter = fadeIn(VasyanMotion.easeOutTween(fastDuration)),
+                        exit = fadeOut(VasyanMotion.easeOutTween(fastDuration)),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(4.dp)
+                                .clip(CircleShape)
+                                .background(VasyanColors.MintAccent)
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                onClick = onProfileClick,
+                interactionSource = profileInteraction,
+                shape = CircleShape,
+                color = Color.Transparent,
+                modifier = Modifier
+                    .size(40.dp)
+                    .pressScale(profileInteraction, targetScale = 0.92f)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    ProfileBadge(user = user, size = 30.dp)
+                }
+            }
+        }
     }
 }
 

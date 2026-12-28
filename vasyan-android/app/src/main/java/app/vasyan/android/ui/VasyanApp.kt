@@ -456,6 +456,9 @@ private fun VasyanAppContent(container: AppContainer) {
                                 onOpenDailyMix = { mix ->
                                     navController.navigate(VasyanRoutes.dailyMixDetail(VasyanRoutes.TAB_HOME, mix.id))
                                 },
+                                onOpenLikedTracks = {
+                                    navController.navigate(VasyanRoutes.playlistDetail(VasyanRoutes.TAB_HOME, LIKED_PLAYLIST_ID))
+                                },
                                 bottomContentPadding = PaddingValues(bottom = settledBottomPadding)
                             )
                         }

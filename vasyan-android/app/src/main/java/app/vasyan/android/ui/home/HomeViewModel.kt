@@ -4,12 +4,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import app.vasyan.android.AppContainer
+import app.vasyan.android.core.model.AuthSession
 import app.vasyan.android.core.model.DailyMixItem
 import app.vasyan.android.core.model.Track
 import app.vasyan.android.core.model.WaveVibe
 import app.vasyan.android.playback.PlaybackPreferences
 import app.vasyan.android.playback.PlaybackUiState
 import app.vasyan.android.playback.PreferredPlatform
+import app.vasyan.android.playback.RemotePlaybackState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -24,6 +26,7 @@ data class HomeUiState(
     val dailyMixes: List<DailyMixItem> = emptyList(),
     val popularTracks: List<Track> = emptyList(),
     val recentTracks: List<Track> = emptyList(),
+    val likedTracks: List<Track> = emptyList(),
     val mostPlayedTracks: List<Track> = emptyList(),
     val isLoading: Boolean = true,
     val errorMessage: String? = null
@@ -32,6 +35,7 @@ data class HomeUiState(
         get() = dailyMixes.isEmpty() &&
             popularTracks.isEmpty() &&
             recentTracks.isEmpty() &&
+            likedTracks.isEmpty() &&
             mostPlayedTracks.isEmpty()
 }
 
@@ -46,6 +50,13 @@ class HomeViewModel(
     val playbackState: StateFlow<PlaybackUiState> = container.playerController.state
     val downloadedTracks: StateFlow<List<Track>> = container.downloadManager.downloadedTracks
     val playbackPreferences: StateFlow<PlaybackPreferences> = container.playbackPreferencesStore.preferences
+    val session: StateFlow<AuthSession?> = container.sessionStorage.sessionFlow
+    val remoteState: StateFlow<RemotePlaybackState?> = container.lanConnectManager.remoteState
+    val isLocalSlave: StateFlow<Boolean> = container.lanConnectManager.isLocalSlave
+
+    fun handoffToPhone() {
+        container.lanConnectManager.handoffToPhone()
+    }
 
     fun setHasPlatformPriority(enabled: Boolean) {
         container.playbackPreferencesStore.setHasPlatformPriority(enabled)
@@ -81,6 +92,9 @@ class HomeViewModel(
                 val historyDeferred = async {
                     runCatching { container.apiClient.getHistory(limit = 20) }
                 }
+                val likedDeferred = async {
+                    runCatching { container.apiClient.listLikedTracks(limit = 20) }
+                }
                 val popularAllDeferred = async {
                     runCatching { container.apiClient.getPopularTracks(window = "all", limit = 20) }
                 }
@@ -89,6 +103,7 @@ class HomeViewModel(
                     mixes = mixesDeferred.await(),
                     popular7d = popular7dDeferred.await(),
                     history = historyDeferred.await(),
+                    liked = likedDeferred.await(),
                     popularAll = popularAllDeferred.await()
                 )
             }
@@ -110,6 +125,9 @@ class HomeViewModel(
                 .orEmpty()
                 .map { it.track }
                 .distinctBy { it.id }
+            val likedTracks = result.liked.getOrNull()?.items
+                .orEmpty()
+                .map { it.track }
             val mostPlayedTracks = result.popularAll.getOrNull()?.items
                 .orEmpty()
                 .map { item ->
@@ -123,20 +141,24 @@ class HomeViewModel(
             val allTracks = buildList {
                 addAll(popularTracks)
                 addAll(recentTracks)
+                addAll(likedTracks)
                 addAll(mostPlayedTracks)
                 mixes.forEach { addAll(it.tracks) }
             }
             if (allTracks.isNotEmpty()) {
                 container.seedLikedTrackIds(allTracks, replace = false)
             }
+            likedTracks.forEach { container.markTrackLiked(it.id, true) }
 
             val allFailed = result.mixes.isFailure &&
                 result.popular7d.isFailure &&
                 result.history.isFailure &&
+                result.liked.isFailure &&
                 result.popularAll.isFailure
 
             val firstError = result.popular7d.exceptionOrNull()
                 ?: result.history.exceptionOrNull()
+                ?: result.liked.exceptionOrNull()
                 ?: result.mixes.exceptionOrNull()
                 ?: result.popularAll.exceptionOrNull()
 
@@ -145,6 +167,7 @@ class HomeViewModel(
                     dailyMixes = mixes,
                     popularTracks = popularTracks,
                     recentTracks = recentTracks,
+                    likedTracks = likedTracks,
                     mostPlayedTracks = mostPlayedTracks,
                     isLoading = false,
                     errorMessage = if (allFailed) {
@@ -166,6 +189,13 @@ class HomeViewModel(
 
     fun playRecentTrackAt(index: Int) {
         val tracks = _state.value.recentTracks
+        if (index in tracks.indices) {
+            container.playerController.playQueue(tracks, startIndex = index, shuffle = false)
+        }
+    }
+
+    fun playLikedTrackAt(index: Int) {
+        val tracks = _state.value.likedTracks
         if (index in tracks.indices) {
             container.playerController.playQueue(tracks, startIndex = index, shuffle = false)
         }
@@ -205,6 +235,7 @@ class HomeViewModel(
         val mixes: Result<app.vasyan.android.core.model.DailyMixesResponse>,
         val popular7d: Result<app.vasyan.android.core.model.PopularTracksResponse>,
         val history: Result<app.vasyan.android.core.model.PlaybackHistoryResponse>,
+        val liked: Result<app.vasyan.android.core.model.LikedTracksPage>,
         val popularAll: Result<app.vasyan.android.core.model.PopularTracksResponse>
     )
 
