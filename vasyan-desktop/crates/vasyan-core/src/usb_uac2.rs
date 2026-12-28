@@ -993,8 +993,14 @@ mod android_driver {
 
     static DOWNLOAD_SEQ: AtomicU64 = AtomicU64::new(1);
 
+    struct HotSwapTrack {
+        reader: SymphoniaPcmReader,
+        start_ms: u64,
+    }
+
     struct StreamControl {
         stop: AtomicBool,
+        alive: AtomicBool,
         paused: AtomicBool,
         ended: AtomicBool,
         in_preroll: AtomicBool,
@@ -1002,12 +1008,14 @@ mod android_driver {
         seek_request_ms: AtomicU64, // u64::MAX = no pending seek
         sw_gain_bits: AtomicU32,    // f32 bits
         hw_vol_bits: AtomicU32,     // f32 bits
+        pending_swap: Mutex<Option<HotSwapTrack>>,
     }
 
     impl StreamControl {
         fn new(start_ms: u64, sw_gain: f32, hw_vol: f32, in_preroll: bool) -> Self {
             Self {
                 stop: AtomicBool::new(false),
+                alive: AtomicBool::new(true),
                 paused: AtomicBool::new(false),
                 ended: AtomicBool::new(false),
                 in_preroll: AtomicBool::new(in_preroll),
@@ -1015,6 +1023,7 @@ mod android_driver {
                 seek_request_ms: AtomicU64::new(u64::MAX),
                 sw_gain_bits: AtomicU32::new(sw_gain.to_bits()),
                 hw_vol_bits: AtomicU32::new(hw_vol.to_bits()),
+                pending_swap: Mutex::new(None),
             }
         }
     }
@@ -1036,6 +1045,7 @@ mod android_driver {
         sample_rate: u32,
         bit_depth: u8,
         subslot_size: u8,
+        alt_setting: u8,
         error: Arc<Mutex<Option<String>>>,
     }
 
@@ -1266,19 +1276,126 @@ mod android_driver {
             start_ms: u64,
             volume: f32,
         ) -> Result<UsbUac2Status, String> {
-            self.stop_internal(false);
-            self.play_file_stopped(file_path, start_ms, volume)
-        }
-
-        fn play_file_stopped(
-            &self,
-            file_path: &str,
-            start_ms: u64,
-            volume: f32,
-        ) -> Result<UsbUac2Status, String> {
             let clean_path = file_path.strip_prefix("file://").unwrap_or(file_path);
             let path = Path::new(clean_path);
             let reader = SymphoniaPcmReader::open(path, start_ms)?;
+            match self.try_hot_swap_reader(reader, start_ms, volume) {
+                Ok(status) => Ok(status),
+                Err(reader) => {
+                    self.stop_internal(false);
+                    self.play_file_stopped_with_reader(reader, clean_path, start_ms, volume)
+                }
+            }
+        }
+
+        fn try_hot_swap_reader(
+            &self,
+            reader: SymphoniaPcmReader,
+            start_ms: u64,
+            volume: f32,
+        ) -> Result<UsbUac2Status, SymphoniaPcmReader> {
+            let Ok(mut guard) = self.inner.lock() else {
+                return Err(reader);
+            };
+            // When diagnostic WAV tap is enabled, use full stop/start so each track finalizes cleanly.
+            if guard.capture_wav_path.is_some() {
+                return Err(reader);
+            }
+            let vol = volume.clamp(0.0, 1.0);
+            let (fd, control_iface, hw_vol_cfg, same_format) = {
+                let (Some(ref dev), Some(ref session)) = (&guard.device, &guard.session) else {
+                    return Err(reader);
+                };
+                if !session.control.alive.load(Ordering::Acquire)
+                    || session.control.stop.load(Ordering::Acquire)
+                    || session.control.ended.load(Ordering::Acquire)
+                {
+                    return Err(reader);
+                }
+                let no_err = session.error.lock().ok().is_some_and(|e| e.is_none());
+                if !no_err {
+                    return Err(reader);
+                }
+                let Some(alt) = pick_alt_setting(&dev.topology.alt_settings, reader.bits_per_sample) else {
+                    return Err(reader);
+                };
+                let active_rate = pick_sample_rate(&dev.supported_rates, reader.sample_rate);
+                let ok = active_rate == reader.sample_rate
+                    && reader.sample_rate == session.sample_rate
+                    && alt.alt_setting == session.alt_setting;
+                let hw_cfg = dev.topology.feature_unit.clone().zip(dev.volume_range);
+                (dev.fd, dev.topology.control_iface, hw_cfg, ok)
+            };
+            if !same_format {
+                return Err(reader);
+            }
+
+            let has_hw_vol = hw_vol_cfg.is_some();
+            guard.volume = vol;
+            let status = {
+                let Some(ref mut session) = guard.session else {
+                    return Err(reader);
+                };
+                let duration_ms = reader.duration_ms;
+                let bit_depth = reader.bits_per_sample;
+                let subslot_size = session.subslot_size;
+                let sample_rate = session.sample_rate;
+                let alt_setting = session.alt_setting;
+
+                session.duration_ms = duration_ms;
+                session.bit_depth = bit_depth;
+                session.control.position_ms.store(start_ms, Ordering::Release);
+                session.control.seek_request_ms.store(u64::MAX, Ordering::Release);
+                session.control.hw_vol_bits.store(vol.to_bits(), Ordering::Release);
+                let sw_gain = if has_hw_vol { 1.0 } else { vol };
+                session.control.sw_gain_bits.store(sw_gain.to_bits(), Ordering::Release);
+                let was_paused = session.control.paused.swap(false, Ordering::AcqRel);
+                if was_paused && !session.control.in_preroll.load(Ordering::Acquire) {
+                    if let Some((ref fu, range)) = hw_vol_cfg {
+                        apply_hardware_volume(fd, control_iface, fu, range, vol);
+                    }
+                }
+                match session.control.pending_swap.lock() {
+                    Ok(mut slot) => {
+                        *slot = Some(HotSwapTrack { reader, start_ms });
+                    }
+                    Err(mut poisoned) => {
+                        **poisoned.get_mut() = Some(HotSwapTrack { reader, start_ms });
+                    }
+                }
+
+                logger::log(
+                    "uac2",
+                    format!(
+                        "Hot-swapped UAC2 stream: {sample_rate}Hz / {bit_depth}bit (alt={alt_setting}, no SET_INTERFACE)"
+                    ),
+                );
+
+                UsbUac2Status {
+                    is_open: true,
+                    is_playing: true,
+                    is_paused: false,
+                    is_ended: false,
+                    position_ms: start_ms,
+                    duration_ms,
+                    sample_rate,
+                    bit_depth,
+                    subslot_size,
+                    has_hardware_volume: has_hw_vol,
+                    volume: vol,
+                    error: None,
+                }
+            };
+            Ok(status)
+        }
+
+        fn play_file_stopped_with_reader(
+            &self,
+            reader: SymphoniaPcmReader,
+            clean_path: &str,
+            start_ms: u64,
+            volume: f32,
+        ) -> Result<UsbUac2Status, String> {
 
             let mut guard = self.inner.lock().map_err(|_| "Lock error".to_string())?;
             let vol = volume.clamp(0.0, 1.0);
@@ -1342,6 +1459,7 @@ mod android_driver {
             let duration_ms = reader.duration_ms;
             let bit_depth = reader.bits_per_sample;
             let subslot_size = alt.subslot_size;
+            let alt_setting = alt.alt_setting;
             let tap = match guard.capture_wav_path.clone() {
                 Some(tap_path) => {
                     match WavTapHandle::start(
@@ -1400,6 +1518,7 @@ mod android_driver {
                 sample_rate: active_rate,
                 bit_depth,
                 subslot_size,
+                alt_setting,
                 error: err_slot,
             });
 
@@ -1449,9 +1568,7 @@ mod android_driver {
                 return Err(err);
             }
 
-            // Mute and stop previous reader before swapping uac2_active.audio.
-            self.stop_internal(false);
-
+            // POSIX rename atomically swaps the directory entry while any open File inode stays valid.
             let play_path = match std::fs::rename(&staging_path, &active_path) {
                 Ok(()) => active_path,
                 Err(_) => staging_path,
@@ -1470,7 +1587,19 @@ mod android_driver {
                 }
             }
 
-            self.play_file_stopped(&play_path.to_string_lossy(), start_ms, volume)
+            let reader = SymphoniaPcmReader::open(&play_path, start_ms)?;
+            match self.try_hot_swap_reader(reader, start_ms, volume) {
+                Ok(status) => Ok(status),
+                Err(reader) => {
+                    self.stop_internal(false);
+                    self.play_file_stopped_with_reader(
+                        reader,
+                        &play_path.to_string_lossy(),
+                        start_ms,
+                        volume,
+                    )
+                }
+            }
         }
 
         pub fn set_capture_wav_path(&self, path: Option<PathBuf>) {
@@ -1702,6 +1831,8 @@ mod android_driver {
         let mut preroll_reaped_frames: u64 = 0;
         let mut urb_preroll_frames: [u64; NUM_OUT_URBS] = [0; NUM_OUT_URBS];
         let mut unmuted: bool = hw_unmute_info.is_none();
+        let mut last_out_l: i32 = 0;
+        let mut last_out_r: i32 = 0;
 
         let fill_and_submit_out = |urb: &mut IsoUrb,
                                    idx: usize,
@@ -1712,13 +1843,16 @@ mod android_driver {
                                    packed_bytes: &mut Vec<u8>,
                                    total_frames: &mut u64,
                                    preroll_sent: &mut u64,
-                                   urb_preroll: &mut [u64; NUM_OUT_URBS]|
-         -> Result<bool, c_int> {
+                                   urb_preroll: &mut [u64; NUM_OUT_URBS],
+                                   last_l: &mut i32,
+                                   last_r: &mut i32|
+         -> Result<(bool, bool), c_int> {
             let paused = ctrl.paused.load(Ordering::Acquire);
             let sw_gain = f32::from_bits(ctrl.sw_gain_bits.load(Ordering::Acquire));
             packed_bytes.clear();
             let mut offset = 0usize;
             let mut saw_eof = false;
+            let mut did_swap = false;
             let mut total_urb_frames = 0usize;
             let mut pkt_lengths = [0u32; 16];
 
@@ -1733,14 +1867,46 @@ mod android_driver {
                 total_urb_frames += clamped_frames;
             }
 
-            let valid_audio_bytes = if *preroll_sent < preroll_frames {
+            let pending_track = ctrl.pending_swap.try_lock().ok().and_then(|mut s| s.take());
+            let valid_audio_bytes = if let Some(swap) = pending_track {
+                // Swap reader inside the live isochronous loop; ramp outgoing tail to 0 over ~1ms.
+                *reader = swap.reader;
+                *total_frames = swap.start_ms.saturating_mul(sample_rate as u64) / 1000;
+                ctrl.ended.store(false, Ordering::Release);
+                did_swap = true;
+                urb_preroll[idx] = 0;
+
+                pcm_i32.clear();
+                pcm_i32.reserve(total_urb_frames * 2);
+                let ramp_frames = (total_urb_frames / 2).max(1);
+                let start_l = *last_l as f64;
+                let start_r = *last_r as f64;
+                for f in 0..total_urb_frames {
+                    if f < ramp_frames {
+                        let k = 1.0 - ((f + 1) as f64 / ramp_frames as f64);
+                        pcm_i32.push((start_l * k).round() as i32);
+                        pcm_i32.push((start_r * k).round() as i32);
+                    } else {
+                        pcm_i32.push(0);
+                        pcm_i32.push(0);
+                    }
+                }
+                *last_l = 0;
+                *last_r = 0;
+                pack_pcm_i32_to_usb(pcm_i32, alt.subslot_size, sw_gain, packed_bytes);
+                0usize
+            } else if *preroll_sent < preroll_frames {
                 packed_bytes.resize(total_urb_frames * frame_bytes, 0);
                 urb_preroll[idx] = total_urb_frames as u64;
                 *preroll_sent = preroll_sent.saturating_add(total_urb_frames as u64);
+                *last_l = 0;
+                *last_r = 0;
                 0usize
             } else if paused || reader.eof {
                 urb_preroll[idx] = 0;
                 packed_bytes.resize(total_urb_frames * frame_bytes, 0);
+                *last_l = 0;
+                *last_r = 0;
                 if reader.eof && !paused {
                     saw_eof = true;
                 }
@@ -1748,6 +1914,10 @@ mod android_driver {
             } else {
                 urb_preroll[idx] = 0;
                 let got = reader.read_stereo_i32(total_urb_frames, pcm_i32);
+                if pcm_i32.len() >= 2 {
+                    *last_l = pcm_i32[pcm_i32.len() - 2];
+                    *last_r = pcm_i32[pcm_i32.len() - 1];
+                }
                 pack_pcm_i32_to_usb(pcm_i32, alt.subslot_size, sw_gain, packed_bytes);
                 *total_frames += got as u64;
                 if reader.eof && reader.pending.is_empty() {
@@ -1796,7 +1966,7 @@ mod android_driver {
                         t.try_push(&urb.buf[..tap_len]);
                     }
                 }
-                Ok(saw_eof)
+                Ok((saw_eof, did_swap))
             }
         };
 
@@ -1848,6 +2018,8 @@ mod android_driver {
                 &mut total_frames_played,
                 &mut preroll_sent_frames,
                 &mut urb_preroll_frames,
+                &mut last_out_l,
+                &mut last_out_r,
             ) {
                 loop_error = Some(format!("USB SUBMITURB OUT failed (errno={errno})"));
                 break;
@@ -1986,9 +2158,16 @@ mod android_driver {
                         &mut total_frames_played,
                         &mut preroll_sent_frames,
                         &mut urb_preroll_frames,
+                        &mut last_out_l,
+                        &mut last_out_r,
                     ) {
-                        Ok(saw_eof) => {
-                            if saw_eof && drain_urfs_remaining.is_none() {
+                        Ok((saw_eof, did_swap)) => {
+                            if did_swap {
+                                drain_urfs_remaining = None;
+                                ctrl.ended.store(false, Ordering::Release);
+                                let pos_ms = total_frames_played.saturating_mul(1000) / (sample_rate.max(1) as u64);
+                                ctrl.position_ms.store(pos_ms, Ordering::Release);
+                            } else if saw_eof && drain_urfs_remaining.is_none() {
                                 drain_urfs_remaining = Some(out_urbs.len());
                             }
                         }
@@ -2014,6 +2193,8 @@ mod android_driver {
                 break;
             }
         }
+
+        ctrl.alive.store(false, Ordering::Release);
 
         // Discard and reap any remaining in-flight URBs before exiting.
         for urb in out_urbs.iter_mut().chain(fb_urbs.iter_mut()) {
