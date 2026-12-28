@@ -16,7 +16,7 @@
 | **iPhone** · iOS 17+ | [1.0.0](https://github.com/Kotumbaa/vasyan/releases/tag/ios-v1.0.0) | [Скачать IPA](https://github.com/Kotumbaa/vasyan/releases/download/ios-v1.0.0/Vasyan-1.0.0-unsigned.ipa) · [Как подписать](vasyan-ios/README.md#установка-из-ipa) |
 | **Mac** · Apple Silicon, macOS 13+ | [0.3.4](https://github.com/Kotumbaa/vasyan/releases/tag/macos-v0.3.4) | [Скачать ZIP](https://github.com/Kotumbaa/vasyan/releases/download/macos-v0.3.4/Vasyan-0.3.4-macos-arm64.zip) |
 | **Windows** · 10/11 x64 | [0.3.2](https://github.com/Kotumbaa/vasyan/releases/tag/win-v0.3.2) | [Скачать EXE](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.3.2/vasyan-gpui.exe) · [ZIP](https://github.com/Kotumbaa/vasyan/releases/download/win-v0.3.2/Vasyan-0.3.2-win-x64.zip) |
-| **Android** · 8.0+, arm64 | [0.4.0](https://github.com/Kotumbaa/vasyan/releases/tag/v0.4.0) | [Скачать APK](https://github.com/Kotumbaa/vasyan/releases/download/v0.4.0/app-debug.apk) |
+| **Android** · 8.0+, arm64 | [0.5.0](https://github.com/Kotumbaa/vasyan/releases/tag/v0.5.0) | [Скачать APK](https://github.com/Kotumbaa/vasyan/releases/download/v0.5.0/app-debug.apk) |
 
 **На iPhone** подпишите IPA своим Apple Account на компьютере или откройте проект в Xcode. Для обновления используйте прежние Team и Bundle Identifier. [Инструкция для Xcode](vasyan-ios/README.md#установка-через-xcode)
 
