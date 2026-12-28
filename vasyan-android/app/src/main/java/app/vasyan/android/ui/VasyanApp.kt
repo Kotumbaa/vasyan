@@ -1,5 +1,7 @@
 package app.vasyan.android.ui
 
+import android.net.Uri
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -13,7 +15,9 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,7 +52,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -70,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import com.wexpa.liquidglass.Glass
 import com.wexpa.liquidglass.GlassTabBar
+import com.wexpa.liquidglass.GlassTabBarStyle
 import com.wexpa.liquidglass.LiquidGlassTheme
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,6 +86,7 @@ import dev.chrisbanes.haze.hazeSource
 import app.vasyan.android.R
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavController
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -90,11 +95,9 @@ import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import androidx.navigation.navigation
-import android.net.Uri
 import app.vasyan.android.AppContainer
 import app.vasyan.android.ui.artist.ArtistScreen
 import app.vasyan.android.ui.artist.ArtistViewModel
@@ -169,8 +172,6 @@ private fun VasyanAppContent(container: AppContainer) {
         LoginScreen(viewModel = loginViewModel)
     } else {
         val navController = rememberNavController()
-        val navBackStackEntry by navController.currentBackStackEntryAsState()
-        val currentRoute = navBackStackEntry?.destination?.route
         val reducedMotion = rememberReducedMotion()
 
         val currentTrack by remember(container) {
@@ -182,12 +183,18 @@ private fun VasyanAppContent(container: AppContainer) {
         var isNowPlayingOpen by rememberSaveable { mutableStateOf(false) }
         var menuTrack by remember { mutableStateOf<Track?>(null) }
         var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
-        val navTabIndex = tabIndex(navBackStackEntry?.destination)
-        LaunchedEffect(navTabIndex) {
-            if (navTabIndex != null && navTabIndex != selectedTabIndex) {
-                selectedTabIndex = navTabIndex
+        DisposableEffect(navController) {
+            val listener = NavController.OnDestinationChangedListener { _, destination, _ ->
+                val destTab = tabIndex(destination)
+                Log.d("VasyanTabBar", "destChanged route=${destination.route} destTab=$destTab current=$selectedTabIndex")
+                if (destTab != null && destTab != selectedTabIndex) {
+                    selectedTabIndex = destTab
+                }
             }
+            navController.addOnDestinationChangedListener(listener)
+            onDispose { navController.removeOnDestinationChangedListener(listener) }
         }
+        val tabBarStyle = remember { GlassTabBarStyle.Calm(dark = true) }
         val haptics = LocalHapticFeedback.current
         val bottomBarHazeState = remember { HazeState() }
 
@@ -255,8 +262,7 @@ private fun VasyanAppContent(container: AppContainer) {
             modifier = Modifier.fillMaxSize(),
             coverUrl = activeCoverUrl
         ) {
-            Scaffold(
-                containerColor = Color.Transparent,
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -267,99 +273,8 @@ private fun VasyanAppContent(container: AppContainer) {
                         alpha = 1f - 0.25f * openFactor
                         shape = RoundedCornerShape((18f * openFactor).dp)
                         clip = openFactor > 0.002f
-                    },
-                bottomBar = {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (showMiniPlayer) {
-                            val miniRemoteState = activeRemote ?: if (currentTrack == null) retainedRemoteState else null
-                            MiniPlayerBar(
-                                playbackStateFlow = container.playerController.state,
-                                isLiked = isCurrentTrackLiked,
-                                onToggleLike = { currentTrack?.let(container::toggleLike) },
-                                onTogglePlayPause = container.playerController::togglePlayPause,
-                                onClick = { isNowPlayingOpen = true },
-                                onPrevious = container.playerController::previous,
-                                onNext = container.playerController::next,
-                                remoteState = miniRemoteState,
-                                onRemoteTogglePlayPause = onRemoteToggle,
-                                onRemotePrevious = onRemotePrev,
-                                onRemoteNext = onRemoteNext,
-                                onPlayOnPhone = onPlayOnPhone
-                            )
-                        }
-
-                        fun navigateToTab(idx: Int, tabRoute: String, rootRoute: String) {
-                            val wasSelected = selectedTabIndex == idx
-                            selectedTabIndex = idx
-                            if (wasSelected) {
-                                if (currentRoute != rootRoute) {
-                                    navController.popBackStack(rootRoute, inclusive = false)
-                                }
-                                return
-                            }
-                            navController.navigate(tabRoute) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        }
-
-                        // Real iOS 26/27 Liquid Glass Tab Bar with draggable lifting lens
-                        GlassTabBar(
-                            itemCount = 3,
-                            selectedIndex = selectedTabIndex,
-                            onSelected = { idx ->
-                                when (idx) {
-                                    0 -> navigateToTab(0, VasyanRoutes.TAB_HOME, VasyanRoutes.HOME)
-                                    1 -> navigateToTab(1, VasyanRoutes.TAB_LIBRARY, VasyanRoutes.LIBRARY)
-                                    else -> navigateToTab(2, VasyanRoutes.TAB_SEARCH, VasyanRoutes.SEARCH)
-                                }
-                            },
-                            motionEnabled = !reducedMotion,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .shadow(15.dp, CircleShape, clip = false)
-                        ) { index, selected ->
-                            val (label, iconRes) = when (index) {
-                                0 -> "Главная" to R.drawable.ic_mgc_home_fill
-                                1 -> "Медиатека" to R.drawable.ic_mgc_library_fill
-                                else -> "Поиск" to R.drawable.ic_mgc_search_fill
-                            }
-                            val tint = if (selected) Color.White else Color.White.copy(alpha = 0.62f)
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                                modifier = Modifier.padding(vertical = 4.dp)
-                            ) {
-                                Icon(
-                                    painter = painterResource(iconRes),
-                                    contentDescription = label,
-                                    tint = tint,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium
-                                    ),
-                                    color = tint,
-                                    maxLines = 1
-                                )
-                            }
-                        }
                     }
-                }
-            ) { _ ->
+            ) {
                 NavHost(
                     navController = navController,
                     startDestination = VasyanRoutes.TAB_HOME,
@@ -517,6 +432,104 @@ private fun VasyanAppContent(container: AppContainer) {
                         )
                     }
                 }
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (showMiniPlayer) {
+                        val miniRemoteState = activeRemote ?: if (currentTrack == null) retainedRemoteState else null
+                        MiniPlayerBar(
+                            playbackStateFlow = container.playerController.state,
+                            isLiked = isCurrentTrackLiked,
+                            onToggleLike = { currentTrack?.let(container::toggleLike) },
+                            onTogglePlayPause = container.playerController::togglePlayPause,
+                            onClick = { isNowPlayingOpen = true },
+                            onPrevious = container.playerController::previous,
+                            onNext = container.playerController::next,
+                            remoteState = miniRemoteState,
+                            onRemoteTogglePlayPause = onRemoteToggle,
+                            onRemotePrevious = onRemotePrev,
+                            onRemoteNext = onRemoteNext,
+                            onPlayOnPhone = onPlayOnPhone
+                        )
+                    }
+
+                    fun navigateToTab(idx: Int, tabRoute: String, rootRoute: String) {
+                        val currentRoute = navController.currentDestination?.route
+                        Log.d("VasyanTabBar", "onSelected idx=$idx prev=$selectedTabIndex currentRoute=$currentRoute")
+                        val wasSelected = selectedTabIndex == idx
+                        selectedTabIndex = idx
+                        if (wasSelected) {
+                            if (currentRoute != rootRoute) {
+                                navController.popBackStack(rootRoute, inclusive = false)
+                            }
+                            return
+                        }
+                        navController.navigate(tabRoute) {
+                            popUpTo(navController.graph.findStartDestination().id) {
+                                saveState = true
+                            }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
+
+                    SideEffect {
+                        Log.d("VasyanTabBar", "compose selectedTabIndex=$selectedTabIndex")
+                    }
+
+                    // Real iOS 26/27 Liquid Glass Tab Bar with draggable lifting lens
+                    GlassTabBar(
+                        itemCount = 3,
+                        selectedIndex = selectedTabIndex,
+                        onSelected = { idx ->
+                            when (idx) {
+                                0 -> navigateToTab(0, VasyanRoutes.TAB_HOME, VasyanRoutes.HOME)
+                                1 -> navigateToTab(1, VasyanRoutes.TAB_LIBRARY, VasyanRoutes.LIBRARY)
+                                else -> navigateToTab(2, VasyanRoutes.TAB_SEARCH, VasyanRoutes.SEARCH)
+                            }
+                        },
+                        style = tabBarStyle,
+                        motionEnabled = !reducedMotion,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .shadow(15.dp, CircleShape, clip = false)
+                    ) { index, selected ->
+                        val (label, iconRes) = when (index) {
+                            0 -> "Главная" to R.drawable.ic_mgc_home_fill
+                            1 -> "Медиатека" to R.drawable.ic_mgc_library_fill
+                            else -> "Поиск" to R.drawable.ic_mgc_search_fill
+                        }
+                        val tint = if (selected) Color.White else Color.White.copy(alpha = 0.62f)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(iconRes),
+                                contentDescription = label,
+                                tint = tint,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = tint,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
             }
         }
         } // end Layer 1 LiquidGlassTheme
@@ -584,12 +597,12 @@ private fun VasyanAppContent(container: AppContainer) {
                         onToggleShuffle = container.playerController::toggleShuffle,
                         onSeekTo = container.playerController::seekTo,
                         onOpenArtist = { artistId ->
-                            val activePrefix = currentTabPrefix(navBackStackEntry?.destination)
+                            val activePrefix = currentTabPrefix(navController.currentDestination)
                             isNowPlayingOpen = false
                             navController.navigate(VasyanRoutes.artistDetail(activePrefix, artistId))
                         },
                         onOpenAlbum = { albumId ->
-                            val activePrefix = currentTabPrefix(navBackStackEntry?.destination)
+                            val activePrefix = currentTabPrefix(navController.currentDestination)
                             isNowPlayingOpen = false
                             navController.navigate(VasyanRoutes.albumDetail(activePrefix, albumId))
                         },
@@ -612,7 +625,7 @@ private fun VasyanAppContent(container: AppContainer) {
                     track = selectedTrack,
                     container = container,
                     onOpenArtist = { artistId ->
-                        val activePrefix = currentTabPrefix(navBackStackEntry?.destination)
+                        val activePrefix = currentTabPrefix(navController.currentDestination)
                         isNowPlayingOpen = false
                         navController.navigate(VasyanRoutes.artistDetail(activePrefix, artistId))
                     },
