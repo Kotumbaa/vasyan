@@ -703,6 +703,68 @@ mod android_driver {
         }
     }
 
+    fn set_hardware_mute(
+        fd: c_int,
+        control_iface: u8,
+        fu: &Uac2FeatureUnit,
+        range: (i16, i16, i16),
+        muted: bool,
+        vol: f32,
+    ) {
+        if !muted {
+            apply_hardware_volume(fd, control_iface, fu, range, vol);
+            return;
+        }
+        let w_index = ((fu.unit_id as u16) << 8) | (control_iface as u16);
+        if fu.has_mute {
+            let mut m = [1u8];
+            if fu.has_master_volume {
+                let _ = usb_ctrl_transfer(
+                    fd,
+                    0x21,
+                    UAC2_CUR,
+                    (UAC2_FU_MUTE_CONTROL as u16) << 8,
+                    w_index,
+                    &mut m,
+                );
+            } else {
+                for ch in 1u16..=2u16 {
+                    let _ = usb_ctrl_transfer(
+                        fd,
+                        0x21,
+                        UAC2_CUR,
+                        ((UAC2_FU_MUTE_CONTROL as u16) << 8) | ch,
+                        w_index,
+                        &mut m,
+                    );
+                }
+            }
+        } else {
+            let mut min_data = range.0.to_le_bytes();
+            if fu.has_master_volume {
+                let _ = usb_ctrl_transfer(
+                    fd,
+                    0x21,
+                    UAC2_CUR,
+                    (UAC2_FU_VOLUME_CONTROL as u16) << 8,
+                    w_index,
+                    &mut min_data,
+                );
+            } else if fu.has_channel_volume {
+                for ch in 1u16..=2u16 {
+                    let _ = usb_ctrl_transfer(
+                        fd,
+                        0x21,
+                        UAC2_CUR,
+                        ((UAC2_FU_VOLUME_CONTROL as u16) << 8) | ch,
+                        w_index,
+                        &mut min_data,
+                    );
+                }
+            }
+        }
+    }
+
     struct SymphoniaPcmReader {
         format: Box<dyn FormatReader>,
         decoder: Box<dyn Decoder>,
@@ -929,24 +991,30 @@ mod android_driver {
         }
     }
 
+    static DOWNLOAD_SEQ: AtomicU64 = AtomicU64::new(1);
+
     struct StreamControl {
         stop: AtomicBool,
         paused: AtomicBool,
         ended: AtomicBool,
+        in_preroll: AtomicBool,
         position_ms: AtomicU64,
         seek_request_ms: AtomicU64, // u64::MAX = no pending seek
         sw_gain_bits: AtomicU32,    // f32 bits
+        hw_vol_bits: AtomicU32,     // f32 bits
     }
 
     impl StreamControl {
-        fn new(start_ms: u64, sw_gain: f32) -> Self {
+        fn new(start_ms: u64, sw_gain: f32, hw_vol: f32, in_preroll: bool) -> Self {
             Self {
                 stop: AtomicBool::new(false),
                 paused: AtomicBool::new(false),
                 ended: AtomicBool::new(false),
+                in_preroll: AtomicBool::new(in_preroll),
                 position_ms: AtomicU64::new(start_ms),
                 seek_request_ms: AtomicU64::new(u64::MAX),
                 sw_gain_bits: AtomicU32::new(sw_gain.to_bits()),
+                hw_vol_bits: AtomicU32::new(hw_vol.to_bits()),
             }
         }
     }
@@ -957,6 +1025,8 @@ mod android_driver {
         supported_rates: Vec<u32>,
         volume_range: Option<(i16, i16, i16)>,
         is_high_speed: bool,
+        active_alt: Option<u8>,
+        active_rate: Option<u32>,
     }
 
     struct ActiveSession {
@@ -1184,6 +1254,8 @@ mod android_driver {
                 supported_rates,
                 volume_range,
                 is_high_speed,
+                active_alt: None,
+                active_rate: None,
             });
             Ok(info)
         }
@@ -1194,7 +1266,16 @@ mod android_driver {
             start_ms: u64,
             volume: f32,
         ) -> Result<UsbUac2Status, String> {
-            self.stop();
+            self.stop_internal(false);
+            self.play_file_stopped(file_path, start_ms, volume)
+        }
+
+        fn play_file_stopped(
+            &self,
+            file_path: &str,
+            start_ms: u64,
+            volume: f32,
+        ) -> Result<UsbUac2Status, String> {
             let clean_path = file_path.strip_prefix("file://").unwrap_or(file_path);
             let path = Path::new(clean_path);
             let reader = SymphoniaPcmReader::open(path, start_ms)?;
@@ -1204,7 +1285,7 @@ mod android_driver {
             guard.volume = vol;
             let dev = guard
                 .device
-                .as_ref()
+                .as_mut()
                 .ok_or_else(|| "USB-ЦАП не открыт".to_string())?;
 
             let alt = pick_alt_setting(&dev.topology.alt_settings, reader.bits_per_sample)
@@ -1229,19 +1310,32 @@ mod android_driver {
                 .clone()
                 .zip(dev.volume_range);
             let has_hw_vol = hw_vol_cfg.is_some();
+            let rate_changed = dev.active_rate != Some(active_rate);
+            let alt_changed = dev.active_alt != Some(alt.alt_setting);
 
-            // Select alt setting and configure exact clock rate before submitting URBs.
+            // Keep DAC muted during interface/clock reconfiguration and silence pre-roll.
+            if let Some((ref fu, range)) = hw_vol_cfg {
+                set_hardware_mute(fd, control_iface, fu, range, true, vol);
+            }
+
+            // Reset USB ISO FIFO cleanly while muted.
             let _ = usb_set_interface(fd, streaming_iface, 0);
             usb_set_interface(fd, streaming_iface, alt.alt_setting)
                 .map_err(|e| format!("USB SET_INTERFACE alt={} failed (errno={e})", alt.alt_setting))?;
-            set_sample_rate(fd, control_iface, clock_id, active_rate)?;
-
-            if let Some((ref fu, range)) = hw_vol_cfg {
-                apply_hardware_volume(fd, control_iface, fu, range, vol);
+            if rate_changed || alt_changed {
+                set_sample_rate(fd, control_iface, clock_id, active_rate)?;
             }
+            dev.active_alt = Some(alt.alt_setting);
+            dev.active_rate = Some(active_rate);
+
+            let preroll_ms: u64 = if rate_changed || alt_changed { 110 } else { 55 };
+            let unmute_at_ms: u64 = if rate_changed || alt_changed { 75 } else { 30 };
+            let preroll_frames = (active_rate as u64) * preroll_ms / 1000;
+            let unmute_at_frames = (active_rate as u64) * unmute_at_ms / 1000;
+            let hw_unmute_info = hw_vol_cfg.map(|(fu, range)| (control_iface, fu, range));
 
             let sw_gain = if has_hw_vol { 1.0 } else { vol };
-            let control = Arc::new(StreamControl::new(start_ms, sw_gain));
+            let control = Arc::new(StreamControl::new(start_ms, sw_gain, vol, hw_unmute_info.is_some()));
             let err_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
             let thread_ctrl = Arc::clone(&control);
             let thread_err = Arc::clone(&err_slot);
@@ -1275,7 +1369,7 @@ mod android_driver {
             logger::log(
                 "uac2",
                 format!(
-                    "Start UAC2 stream: {active_rate}Hz / {bit_depth}bit (subslot={subslot_size}, alt={}, ep=0x{:02x}, fb={:?}, hwVol={has_hw_vol}, tap={})",
+                    "Start UAC2 stream: {active_rate}Hz / {bit_depth}bit (subslot={subslot_size}, alt={}, ep=0x{:02x}, fb={:?}, hwVol={has_hw_vol}, rateChanged={rate_changed}, altChanged={alt_changed}, preroll={preroll_ms}ms, tap={})",
                     alt.alt_setting, alt.out_ep, alt.feedback_ep, tap.is_some()
                 ),
             );
@@ -1285,7 +1379,6 @@ mod android_driver {
                 .spawn(move || {
                     run_isochronous_loop(
                         fd,
-                        streaming_iface,
                         alt,
                         active_rate,
                         is_high_speed,
@@ -1293,6 +1386,9 @@ mod android_driver {
                         thread_ctrl,
                         thread_err,
                         tap,
+                        preroll_frames,
+                        unmute_at_frames,
+                        hw_unmute_info,
                     );
                 })
                 .map_err(|e| format!("Не удалось запустить поток UAC2: {e}"))?;
@@ -1336,15 +1432,45 @@ mod android_driver {
                 return self.play_file(url, start_ms, volume);
             }
             let _ = std::fs::create_dir_all(cache_dir);
-            let tmp_path = cache_dir.join("uac2_active.audio");
+            let seq = DOWNLOAD_SEQ.fetch_add(1, Ordering::Relaxed);
+            let staging_path = cache_dir.join(format!("uac2_staging_{seq}.audio"));
+            let active_path = cache_dir.join("uac2_active.audio");
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .map_err(|e| format!("Ошибка runtime UAC2: {e}"))?;
-            rt.block_on(crate::download::download_url_to_file(
-                client, url, is_hls, &tmp_path,
-            ))?;
-            self.play_file(&tmp_path.to_string_lossy(), start_ms, volume)
+            if let Err(err) = rt.block_on(crate::download::download_url_to_file(
+                client,
+                url,
+                is_hls,
+                &staging_path,
+            )) {
+                let _ = std::fs::remove_file(&staging_path);
+                return Err(err);
+            }
+
+            // Mute and stop previous reader before swapping uac2_active.audio.
+            self.stop_internal(false);
+
+            let play_path = match std::fs::rename(&staging_path, &active_path) {
+                Ok(()) => active_path,
+                Err(_) => staging_path,
+            };
+            if let Ok(entries) = std::fs::read_dir(cache_dir) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p == play_path {
+                        continue;
+                    }
+                    if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                        if name.starts_with("uac2_staging_") && name.ends_with(".audio") {
+                            let _ = std::fs::remove_file(&p);
+                        }
+                    }
+                }
+            }
+
+            self.play_file_stopped(&play_path.to_string_lossy(), start_ms, volume)
         }
 
         pub fn set_capture_wav_path(&self, path: Option<PathBuf>) {
@@ -1355,7 +1481,12 @@ mod android_driver {
 
         pub fn pause(&self) {
             if let Ok(guard) = self.inner.lock() {
-                if let Some(ref s) = guard.session {
+                if let (Some(ref d), Some(ref s)) = (&guard.device, &guard.session) {
+                    if let (Some(ref fu), Some(range)) = (&d.topology.feature_unit, d.volume_range) {
+                        set_hardware_mute(d.fd, d.topology.control_iface, fu, range, true, guard.volume);
+                    }
+                    s.control.paused.store(true, Ordering::Release);
+                } else if let Some(ref s) = guard.session {
                     s.control.paused.store(true, Ordering::Release);
                 }
             }
@@ -1367,6 +1498,14 @@ mod android_driver {
                 return Err("Нет активной сессии UAC2".to_string());
             };
             s.control.paused.store(false, Ordering::Release);
+            if !s.control.in_preroll.load(Ordering::Acquire) {
+                if let Some(ref d) = guard.device {
+                    if let (Some(ref fu), Some(range)) = (&d.topology.feature_unit, d.volume_range) {
+                        let vol = f32::from_bits(s.control.hw_vol_bits.load(Ordering::Acquire));
+                        set_hardware_mute(d.fd, d.topology.control_iface, fu, range, false, vol);
+                    }
+                }
+            }
             Ok(())
         }
 
@@ -1385,36 +1524,81 @@ mod android_driver {
             if let Ok(mut guard) = self.inner.lock() {
                 guard.volume = vol;
                 let has_hw = guard.device.as_ref().is_some_and(|d| d.volume_range.is_some());
-                if let Some(ref d) = guard.device {
-                    if let (Some(ref fu), Some(range)) = (&d.topology.feature_unit, d.volume_range) {
-                        apply_hardware_volume(d.fd, d.topology.control_iface, fu, range, vol);
-                    }
-                }
+                let defer_hw = guard.session.as_ref().is_some_and(|s| {
+                    s.control.in_preroll.load(Ordering::Acquire)
+                        || s.control.paused.load(Ordering::Acquire)
+                });
                 if let Some(ref s) = guard.session {
+                    s.control.hw_vol_bits.store(vol.to_bits(), Ordering::Release);
                     let sw_gain = if has_hw { 1.0 } else { vol };
                     s.control.sw_gain_bits.store(sw_gain.to_bits(), Ordering::Release);
+                }
+                if !defer_hw {
+                    if let Some(ref d) = guard.device {
+                        if let (Some(ref fu), Some(range)) = (&d.topology.feature_unit, d.volume_range) {
+                            apply_hardware_volume(d.fd, d.topology.control_iface, fu, range, vol);
+                        }
+                    }
+                }
+            }
+        }
+
+        fn stop_internal(&self, release_interface: bool) {
+            let muted_active = {
+                let Ok(guard) = self.inner.lock() else {
+                    return;
+                };
+                if guard.session.is_some() {
+                    if let Some(ref d) = guard.device {
+                        if let (Some(ref fu), Some(range)) = (&d.topology.feature_unit, d.volume_range) {
+                            set_hardware_mute(
+                                d.fd,
+                                d.topology.control_iface,
+                                fu,
+                                range,
+                                true,
+                                guard.volume,
+                            );
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            };
+            if muted_active {
+                std::thread::sleep(Duration::from_millis(15));
+            }
+
+            let mut join = {
+                let Ok(mut guard) = self.inner.lock() else {
+                    return;
+                };
+                guard.session.take().and_then(|mut s| {
+                    s.control.stop.store(true, Ordering::Release);
+                    s.join.take()
+                })
+            };
+            if let Some(handle) = join.take() {
+                let _ = handle.join();
+            }
+            if release_interface {
+                if let Ok(mut guard) = self.inner.lock() {
+                    if let Some(ref mut d) = guard.device {
+                        let _ = usb_set_interface(d.fd, d.topology.streaming_iface, 0);
+                        d.active_alt = None;
+                        d.active_rate = None;
+                    }
                 }
             }
         }
 
         pub fn stop(&self) {
-            let (mut join, dev_info) = {
-                let Ok(mut guard) = self.inner.lock() else {
-                    return;
-                };
-                let join = guard.session.take().and_then(|mut s| {
-                    s.control.stop.store(true, Ordering::Release);
-                    s.join.take()
-                });
-                let dev_info = guard.device.as_ref().map(|d| (d.fd, d.topology.streaming_iface));
-                (join, dev_info)
-            };
-            if let Some(handle) = join.take() {
-                let _ = handle.join();
-            }
-            if let Some((fd, stream_iface)) = dev_info {
-                let _ = usb_set_interface(fd, stream_iface, 0);
-            }
+            self.stop_internal(true);
         }
 
         pub fn close(&self) {
@@ -1467,7 +1651,6 @@ mod android_driver {
     #[allow(clippy::too_many_arguments)]
     fn run_isochronous_loop(
         fd: c_int,
-        streaming_iface: u8,
         alt: Uac2AltSetting,
         sample_rate: u32,
         is_high_speed: bool,
@@ -1475,6 +1658,9 @@ mod android_driver {
         ctrl: Arc<StreamControl>,
         err_slot: Arc<Mutex<Option<String>>>,
         tap: Option<WavTapHandle>,
+        preroll_frames: u64,
+        unmute_at_frames: u64,
+        hw_unmute_info: Option<(u8, Uac2FeatureUnit, (i16, i16, i16))>,
     ) {
         unsafe {
             setpriority(PRIO_PROCESS, 0, -16);
@@ -1512,6 +1698,10 @@ mod android_driver {
         let mut packed_bytes = Vec::with_capacity(max_pkt_bytes * packets_per_urb);
         let mut total_frames_played: u64 = ctrl.position_ms.load(Ordering::Acquire) * (sample_rate as u64) / 1000;
         let mut last_pos_update = Instant::now();
+        let mut preroll_sent_frames: u64 = 0;
+        let mut preroll_reaped_frames: u64 = 0;
+        let mut urb_preroll_frames: [u64; NUM_OUT_URBS] = [0; NUM_OUT_URBS];
+        let mut unmuted: bool = hw_unmute_info.is_none();
 
         let fill_and_submit_out = |urb: &mut IsoUrb,
                                    idx: usize,
@@ -1520,7 +1710,9 @@ mod android_driver {
                                    frames_per_pkt_fp16: u64,
                                    pcm_i32: &mut Vec<i32>,
                                    packed_bytes: &mut Vec<u8>,
-                                   total_frames: &mut u64|
+                                   total_frames: &mut u64,
+                                   preroll_sent: &mut u64,
+                                   urb_preroll: &mut [u64; NUM_OUT_URBS]|
          -> Result<bool, c_int> {
             let paused = ctrl.paused.load(Ordering::Acquire);
             let sw_gain = f32::from_bits(ctrl.sw_gain_bits.load(Ordering::Acquire));
@@ -1541,13 +1733,20 @@ mod android_driver {
                 total_urb_frames += clamped_frames;
             }
 
-            let valid_audio_bytes = if paused || reader.eof {
+            let valid_audio_bytes = if *preroll_sent < preroll_frames {
+                packed_bytes.resize(total_urb_frames * frame_bytes, 0);
+                urb_preroll[idx] = total_urb_frames as u64;
+                *preroll_sent = preroll_sent.saturating_add(total_urb_frames as u64);
+                0usize
+            } else if paused || reader.eof {
+                urb_preroll[idx] = 0;
                 packed_bytes.resize(total_urb_frames * frame_bytes, 0);
                 if reader.eof && !paused {
                     saw_eof = true;
                 }
                 0usize
             } else {
+                urb_preroll[idx] = 0;
                 let got = reader.read_stereo_i32(total_urb_frames, pcm_i32);
                 pack_pcm_i32_to_usb(pcm_i32, alt.subslot_size, sw_gain, packed_bytes);
                 *total_frames += got as u64;
@@ -1647,6 +1846,8 @@ mod android_driver {
                 &mut pcm_i32,
                 &mut packed_bytes,
                 &mut total_frames_played,
+                &mut preroll_sent_frames,
+                &mut urb_preroll_frames,
             ) {
                 loop_error = Some(format!("USB SUBMITURB OUT failed (errno={errno})"));
                 break;
@@ -1753,6 +1954,20 @@ mod android_driver {
                     }
                 } else if tag < out_urbs.len() {
                     out_urbs[tag].submitted = false;
+                    if urb_preroll_frames[tag] > 0 {
+                        preroll_reaped_frames = preroll_reaped_frames.saturating_add(urb_preroll_frames[tag]);
+                        urb_preroll_frames[tag] = 0;
+                        if !unmuted && preroll_reaped_frames >= unmute_at_frames && !ctrl.stop.load(Ordering::Acquire) {
+                            if !ctrl.paused.load(Ordering::Acquire) {
+                                if let Some((ctrl_iface, ref fu, range)) = hw_unmute_info {
+                                    let vol = f32::from_bits(ctrl.hw_vol_bits.load(Ordering::Acquire));
+                                    apply_hardware_volume(fd, ctrl_iface, fu, range, vol);
+                                }
+                            }
+                            ctrl.in_preroll.store(false, Ordering::Release);
+                            unmuted = true;
+                        }
+                    }
                     if let Some(left) = drain_urfs_remaining.as_mut() {
                         if *left <= 1 {
                             ctrl.ended.store(true, Ordering::Release);
@@ -1769,6 +1984,8 @@ mod android_driver {
                         &mut pcm_i32,
                         &mut packed_bytes,
                         &mut total_frames_played,
+                        &mut preroll_sent_frames,
+                        &mut urb_preroll_frames,
                     ) {
                         Ok(saw_eof) => {
                             if saw_eof && drain_urfs_remaining.is_none() {
@@ -1825,7 +2042,6 @@ mod android_driver {
                 out_urbs[tag].submitted = false;
             }
         }
-        let _ = usb_set_interface(fd, streaming_iface, 0);
 
         if let Some(t) = tap {
             t.finish();
