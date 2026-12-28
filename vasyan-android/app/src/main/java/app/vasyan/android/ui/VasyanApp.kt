@@ -109,8 +109,12 @@ import app.vasyan.android.ui.components.UpdateAvailableDialog
 import app.vasyan.android.ui.components.liquidGlassSurface
 import app.vasyan.android.ui.home.HomeScreen
 import app.vasyan.android.ui.home.HomeViewModel
+import app.vasyan.android.ui.library.DeviceTracksScreen
+import app.vasyan.android.ui.library.HistoryScreen
+import app.vasyan.android.ui.library.ImportPlaylistScreen
 import app.vasyan.android.ui.library.LibraryScreen
 import app.vasyan.android.ui.library.LibraryViewModel
+import app.vasyan.android.ui.library.OfflineMixScreen
 import app.vasyan.android.ui.login.LoginScreen
 import app.vasyan.android.ui.login.LoginViewModel
 import app.vasyan.android.ui.player.MiniPlayerBar
@@ -137,6 +141,12 @@ object VasyanRoutes {
     const val HOME = "home"
     const val LIBRARY = "library"
     const val SEARCH = "search"
+
+    const val LIBRARY_HISTORY = "library/history"
+    const val LIBRARY_OFFLINE_MIX = "library/offline_mix"
+    const val LIBRARY_DEVICE = "library/device"
+    const val LIBRARY_IMPORT = "library/import"
+    const val SEARCH_IMPORT = "search/import"
 
     fun playlistRoutePattern(tabPrefix: String): String = "$tabPrefix/playlist/{playlistId}"
     fun artistRoutePattern(tabPrefix: String): String = "$tabPrefix/artist/{artistId}"
@@ -368,6 +378,46 @@ private fun VasyanAppContent(container: AppContainer) {
                                     onOpenPlaylist = { playlistId ->
                                         libraryNavController.navigate(VasyanRoutes.playlistDetail(VasyanRoutes.TAB_LIBRARY, playlistId))
                                     },
+                                    onOpenDeviceTracks = {
+                                        libraryNavController.navigate(VasyanRoutes.LIBRARY_DEVICE)
+                                    },
+                                    onOpenHistory = {
+                                        libraryNavController.navigate(VasyanRoutes.LIBRARY_HISTORY)
+                                    },
+                                    onOpenOfflineMix = {
+                                        libraryNavController.navigate(VasyanRoutes.LIBRARY_OFFLINE_MIX)
+                                    },
+                                    onOpenImportPlaylist = {
+                                        libraryNavController.navigate(VasyanRoutes.LIBRARY_IMPORT)
+                                    },
+                                    bottomContentPadding = PaddingValues(bottom = settledBottomPadding)
+                                )
+                            }
+                            composable(VasyanRoutes.LIBRARY_HISTORY) {
+                                HistoryScreen(
+                                    container = container,
+                                    onBack = { libraryNavController.popBackStack() },
+                                    bottomContentPadding = PaddingValues(bottom = settledBottomPadding)
+                                )
+                            }
+                            composable(VasyanRoutes.LIBRARY_OFFLINE_MIX) {
+                                OfflineMixScreen(
+                                    container = container,
+                                    onBack = { libraryNavController.popBackStack() },
+                                    bottomContentPadding = PaddingValues(bottom = settledBottomPadding)
+                                )
+                            }
+                            composable(VasyanRoutes.LIBRARY_DEVICE) {
+                                DeviceTracksScreen(
+                                    container = container,
+                                    onBack = { libraryNavController.popBackStack() },
+                                    bottomContentPadding = PaddingValues(bottom = settledBottomPadding)
+                                )
+                            }
+                            composable(VasyanRoutes.LIBRARY_IMPORT) {
+                                ImportPlaylistScreen(
+                                    container = container,
+                                    onBack = { libraryNavController.popBackStack() },
                                     bottomContentPadding = PaddingValues(bottom = settledBottomPadding)
                                 )
                             }
@@ -386,7 +436,7 @@ private fun VasyanAppContent(container: AppContainer) {
                         ) {
                             composable(VasyanRoutes.SEARCH) {
                                 val searchViewModel: SearchViewModel = viewModel(
-                                    factory = SearchViewModel.Factory(container)
+                                    factory = SearchViewModel.Factory(container, context)
                                 )
                                 SearchScreen(
                                     viewModel = searchViewModel,
@@ -400,6 +450,16 @@ private fun VasyanAppContent(container: AppContainer) {
                                     onOpenCatalogPlaylist = { playlistId ->
                                         searchNavController.navigate(VasyanRoutes.catalogPlaylistDetail(VasyanRoutes.TAB_SEARCH, playlistId))
                                     },
+                                    onOpenImportPlaylist = {
+                                        searchNavController.navigate(VasyanRoutes.SEARCH_IMPORT)
+                                    },
+                                    bottomContentPadding = PaddingValues(bottom = settledBottomPadding)
+                                )
+                            }
+                            composable(VasyanRoutes.SEARCH_IMPORT) {
+                                ImportPlaylistScreen(
+                                    container = container,
+                                    onBack = { searchNavController.popBackStack() },
                                     bottomContentPadding = PaddingValues(bottom = settledBottomPadding)
                                 )
                             }
@@ -878,5 +938,11 @@ private fun TabNavHost(
 
 private fun isDetailDestination(dest: NavDestination?): Boolean {
     val route = dest?.route ?: return false
-    return route.contains("/playlist/") || route.contains("/artist/")
+    return route.contains("/playlist/") ||
+        route.contains("/artist/") ||
+        route == VasyanRoutes.LIBRARY_HISTORY ||
+        route == VasyanRoutes.LIBRARY_OFFLINE_MIX ||
+        route == VasyanRoutes.LIBRARY_DEVICE ||
+        route == VasyanRoutes.LIBRARY_IMPORT ||
+        route == VasyanRoutes.SEARCH_IMPORT
 }

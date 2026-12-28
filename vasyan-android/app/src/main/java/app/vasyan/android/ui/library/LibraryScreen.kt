@@ -1,75 +1,58 @@
 package app.vasyan.android.ui.library
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import app.vasyan.android.ui.theme.VasyanMotion
-import app.vasyan.android.ui.theme.pressScale
-import app.vasyan.android.ui.theme.rememberReducedMotion
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-import app.vasyan.android.ui.components.TrackListSkeleton
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.SystemUpdateAlt
+import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -77,32 +60,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.vasyan.android.R
-import app.vasyan.android.core.model.Track
 import app.vasyan.android.core.model.UserPlaylist
-import app.vasyan.android.playback.PlaybackPreferences
-import app.vasyan.android.playback.PreferredPlatform
-import app.vasyan.android.ui.components.LikedTracksArtwork
-import app.vasyan.android.ui.components.VasyanChip
-import app.vasyan.android.ui.components.VasyanCoverArt
-import app.vasyan.android.ui.components.VasyanPanel
+import app.vasyan.android.playback.TrackDownloadState
 import app.vasyan.android.ui.components.PlaybackSettingsDialog
-import app.vasyan.android.ui.components.TrackRow
-import app.vasyan.android.ui.components.formatTrackCountRu
+import app.vasyan.android.ui.components.VasyanTopActionsCapsule
 import app.vasyan.android.ui.theme.VasyanColors
+import app.vasyan.android.ui.theme.VasyanMotion
 import app.vasyan.android.ui.theme.VasyanShapes
+import app.vasyan.android.ui.theme.pressScale
+import app.vasyan.android.ui.theme.rememberReducedMotion
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 private const val PLAYLIST_TITLE_MAX_LENGTH = 40
 
@@ -112,499 +90,362 @@ fun LibraryScreen(
     viewModel: LibraryViewModel,
     onOpenLikedTracks: () -> Unit,
     onOpenPlaylist: (String) -> Unit,
+    onOpenDeviceTracks: () -> Unit = {},
+    onOpenHistory: () -> Unit = {},
+    onOpenOfflineMix: () -> Unit = {},
+    onOpenImportPlaylist: () -> Unit = {},
     bottomContentPadding: PaddingValues = PaddingValues(0.dp)
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val likedIds by viewModel.likedTrackIds.collectAsStateWithLifecycle()
-    val currentTrackIdFlow = remember(viewModel) {
-        viewModel.playbackState.map { it.currentTrack?.id }.distinctUntilChanged()
-    }
-    val currentTrackId by currentTrackIdFlow.collectAsStateWithLifecycle(
-        initialValue = viewModel.playbackState.value.currentTrack?.id
-    )
-    val reducedMotion = rememberReducedMotion()
-    val fastDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_FAST
-    val normalDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_NORMAL
-    val filteredLikedTracks = state.filteredLikedTracks
-    val likedTrackKeys = remember(filteredLikedTracks) {
-        val counts = HashMap<String, Int>(filteredLikedTracks.size)
-        filteredLikedTracks.map { track ->
-            val occ = counts.getOrDefault(track.id, 0)
-            counts[track.id] = occ + 1
-            if (occ == 0) "liked_${track.id}" else "liked_${track.id}_dup$occ"
-        }
-    }
     val downloadedTracks by viewModel.downloadedTracks.collectAsStateWithLifecycle()
+    val downloadStates by viewModel.downloadStates.collectAsStateWithLifecycle()
     val playbackPrefs by viewModel.playbackPreferences.collectAsStateWithLifecycle()
+    val session by viewModel.session.collectAsStateWithLifecycle()
+    val remoteState by viewModel.remoteState.collectAsStateWithLifecycle()
+    val isLocalSlave by viewModel.isLocalSlave.collectAsStateWithLifecycle()
+    val currentTrackId by remember(viewModel) {
+        viewModel.playbackState.map { it.currentTrack?.id }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = viewModel.playbackState.value.currentTrack?.id)
+
+    val activeRemote = remoteState?.takeIf { !isLocalSlave && (it.isPlaying || it.isSlave || it.track != null) }
+    val downloadingCount = remember(downloadStates) {
+        downloadStates.values.count { it is TrackDownloadState.Downloading }
+    }
+
     var isSettingsOpen by rememberSaveable { mutableStateOf(false) }
-    val hasDownloads = downloadedTracks.isNotEmpty()
+    var isDevicesDialogOpen by rememberSaveable { mutableStateOf(false) }
+
+    val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
-    val density = LocalDensity.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    var topBarHeightPx by remember { mutableIntStateOf(0) }
-    val topBarHeightDp = if (topBarHeightPx > 0) {
-        with(density) { topBarHeightPx.toDp() }
-    } else {
-        statusBarTop + 76.dp
-    }
-    val contentPhase = when {
-        state.isLoading && state.playlists.isEmpty() && state.likedTracks.isEmpty() && !hasDownloads -> 0
-        state.errorMessage != null && state.playlists.isEmpty() && state.likedTracks.isEmpty() && !hasDownloads -> 1
-        else -> 2
-    }
+    val pullRefreshState = rememberPullToRefreshState()
+    val isRefreshing = state.isLoading && (state.playlists.isNotEmpty() || state.likedTracks.isNotEmpty())
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-        ) {
-            Crossfade(
-                targetState = contentPhase,
-                animationSpec = VasyanMotion.easeOutTween(normalDuration),
-                label = "libraryContentPhase"
-            ) { phase ->
-                when (phase) {
-                    0 -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = topBarHeightDp + 12.dp)
-                        ) {
-                            TrackListSkeleton(count = 8)
-                        }
-                    }
-                    1 -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 16.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            VasyanPanel(
-                                shape = VasyanShapes.Panel,
-                                containerColor = Color.White.copy(alpha = 0.07f),
-                                borderColor = Color.Transparent
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(24.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(
-                                        text = state.errorMessage.orEmpty(),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = VasyanColors.TextSecondary
-                                    )
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    TextButton(onClick = viewModel::refresh) {
-                                        Text("Повторить", color = VasyanColors.AccentPrimary)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    else -> {
-                        val pullRefreshState = rememberPullToRefreshState()
-                        val isRefreshing = state.isLoading && (state.playlists.isNotEmpty() || state.likedTracks.isNotEmpty())
-                        PullToRefreshBox(
-                            isRefreshing = isRefreshing,
-                            onRefresh = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                viewModel.refresh()
-                            },
-                            state = pullRefreshState,
-                            indicator = {
-                                PullToRefreshDefaults.Indicator(
-                                    state = pullRefreshState,
-                                    isRefreshing = isRefreshing,
-                                    containerColor = VasyanColors.BgElevated,
-                                    color = VasyanColors.TextPrimary,
-                                    modifier = Modifier
-                                        .align(Alignment.TopCenter)
-                                        .padding(top = topBarHeightDp + 6.dp)
-                                )
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        top = topBarHeightDp + 10.dp,
-                        bottom = (bottomContentPadding.calculateBottomPadding() + 24.dp).coerceAtLeast(148.dp)
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    // Compact desktop-style "Liked Tracks" hero card
-                    item(key = "liked_hero") {
-                        LikedTracksHeroCard(
-                            trackCount = state.likedTracksCount,
-                            onOpen = onOpenLikedTracks,
-                            onPlay = viewModel::playAllLiked,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                    }
-
-                    // "Playlists" horizontal carousel + "+ New Playlist" pill
-                    item(key = "playlists_header") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "Плейлисты",
-                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = VasyanColors.TextPrimary
-                                )
-                                if (state.playlists.isNotEmpty()) {
-                                    VasyanChip(text = "${state.playlists.size}")
-                                }
-                            }
-                            NewPlaylistPillButton(
-                                onClick = viewModel::openCreatePlaylistDialog
-                            )
-                        }
-                    }
-
-                    if (state.playlists.isEmpty()) {
-                        item(key = "playlists_empty") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(VasyanShapes.Item)
-                                    .clickable(onClick = viewModel::openCreatePlaylistDialog)
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LibraryMusic,
-                                    contentDescription = null,
-                                    tint = Color.White.copy(alpha = 0.42f),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = "Плейлистов пока нет — нажмите, чтобы создать",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color.White.copy(alpha = 0.50f)
-                                )
-                            }
-                        }
-                    } else {
-                        item(key = "playlists_carousel") {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                items(
-                                    items = state.playlists,
-                                    key = { it.id }
-                                ) { playlist ->
-                                    PlaylistCarouselCard(
-                                        playlist = playlist,
-                                        onClick = { onOpenPlaylist(playlist.id) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // "Recently Played" horizontal carousel from playback history
-                    if (state.recentTracks.isNotEmpty()) {
-                        item(key = "recent_header") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "Недавние",
-                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = VasyanColors.TextPrimary
-                                )
-                                VasyanChip(text = "${state.recentTracks.size}")
-                            }
-                        }
-
-                        item(key = "recent_carousel") {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                itemsIndexed(
-                                    items = state.recentTracks,
-                                    key = { index, track -> "recent_${track.id}_$index" }
-                                ) { index, track ->
-                                    RecentTrackCarouselCard(
-                                        track = track,
-                                        isPlayingCurrent = currentTrackId == track.id,
-                                        onClick = { viewModel.playRecentTrackAt(index) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Offline downloads
-                    if (hasDownloads) {
-                        item(key = "downloads_header") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 12.dp, top = 20.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.downloads_title),
-                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = VasyanColors.TextPrimary
-                                    )
-                                    VasyanChip(text = "${downloadedTracks.size}")
-                                }
-                                Row {
-                                    IconButton(onClick = { viewModel.playDownloaded(0, shuffle = true) }) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_solar_shuffle),
-                                            contentDescription = stringResource(R.string.downloads_shuffle),
-                                            tint = Color.White.copy(alpha = 0.8f),
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                    IconButton(onClick = { viewModel.playDownloaded(0) }) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_solar_play),
-                                            contentDescription = stringResource(R.string.downloads_play),
-                                            tint = Color.White.copy(alpha = 0.8f),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        val dlTotal = downloadedTracks.size
-                        itemsIndexed(
-                            items = downloadedTracks,
-                            key = { index, track -> "downloaded_${track.id}_$index" }
-                        ) { index, track ->
-                            val panelShape = when {
-                                dlTotal == 1 -> VasyanShapes.Item
-                                index == 0 -> RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
-                                index == dlTotal - 1 -> RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
-                                else -> RoundedCornerShape(0.dp)
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp)
-                                    .clip(panelShape)
-                                    .background(VasyanColors.FillSubtle)
-                                    .padding(
-                                        start = 4.dp,
-                                        end = 4.dp,
-                                        top = if (index == 0) 4.dp else 0.dp,
-                                        bottom = if (index == dlTotal - 1) 4.dp else 0.dp
-                                    )
-                            ) {
-                                TrackRow(
-                                    track = track,
-                                    isLiked = likedIds.contains(track.id),
-                                    isPlayingCurrent = currentTrackId == track.id,
-                                    onClick = { viewModel.playDownloaded(index) },
-                                    onToggleLike = { viewModel.toggleLike(track) }
-                                )
-                            }
-                        }
-                    }
-
-                    // Borderless "Liked Tracks" list with in-playlist search pill
-                    if (state.likedTracks.isNotEmpty()) {
-                        item(key = "liked_tracks_header") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 12.dp, top = 20.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "Понравившиеся",
-                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = VasyanColors.TextPrimary
-                                )
-                                TextButton(onClick = onOpenLikedTracks) {
-                                    Text(
-                                        text = "Все",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = VasyanColors.TextSecondary
-                                    )
-                                }
-                            }
-                        }
-
-                        item(key = "liked_tracks_search") {
-                            PlaylistSearchPill(
-                                query = state.searchQuery,
-                                matchCount = filteredLikedTracks.size,
-                                totalCount = state.likedTracks.size,
-                                onQueryChange = viewModel::onSearchQueryChange,
-                                onClear = viewModel::clearSearchQuery,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
-                            )
-                        }
-
-                        if (filteredLikedTracks.isEmpty() && state.searchQuery.isNotBlank()) {
-                            item(key = "liked_tracks_search_empty") {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 24.dp, vertical = 28.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_mgc_search_line),
-                                        contentDescription = null,
-                                        tint = Color.White.copy(alpha = 0.40f),
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Text(
-                                        text = "Ничего не найдено по «${state.searchQuery.trim()}»",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = VasyanColors.TextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    TextButton(onClick = viewModel::clearSearchQuery) {
-                                        Text("Очистить поиск", color = VasyanColors.AccentPrimary)
-                                    }
-                                }
-                            }
-                        } else {
-                            val likedTotal = filteredLikedTracks.size
-                            itemsIndexed(
-                                items = filteredLikedTracks,
-                                key = { index, _ -> likedTrackKeys.getOrElse(index) { "liked_$index" } }
-                            ) { index, track ->
-                                val panelShape = when {
-                                    likedTotal == 1 -> VasyanShapes.Item
-                                    index == 0 -> RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
-                                    index == likedTotal - 1 -> RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
-                                    else -> RoundedCornerShape(0.dp)
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp)
-                                        .clip(panelShape)
-                                        .background(VasyanColors.FillSubtle)
-                                        .padding(
-                                            start = 4.dp,
-                                            end = 4.dp,
-                                            top = if (index == 0) 4.dp else 0.dp,
-                                            bottom = if (index == likedTotal - 1) 4.dp else 0.dp
-                                        )
-                                ) {
-                                    TrackRow(
-                                        track = track,
-                                        isLiked = likedIds.contains(track.id),
-                                        isPlayingCurrent = currentTrackId == track.id,
-                                        onClick = { viewModel.playLikedTrack(track) },
-                                        onToggleLike = { viewModel.toggleLike(track) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                }
-            }
-            }
-            }
+    val audioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.importLocalAudioUris(context, uris)
         }
+    }
 
-        // Frosted-glass translucent + backdrop blur top bar (lighter glass tint)
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .onSizeChanged { topBarHeightPx = it.height }
-                .background(VasyanColors.AmbientBase.copy(alpha = 0.88f))
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.White.copy(alpha = 0.04f),
-                        0.96f to Color.Transparent,
-                        1.0f to Color.White.copy(alpha = 0.05f)
-                    )
-                )
-                .statusBarsPadding()
-        ) {
-            Row(
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            viewModel.refresh()
+        },
+        state = pullRefreshState,
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pullRefreshState,
+                isRefreshing = isRefreshing,
+                containerColor = VasyanColors.BgElevated,
+                color = VasyanColors.TextPrimary,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column {
-                    Text(
-                        text = "vasyan",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            letterSpacing = 1.2.sp,
-                            fontWeight = FontWeight.Medium
-                        ),
-                        color = Color.White.copy(alpha = 0.50f)
-                    )
+                    .align(Alignment.TopCenter)
+                    .padding(top = statusBarTop + 8.dp)
+            )
+        },
+        modifier = Modifier.fillMaxSize()
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                top = statusBarTop + 10.dp,
+                bottom = (bottomContentPadding.calculateBottomPadding() + 28.dp).coerceAtLeast(152.dp)
+            ),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            // Transparent scrollable header matching HomeScreen & iOS Shelf.swift
+            item(key = "library_header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Text(
                         text = "Медиатека",
-                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
                         color = VasyanColors.TextPrimary
                     )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        VasyanTopActionsCapsule(
+                            user = session?.user,
+                            connectedDeviceName = activeRemote?.deviceName,
+                            onDevicesClick = { isDevicesDialogOpen = true },
+                            onProfileClick = { isSettingsOpen = true }
+                        )
+                        IconButton(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.logout()
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                contentDescription = "Выйти",
+                                tint = Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            }
+
+            // 2 glass tiles: "Избранное" & "На устройстве"
+            item(key = "library_tiles") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    LibraryTile(
+                        title = "Избранное",
+                        icon = Icons.Rounded.Favorite,
+                        caption = "Треков · ${state.likedTracksCount}",
+                        onClick = onOpenLikedTracks,
+                        modifier = Modifier.weight(1f)
+                    )
+                    LibraryTile(
+                        title = "На устройстве",
+                        icon = Icons.Rounded.DownloadForOffline,
+                        caption = "Треков · ${downloadedTracks.size}",
+                        onClick = onOpenDeviceTracks,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            if (state.importStatus != null || state.isImportingFiles) {
+                item(key = "import_status") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.White.copy(alpha = 0.07f))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (state.isImportingFiles) {
+                            CircularProgressIndicator(
+                                color = VasyanColors.MintAccent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Text(
+                            text = state.importStatus.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VasyanColors.TextSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!state.isImportingFiles) {
+                            TextButton(onClick = viewModel::clearImportStatus) {
+                                Text("ОК", color = VasyanColors.MintAccent)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Active download queue banner (iOS Shelf.swift:51-58)
+            if (downloadingCount > 0) {
+                item(key = "download_banner") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.White.copy(alpha = 0.07f))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = VasyanColors.MintAccent,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Загрузка · $downloadingCount",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = VasyanColors.TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = viewModel::stopDownloadBatch) {
+                            Text("Стоп", color = VasyanColors.MintAccent)
+                        }
+                    }
+                }
+            }
+
+            // Glass shortcuts panel (iOS Shelf.swift:59-69)
+            item(key = "shortcuts_panel") {
+                Surface(
+                    shape = RoundedCornerShape(21.dp),
+                    color = Color.White.copy(alpha = 0.07f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                    ) {
+                        ShortcutRow(
+                            title = "История",
+                            icon = Icons.Rounded.History,
+                            onClick = onOpenHistory
+                        )
+                        ShortcutDivider()
+                        ShortcutRow(
+                            title = "Офлайн-микс",
+                            icon = Icons.Rounded.WifiOff,
+                            onClick = onOpenOfflineMix
+                        )
+                        ShortcutDivider()
+                        ShortcutRow(
+                            title = "Импорт плейлиста",
+                            icon = Icons.Rounded.SystemUpdateAlt,
+                            onClick = onOpenImportPlaylist
+                        )
+                        ShortcutDivider()
+                        ShortcutRow(
+                            title = "Добавить из Файлов",
+                            icon = Icons.Rounded.CreateNewFolder,
+                            onClick = { audioPicker.launch(arrayOf("audio/*")) }
+                        )
+                    }
+                }
+            }
+
+            // "Плейлисты" header + "+" button (iOS Shelf.swift:71-76)
+            item(key = "playlists_header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Плейлисты",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = VasyanColors.TextPrimary
+                    )
+                    val addInteraction = remember { MutableInteractionSource() }
                     Surface(
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            isSettingsOpen = true
+                            viewModel.openCreatePlaylistDialog()
                         },
+                        interactionSource = addInteraction,
                         shape = CircleShape,
-                        color = VasyanColors.HeroGlass,
-                        modifier = Modifier.size(36.dp)
+                        color = Color.White.copy(alpha = 0.14f),
+                        modifier = Modifier
+                            .size(34.dp)
+                            .pressScale(addInteraction)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "Настройки",
-                                tint = Color.White.copy(alpha = 0.85f),
-                                modifier = Modifier.size(18.dp)
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Создать плейлист",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
-                    GlassCircleIconButton(
-                        iconRes = R.drawable.ic_mgc_exit_line,
-                        contentDescription = "Выйти",
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            viewModel.logout()
-                        }
+                }
+            }
+
+            if (state.errorMessage != null && state.playlists.isEmpty()) {
+                item(key = "playlists_error") {
+                    Text(
+                        text = state.errorMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = VasyanColors.TextSecondary,
+                        modifier = Modifier.padding(horizontal = 18.dp)
                     )
                 }
+            } else if (state.playlists.isEmpty() && !state.isLoading) {
+                item(key = "playlists_empty") {
+                    Box(modifier = Modifier.padding(horizontal = 18.dp)) {
+                        Surface(
+                            onClick = viewModel::openCreatePlaylistDialog,
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.10f)
+                        ) {
+                            Text(
+                                text = "Создать первый плейлист",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = VasyanColors.TextPrimary,
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                val rows = state.playlists.chunked(2)
+                items(
+                    count = rows.size,
+                    key = { rowIndex -> "pl_row_${rowIndex}_${rows[rowIndex].first().id}" }
+                ) { rowIndex ->
+                    val pair = rows[rowIndex]
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        pair.forEach { playlist ->
+                            PlaylistGridCard(
+                                playlist = playlist,
+                                onClick = { onOpenPlaylist(playlist.id) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (pair.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            // "Добавлено на устройство" CoverRail (iOS Shelf.swift:95)
+            if (downloadedTracks.isNotEmpty()) {
+                item(key = "device_rail") {
+                    LibraryCoverRail(
+                        title = "Добавлено на устройство",
+                        tracks = downloadedTracks,
+                        currentTrackId = currentTrackId,
+                        onHeaderClick = onOpenDeviceTracks,
+                        onTrackClick = { idx -> viewModel.playDownloaded(idx) }
+                    )
+                }
+            }
+
+            // Footer caption (iOS Shelf.swift:96-97)
+            item(key = "library_footer") {
+                Text(
+                    text = "Загрузки и файлы видны всем аккаунтам на этом устройстве.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = VasyanColors.TextSecondary,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
+                )
             }
         }
     }
@@ -624,337 +465,124 @@ fun LibraryScreen(
             downloadedCount = downloadedTracks.size,
             onTogglePriority = viewModel::setHasPlatformPriority,
             onSelectPlatform = viewModel::setPreferredPlatform,
-            onRedownloadAndClearCache = {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                viewModel.redownloadAllAndClearCache()
-                isSettingsOpen = false
-            },
+            onRedownloadAndClearCache = viewModel::redownloadAllAndClearCache,
             onDismiss = { isSettingsOpen = false }
+        )
+    }
+
+    if (isDevicesDialogOpen) {
+        AlertDialog(
+            onDismissRequest = { isDevicesDialogOpen = false },
+            containerColor = Color(0xFF171B24),
+            title = { Text("Устройства", color = Color.White) },
+            text = {
+                val peerName = activeRemote?.deviceName
+                Text(
+                    text = if (!peerName.isNullOrBlank()) {
+                        "Подключено к: $peerName"
+                    } else {
+                        "Устройства в локальной сети появятся автоматически."
+                    },
+                    color = VasyanColors.TextSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { isDevicesDialogOpen = false }) {
+                    Text("Закрыть", color = VasyanColors.MintAccent)
+                }
+            }
         )
     }
 }
 
 @Composable
-private fun GlassCircleIconButton(
-    iconRes: Int,
-    contentDescription: String,
+private fun ShortcutRow(
+    title: String,
+    icon: ImageVector,
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    Surface(
-        onClick = onClick,
-        interactionSource = interactionSource,
-        shape = CircleShape,
-        color = VasyanColors.HeroGlass,
+    Row(
         modifier = Modifier
-            .size(36.dp)
-            .pressScale(interactionSource)
+            .fillMaxWidth()
+            .height(52.dp)
+            .pressScale(interactionSource, targetScale = 0.98f)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                painter = painterResource(iconRes),
-                contentDescription = contentDescription,
-                tint = Color.White.copy(alpha = 0.85f),
-                modifier = Modifier.size(18.dp)
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.92f),
+            modifier = Modifier.size(22.dp)
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            color = VasyanColors.TextPrimary,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.4f),
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
 
 @Composable
-private fun NewPlaylistPillButton(
-    onClick: () -> Unit
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    Surface(
-        onClick = onClick,
-        interactionSource = interactionSource,
-        shape = VasyanShapes.HeroButton,
-        color = VasyanColors.HeroGlass,
-        modifier = Modifier.pressScale(interactionSource)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_mgc_add_line),
-                contentDescription = null,
-                tint = VasyanColors.TextPrimary,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = "Новый плейлист",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = VasyanColors.TextPrimary
-            )
-        }
-    }
-}
-
-@Composable
-private fun PlaylistSearchPill(
-    query: String,
-    matchCount: Int,
-    totalCount: Int,
-    onQueryChange: (String) -> Unit,
-    onClear: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val reducedMotion = rememberReducedMotion()
-    val fastDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_FAST
-    OutlinedTextField(
-        value = query,
-        onValueChange = onQueryChange,
-        placeholder = {
-            Text(
-                text = "Поиск в понравившихся",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.45f)
-            )
-        },
-        leadingIcon = {
-            Icon(
-                painter = painterResource(R.drawable.ic_mgc_search_line),
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.55f),
-                modifier = Modifier.size(18.dp)
-            )
-        },
-        trailingIcon = {
-            AnimatedVisibility(
-                visible = query.isNotEmpty(),
-                enter = fadeIn(VasyanMotion.easeOutTween(fastDuration)),
-                exit = fadeOut(VasyanMotion.easeOutTween(fastDuration))
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier.padding(end = 4.dp)
-                ) {
-                    Text(
-                        text = "$matchCount/$totalCount",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = VasyanColors.TextTertiary
-                    )
-                    IconButton(
-                        onClick = onClear,
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_mgc_close_line),
-                            contentDescription = stringResource(R.string.cd_clear),
-                            tint = Color.White.copy(alpha = 0.55f),
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-        },
-        singleLine = true,
-        shape = VasyanShapes.Item,
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = Color.Transparent,
-            unfocusedBorderColor = Color.Transparent,
-            focusedContainerColor = Color.White.copy(alpha = 0.08f),
-            unfocusedContainerColor = Color.White.copy(alpha = 0.08f),
-            focusedTextColor = VasyanColors.TextPrimary,
-            unfocusedTextColor = VasyanColors.TextPrimary,
-            cursorColor = Color.White
-        ),
-        modifier = modifier
+private fun ShortcutDivider() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(0.5.dp)
+            .background(Color.White.copy(alpha = 0.08f))
     )
 }
 
 @Composable
-private fun LikedTracksHeroCard(
-    trackCount: Int,
-    onOpen: () -> Unit,
-    onPlay: () -> Unit,
+private fun PlaylistGridCard(
+    playlist: UserPlaylist,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val cardInteraction = remember { MutableInteractionSource() }
-    val playInteraction = remember { MutableInteractionSource() }
-    Surface(
-        onClick = onOpen,
-        interactionSource = cardInteraction,
+    val interactionSource = remember { MutableInteractionSource() }
+    Column(
         modifier = modifier
-            .fillMaxWidth()
-            .pressScale(cardInteraction, targetScale = 0.98f),
-        shape = VasyanShapes.BigArt,
-        color = Color.White.copy(alpha = 0.07f)
+            .pressScale(interactionSource, targetScale = 0.96f)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Row(
+        PlaylistMosaic(
+            coverUrls = playlist.coverUrls,
+            contentDescription = playlist.title,
+            cornerRadius = 15.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            LikedTracksArtwork(
-                size = 56.dp,
-                shape = VasyanShapes.HeroCover
-            )
-
-            Spacer(modifier = Modifier.width(14.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Понравившиеся",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = if (trackCount > 0) formatTrackCountRu(trackCount) else "Ваши любимые треки",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.65f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Spacer(modifier = Modifier.width(10.dp))
-
-            Surface(
-                onClick = onPlay,
-                interactionSource = playInteraction,
-                shape = RoundedCornerShape(999.dp),
-                color = Color(0xFFFFFFFF),
-                modifier = Modifier.pressScale(playInteraction)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = "Слушать понравившиеся",
-                        tint = VasyanColors.BgCanvas,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "Слушать",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = VasyanColors.BgCanvas
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlaylistCarouselCard(
-    playlist: UserPlaylist,
-    onClick: () -> Unit
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    Column(
-        modifier = Modifier
-            .width(132.dp)
-            .pressScale(interactionSource, targetScale = 0.96f)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
-    ) {
-        VasyanCoverArt(
-            url = playlist.coverUrls?.firstOrNull(),
-            contentDescription = playlist.title,
-            size = 132.dp,
-            shape = RoundedCornerShape(12.dp)
+                .padding(bottom = 4.dp)
         )
-        Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = playlist.title,
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
             color = VasyanColors.TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            softWrap = true,
+            maxLines = 2
         )
-        Spacer(modifier = Modifier.height(2.dp))
         Text(
-            text = playlist.trackCount?.let { formatTrackCountRu(it) } ?: "Плейлист",
-            style = MaterialTheme.typography.bodySmall,
-            color = VasyanColors.TextTertiary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun RecentTrackCarouselCard(
-    track: Track,
-    isPlayingCurrent: Boolean,
-    onClick: () -> Unit
-) {
-    val coverShape = RoundedCornerShape(12.dp)
-    val interactionSource = remember { MutableInteractionSource() }
-    val reducedMotion = rememberReducedMotion()
-    val fastDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_FAST
-    Column(
-        modifier = Modifier
-            .width(124.dp)
-            .pressScale(interactionSource, targetScale = 0.96f)
-            .clip(coverShape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            VasyanCoverArt(
-                url = track.cover?.url ?: track.cover?.fallbackUrl,
-                contentDescription = track.title,
-                size = 124.dp,
-                shape = coverShape
-            )
-            androidx.compose.animation.AnimatedVisibility(
-                visible = isPlayingCurrent,
-                enter = fadeIn(VasyanMotion.easeOutTween(fastDuration)),
-                exit = fadeOut(VasyanMotion.easeOutTween(fastDuration))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(124.dp)
-                        .clip(coverShape)
-                        .background(VasyanColors.BgCanvas.copy(alpha = 0.52f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
-                        contentDescription = null,
-                        tint = VasyanColors.TextPrimary,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
-            }
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = track.title,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontWeight = if (isPlayingCurrent) FontWeight.SemiBold else FontWeight.Medium
-            ),
-            color = VasyanColors.TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = track.artistNames.ifBlank { "Неизвестный артист" },
-            style = MaterialTheme.typography.bodySmall,
-            color = VasyanColors.TextTertiary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            text = "Треков · ${playlist.trackCount ?: 0}",
+            style = MaterialTheme.typography.labelSmall,
+            color = VasyanColors.TextSecondary,
+            maxLines = 1
         )
     }
 }

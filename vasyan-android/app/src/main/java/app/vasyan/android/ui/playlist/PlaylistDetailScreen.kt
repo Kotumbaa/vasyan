@@ -49,12 +49,6 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
-import dev.chrisbanes.haze.hazeSource
-import app.vasyan.android.ui.components.LocalAppHazeState
 import app.vasyan.android.ui.components.TrackListSkeleton
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,20 +57,31 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import app.vasyan.android.ui.library.PlaylistMosaic
+import app.vasyan.android.ui.library.TrackOrder
+import app.vasyan.android.ui.library.TrackSortMenuButton
+import app.vasyan.android.ui.library.sortTracks
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -144,6 +149,24 @@ fun PlaylistDetailScreen(
     val normalDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_NORMAL
     val ambientDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_AMBIENT
     var showImportDialog by remember { mutableStateOf(false) }
+    var showEditDialog by remember { mutableStateOf(false) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
+    var pendingRemoveTrackId by remember { mutableStateOf<String?>(null) }
+    var filterQuery by remember { mutableStateOf("") }
+    var trackOrder by remember { mutableStateOf(TrackOrder.ORIGINAL) }
+    val displayedTracks = remember(state.tracks, state.trackAddedAt, filterQuery, trackOrder) {
+        val trimmed = filterQuery.trim()
+        val matched = if (trimmed.isEmpty()) {
+            state.tracks
+        } else {
+            state.tracks.filter {
+                it.title.contains(trimmed, ignoreCase = true) ||
+                    it.artistNames.contains(trimmed, ignoreCase = true)
+            }
+        }
+        sortTracks(matched, trackOrder, state.trackAddedAt)
+    }
     val listState = rememberLazyListState()
     val showStickyTitle by remember {
         derivedStateOf { listState.firstVisibleItemIndex > 0 }
@@ -159,8 +182,6 @@ fun PlaylistDetailScreen(
         label = "playlistHeaderBlurAlpha"
     )
     val haptics = LocalHapticFeedback.current
-    val localFallbackHaze = remember { HazeState() }
-    val appHazeState = LocalAppHazeState.current ?: localFallbackHaze
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val headerOverlayHeight = statusBarTop + 58.dp
 
@@ -184,11 +205,8 @@ fun PlaylistDetailScreen(
             .fillMaxSize()
             .background(PlaylistBackdropTarget)
     ) {
-        // Scrollable content + ambient gradient wrapped in hazeSource so both top bar and bottom nav blur it
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .hazeSource(state = appHazeState)
+            modifier = Modifier.fillMaxSize()
         ) {
             // Full-bleed top ambient gradient covering status bar & camera cutout with playlist color
             Box(
@@ -371,6 +389,63 @@ fun PlaylistDetailScreen(
                                     Spacer(modifier = Modifier.height(14.dp))
                                 }
 
+                                if (state.tracks.isNotEmpty()) {
+                                    item(key = "filter_and_sort") {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedTextField(
+                                                value = filterQuery,
+                                                onValueChange = { filterQuery = it },
+                                                placeholder = {
+                                                    Text("Найти в плейлисте", color = Color.White.copy(alpha = 0.45f))
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Search,
+                                                        contentDescription = null,
+                                                        tint = Color.White.copy(alpha = 0.55f),
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                },
+                                                trailingIcon = {
+                                                    if (filterQuery.isNotEmpty()) {
+                                                        IconButton(onClick = { filterQuery = "" }) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Close,
+                                                                contentDescription = "Очистить",
+                                                                tint = Color.White.copy(alpha = 0.55f),
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                singleLine = true,
+                                                shape = VasyanShapes.Item,
+                                                colors = OutlinedTextFieldDefaults.colors(
+                                                    focusedBorderColor = Color.Transparent,
+                                                    unfocusedBorderColor = Color.Transparent,
+                                                    focusedContainerColor = Color.White.copy(alpha = 0.08f),
+                                                    unfocusedContainerColor = Color.White.copy(alpha = 0.08f),
+                                                    focusedTextColor = VasyanColors.TextPrimary,
+                                                    unfocusedTextColor = VasyanColors.TextPrimary,
+                                                    cursorColor = Color.White
+                                                ),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            TrackSortMenuButton(
+                                                order = trackOrder,
+                                                includeAdded = state.isUserPlaylist,
+                                                onSelect = { trackOrder = it }
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                    }
+                                }
+
                                 if (state.tracks.isEmpty()) {
                                     item(key = "empty_tracks") {
                                         Box(
@@ -380,16 +455,35 @@ fun PlaylistDetailScreen(
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
-                                                text = "Пока нет треков",
+                                                text = if (state.isUserPlaylist) {
+                                                    "Добавляйте треки через меню ⋯ рядом с песней."
+                                                } else {
+                                                    "Пока нет треков"
+                                                },
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = VasyanColors.TextTertiary
+                                            )
+                                        }
+                                    }
+                                } else if (displayedTracks.isEmpty()) {
+                                    item(key = "filtered_empty") {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 32.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "Ничего не найдено",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = VasyanColors.TextTertiary
                                             )
                                         }
                                     }
                                 } else {
-                                    val trackTotal = state.tracks.size
+                                    val trackTotal = displayedTracks.size
                                     itemsIndexed(
-                                        items = state.tracks,
+                                        items = displayedTracks,
                                         key = { index, track -> "${index}_${track.id}" }
                                     ) { index, track ->
                                         val isLiked = likedIds.contains(track.id)
@@ -400,7 +494,7 @@ fun PlaylistDetailScreen(
                                             index == trackTotal - 1 -> RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
                                             else -> RoundedCornerShape(0.dp)
                                         }
-                                        Box(
+                                        Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(panelShape)
@@ -410,15 +504,31 @@ fun PlaylistDetailScreen(
                                                     end = 4.dp,
                                                     top = if (index == 0) 4.dp else 0.dp,
                                                     bottom = if (index == trackTotal - 1) 4.dp else 0.dp
-                                                )
+                                                ),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            TrackRow(
-                                                track = track,
-                                                isLiked = isLiked,
-                                                isPlayingCurrent = isPlayingCurrent,
-                                                onClick = { viewModel.playTrackAt(index) },
-                                                onToggleLike = { viewModel.toggleLike(track) }
-                                            )
+                                            Box(modifier = Modifier.weight(1f)) {
+                                                TrackRow(
+                                                    track = track,
+                                                    isLiked = isLiked,
+                                                    isPlayingCurrent = isPlayingCurrent,
+                                                    onClick = { viewModel.playTracks(displayedTracks, startIndex = index) },
+                                                    onToggleLike = { viewModel.toggleLike(track) }
+                                                )
+                                            }
+                                            if (state.isUserPlaylist) {
+                                                IconButton(
+                                                    onClick = { pendingRemoveTrackId = track.id },
+                                                    modifier = Modifier.size(34.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = "Убрать из плейлиста",
+                                                        tint = Color.White.copy(alpha = 0.45f),
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -442,14 +552,7 @@ fun PlaylistDetailScreen(
                     modifier = Modifier
                         .matchParentSize()
                         .graphicsLayer { alpha = headerBlurAlpha }
-                        .hazeEffect(
-                            state = appHazeState,
-                            style = HazeStyle(
-                                backgroundColor = VasyanColors.BgCanvas,
-                                tint = HazeTint(VasyanColors.BgCanvas.copy(alpha = 0.56f)),
-                                blurRadius = 24.dp
-                            )
-                        )
+                        .background(VasyanColors.AmbientBase.copy(alpha = 0.90f))
                         .background(
                             Brush.verticalGradient(
                                 0.0f to Color(0x550A0C10),
@@ -537,7 +640,106 @@ fun PlaylistDetailScreen(
                         }
                     }
                 }
+
+                if (state.isUserPlaylist) {
+                    Box {
+                        Surface(
+                            onClick = { showMenu = true },
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.12f),
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreHoriz,
+                                    contentDescription = "Изменить плейлист",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = showMenu,
+                            onDismissRequest = { showMenu = false },
+                            containerColor = Color(0xFF1A1E28)
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Название, описание и доступ", color = VasyanColors.TextPrimary) },
+                                onClick = {
+                                    showMenu = false
+                                    showEditDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Удалить плейлист", color = Color(0xFFFF6B6B)) },
+                                onClick = {
+                                    showMenu = false
+                                    showDeleteDialog = true
+                                }
+                            )
+                        }
+                    }
+                }
             }
+        }
+
+        if (showEditDialog) {
+            PlaylistEditorDialog(
+                initialTitle = state.title,
+                initialDescription = state.subtitle.orEmpty(),
+                initialPublic = state.isPublic,
+                isSaving = state.isMutating,
+                errorMessage = state.actionError,
+                onDismiss = { if (!state.isMutating) showEditDialog = false },
+                onSave = { title, desc, isPublic ->
+                    viewModel.updatePlaylistDetails(title, desc, isPublic) {
+                        showEditDialog = false
+                    }
+                }
+            )
+        }
+
+        if (showDeleteDialog) {
+            AlertDialog(
+                onDismissRequest = { showDeleteDialog = false },
+                containerColor = Color(0xFF171B24),
+                title = { Text("Удалить плейлист из аккаунта?", color = Color.White) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showDeleteDialog = false
+                        viewModel.deletePlaylist(onBack)
+                    }) {
+                        Text("Удалить", color = Color(0xFFFF6B6B))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDeleteDialog = false }) {
+                        Text("Отмена", color = VasyanColors.TextSecondary)
+                    }
+                }
+            )
+        }
+
+        if (pendingRemoveTrackId != null) {
+            val targetId = pendingRemoveTrackId!!
+            AlertDialog(
+                onDismissRequest = { pendingRemoveTrackId = null },
+                containerColor = Color(0xFF171B24),
+                title = { Text("Убрать трек из плейлиста?", color = Color.White) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        pendingRemoveTrackId = null
+                        viewModel.removeTrackFromPlaylist(targetId)
+                    }) {
+                        Text("Убрать", color = Color(0xFFFF6B6B))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingRemoveTrackId = null }) {
+                        Text("Отмена", color = VasyanColors.TextSecondary)
+                    }
+                }
+            )
         }
 
         if (showImportDialog) {
@@ -579,6 +781,15 @@ private fun EntityHeroHeader(
                     size = 112.dp,
                     shape = coverShape,
                     modifier = Modifier.shadow(16.dp, coverShape, clip = false)
+                )
+            } else if (state.coverUrls.size >= 4) {
+                PlaylistMosaic(
+                    coverUrls = state.coverUrls,
+                    cornerRadius = 16.dp,
+                    contentDescription = state.title,
+                    modifier = Modifier
+                        .size(112.dp)
+                        .shadow(16.dp, coverShape, clip = false)
                 )
             } else {
                 VasyanCoverArt(
@@ -906,6 +1117,119 @@ private fun ImportLikedDialog(
                                 Text("Импортировать", fontWeight = FontWeight.SemiBold)
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistEditorDialog(
+    initialTitle: String,
+    initialDescription: String,
+    initialPublic: Boolean,
+    isSaving: Boolean,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onSave: (title: String, description: String, isPublic: Boolean) -> Unit
+) {
+    var title by remember { mutableStateOf(initialTitle) }
+    var description by remember { mutableStateOf(initialDescription) }
+    var isPublic by remember { mutableStateOf(initialPublic) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = VasyanShapes.Panel,
+            color = Color(0xFF14161C),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Плейлист",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = VasyanColors.TextPrimary
+                )
+                val colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Color.Transparent,
+                    unfocusedBorderColor = Color.Transparent,
+                    focusedContainerColor = Color.White.copy(alpha = 0.08f),
+                    unfocusedContainerColor = Color.White.copy(alpha = 0.08f),
+                    focusedTextColor = VasyanColors.TextPrimary,
+                    unfocusedTextColor = VasyanColors.TextPrimary,
+                    cursorColor = Color.White
+                )
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { if (it.length <= 60) title = it },
+                    placeholder = { Text("Название", color = Color.White.copy(alpha = 0.45f)) },
+                    singleLine = true,
+                    enabled = !isSaving,
+                    shape = VasyanShapes.Item,
+                    colors = colors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { if (it.length <= 300) description = it },
+                    placeholder = { Text("Описание", color = Color.White.copy(alpha = 0.45f)) },
+                    minLines = 2,
+                    maxLines = 4,
+                    enabled = !isSaving,
+                    shape = VasyanShapes.Item,
+                    colors = colors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Публичный плейлист",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = VasyanColors.TextPrimary
+                    )
+                    Switch(
+                        checked = isPublic,
+                        onCheckedChange = { isPublic = it },
+                        enabled = !isSaving,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = VasyanColors.AmbientBase,
+                            checkedTrackColor = VasyanColors.MintAccent
+                        )
+                    )
+                }
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = VasyanColors.AccentWarning
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss, enabled = !isSaving) {
+                        Text("Отмена", color = VasyanColors.TextSecondary)
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = { onSave(title, description, isPublic) },
+                        enabled = title.trim().isNotEmpty() && !isSaving,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = VasyanColors.MintAccent,
+                            contentColor = VasyanColors.AmbientBase
+                        )
+                    ) {
+                        Text(if (isSaving) "Сохраняем…" else "Сохранить", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

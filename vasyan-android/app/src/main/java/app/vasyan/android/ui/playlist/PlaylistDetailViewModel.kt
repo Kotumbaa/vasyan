@@ -35,11 +35,18 @@ data class PlaylistDetailUiState(
     val title: String = "",
     val subtitle: String? = null,
     val coverUrl: String? = null,
+    val coverUrls: List<String> = emptyList(),
     val isLikedCollection: Boolean = false,
+    val isUserPlaylist: Boolean = false,
+    val isPublic: Boolean = false,
     val tracks: List<Track> = emptyList(),
+    val trackItemIds: Map<String, String> = emptyMap(),
+    val trackAddedAt: Map<String, String> = emptyMap(),
     val totalDurationMs: Long = 0L,
     val isLoading: Boolean = true,
-    val errorMessage: String? = null
+    val isMutating: Boolean = false,
+    val errorMessage: String? = null,
+    val actionError: String? = null
 )
 
 class PlaylistDetailViewModel(
@@ -158,14 +165,20 @@ class PlaylistDetailViewModel(
                         }
                         else -> {
                             val details = container.apiClient.getUserPlaylist(playlistId)
-                            val tracks = details.items.sortedBy { it.position }.map { it.track }
+                            val sortedItems = details.items.sortedBy { it.position }
+                            val tracks = sortedItems.map { it.track }
                             container.seedLikedTrackIds(tracks)
                             PlaylistDetailUiState(
                                 title = details.playlist.title,
                                 subtitle = details.playlist.description,
                                 coverUrl = details.playlist.coverUrls?.firstOrNull(),
+                                coverUrls = details.playlist.coverUrls.orEmpty(),
                                 isLikedCollection = false,
+                                isUserPlaylist = true,
+                                isPublic = details.playlist.isPublic,
                                 tracks = tracks,
+                                trackItemIds = sortedItems.associate { it.track.id to it.id },
+                                trackAddedAt = sortedItems.associate { it.track.id to it.addedAt },
                                 totalDurationMs = details.durationMs.takeIf { it > 0L }
                                     ?: tracks.sumOf { it.durationMs },
                                 isLoading = false
@@ -202,6 +215,110 @@ class PlaylistDetailViewModel(
 
     fun toggleLike(track: Track) {
         container.toggleLike(track)
+    }
+
+    fun playTracks(tracks: List<Track>, startIndex: Int = 0, shuffle: Boolean = false) {
+        if (tracks.isNotEmpty()) {
+            container.playerController.playQueue(tracks, startIndex = startIndex.coerceIn(0, tracks.lastIndex), shuffle = shuffle)
+        }
+    }
+
+    fun updatePlaylistDetails(
+        title: String,
+        description: String,
+        isPublic: Boolean,
+        onSuccess: () -> Unit
+    ) {
+        if (!_state.value.isUserPlaylist || _state.value.isMutating) return
+        val trimmedTitle = title.trim()
+        if (trimmedTitle.isEmpty()) return
+        _state.update { it.copy(isMutating = true, actionError = null) }
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    container.apiClient.updatePlaylist(
+                        id = playlistId,
+                        title = trimmedTitle,
+                        description = description.trim(),
+                        isPublic = isPublic
+                    )
+                }
+            }.onSuccess { updated ->
+                container.bumpPlaylistVersion()
+                _state.update {
+                    it.copy(
+                        title = updated.title,
+                        subtitle = updated.description,
+                        isPublic = updated.isPublic,
+                        isMutating = false,
+                        actionError = null
+                    )
+                }
+                onSuccess()
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        isMutating = false,
+                        actionError = err.message ?: "Не удалось сохранить изменения"
+                    )
+                }
+            }
+        }
+    }
+
+    fun removeTrackFromPlaylist(trackId: String) {
+        if (!_state.value.isUserPlaylist || _state.value.isMutating) return
+        val itemId = _state.value.trackItemIds[trackId] ?: return
+        _state.update { it.copy(isMutating = true, actionError = null) }
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    container.apiClient.removePlaylistItem(playlistId, itemId)
+                }
+            }.onSuccess {
+                container.bumpPlaylistVersion()
+                _state.update { current ->
+                    val nextTracks = current.tracks.filterNot { it.id == trackId }
+                    current.copy(
+                        tracks = nextTracks,
+                        trackItemIds = current.trackItemIds - trackId,
+                        trackAddedAt = current.trackAddedAt - trackId,
+                        totalDurationMs = nextTracks.sumOf { it.durationMs },
+                        isMutating = false,
+                        actionError = null
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        isMutating = false,
+                        actionError = err.message ?: "Не удалось убрать трек"
+                    )
+                }
+            }
+        }
+    }
+
+    fun deletePlaylist(onDeleted: () -> Unit) {
+        if (!_state.value.isUserPlaylist || _state.value.isMutating) return
+        _state.update { it.copy(isMutating = true, actionError = null) }
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    container.apiClient.deletePlaylist(playlistId)
+                }
+            }.onSuccess {
+                container.bumpPlaylistVersion()
+                onDeleted()
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        isMutating = false,
+                        actionError = err.message ?: "Не удалось удалить плейлист"
+                    )
+                }
+            }
+        }
     }
 
     fun resetImportState() {

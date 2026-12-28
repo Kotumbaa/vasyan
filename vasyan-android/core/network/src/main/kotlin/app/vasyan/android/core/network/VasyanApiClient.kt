@@ -137,6 +137,13 @@ private data class CreatePlaylistRequest(
 )
 
 @Serializable
+private data class UpdatePlaylistRequest(
+    val title: String,
+    val description: String,
+    val isPublic: Boolean,
+)
+
+@Serializable
 private data class PlaylistsResponse(
     val items: List<UserPlaylist> = emptyList(),
 )
@@ -394,6 +401,18 @@ class VasyanApiClient(
             "DELETE",
             "/v1/me/playlists/${urlEncode(playlistId)}/items/${urlEncode(itemId)}",
         )
+    }
+
+    suspend fun updatePlaylist(
+        id: String,
+        title: String,
+        description: String = "",
+        isPublic: Boolean = false,
+    ): UserPlaylist {
+        val body = json.encodeToString(
+            UpdatePlaylistRequest(title = title, description = description, isPublic = isPublic),
+        )
+        return request("PATCH", "/v1/me/playlists/${urlEncode(id)}", body = body)
     }
 
     suspend fun deletePlaylist(id: String) {

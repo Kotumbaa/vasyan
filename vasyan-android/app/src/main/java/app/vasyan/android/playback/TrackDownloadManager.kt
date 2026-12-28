@@ -1,8 +1,11 @@
 package app.vasyan.android.playback
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Log
+import java.security.MessageDigest
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.cache.ContentMetadata
@@ -10,6 +13,8 @@ import androidx.media3.datasource.cache.SimpleCache
 import app.vasyan.android.core.RustCoreBridge
 import app.vasyan.android.core.model.SearchResult
 import app.vasyan.android.core.model.Track
+import app.vasyan.android.core.model.TrackAlbum
+import app.vasyan.android.core.model.TrackArtist
 import app.vasyan.android.core.network.InnertubeClient
 import app.vasyan.android.core.network.VasyanApiClient
 import java.io.File
@@ -158,6 +163,115 @@ class TrackDownloadManager(
 
     fun downloadAll(tracks: List<Track>) {
         tracks.forEach { download(it) }
+    }
+
+    fun stopBatch() {
+        val activeJobs = jobs.values.toList()
+        jobs.clear()
+        activeJobs.forEach { it.cancel() }
+        _states.update { current ->
+            current.filterValues { it !is TrackDownloadState.Downloading }
+        }
+    }
+
+    suspend fun importLocalAudio(context: Context, uri: Uri): Track? = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val displayName = runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val col = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (col >= 0) cursor.getString(col) else null
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+
+        val tempFile = File(downloadsDir, "import_${System.nanoTime()}.part")
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            var totalBytes = 0L
+            resolver.openInputStream(uri)?.use { input ->
+                tempFile.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        output.write(buffer, 0, read)
+                        digest.update(buffer, 0, read)
+                        totalBytes += read
+                    }
+                }
+            } ?: return@withContext null
+
+            if (totalBytes <= 0L) {
+                tempFile.delete()
+                return@withContext null
+            }
+
+            val hashHex = digest.digest().joinToString("") { "%02x".format(it) }
+            val trackId = "local:${hashHex.take(16)}"
+
+            val retriever = MediaMetadataRetriever()
+            val (metaTitle, metaArtist, metaAlbum, durationMs) = try {
+                retriever.setDataSource(tempFile.absolutePath)
+                listOf(
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE),
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST),
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM),
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                )
+            } catch (_: Throwable) {
+                listOf(null, null, null, null)
+            } finally {
+                runCatching { retriever.release() }
+            }
+
+            val fallbackTitle = displayName?.substringBeforeLast('.')?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "Локальный трек"
+            val title = metaTitle?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackTitle
+            val artist = metaArtist?.trim()?.takeIf { it.isNotEmpty() } ?: "Локальный файл"
+            val albumTitle = metaAlbum?.trim()?.takeIf { it.isNotEmpty() }
+            val parsedDurationMs = durationMs?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+
+            val target = audioFile(trackId)
+            target.delete()
+            if (!tempFile.renameTo(target)) {
+                tempFile.copyTo(target, overwrite = true)
+                tempFile.delete()
+            }
+
+            val measuredLoudnessDb = withContext(Dispatchers.Default) {
+                AudioLoudnessAnalyzer.measureLoudnessDb(target)
+            }
+            if (measuredLoudnessDb != null) {
+                loudnessStore?.put(trackId, measuredLoudnessDb)
+            }
+
+            val track = Track(
+                id = trackId,
+                title = title,
+                artists = listOf(TrackArtist(id = "local", name = artist)),
+                album = albumTitle?.let { TrackAlbum(id = "local", title = it) },
+                durationMs = parsedDurationMs,
+                type = "local"
+            )
+
+            indexMutex.withLock {
+                val updated = listOf(track) + _downloadedTracks.value.filterNot { it.id == trackId }
+                indexFile.writeText(json.encodeToString(indexSerializer, updated))
+                _downloadedTracks.value = updated
+            }
+            _states.update { it + (trackId to TrackDownloadState.Downloaded) }
+            track
+        } catch (e: CancellationException) {
+            tempFile.delete()
+            throw e
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to import local audio $uri", t)
+            tempFile.delete()
+            null
+        }
     }
 
     /**

@@ -126,6 +126,27 @@ class AppContainer(context: Context) {
     private val _likedTrackIds = MutableStateFlow<Set<String>>(emptySet())
     val likedTrackIds: StateFlow<Set<String>> = _likedTrackIds.asStateFlow()
 
+    private val _cachedLikedTracks = MutableStateFlow<List<Track>>(emptyList())
+    val cachedLikedTracks: StateFlow<List<Track>> = _cachedLikedTracks.asStateFlow()
+
+    private val _cachedRecentTracks = MutableStateFlow<List<Track>>(emptyList())
+    val cachedRecentTracks: StateFlow<List<Track>> = _cachedRecentTracks.asStateFlow()
+
+    private val _playlistVersion = MutableStateFlow(0)
+    val playlistVersion: StateFlow<Int> = _playlistVersion.asStateFlow()
+
+    fun updateCachedLikedTracks(tracks: List<Track>) {
+        _cachedLikedTracks.value = tracks
+    }
+
+    fun updateCachedRecentTracks(tracks: List<Track>) {
+        _cachedRecentTracks.value = tracks
+    }
+
+    fun bumpPlaylistVersion() {
+        _playlistVersion.update { it + 1 }
+    }
+
     private val cachedDailyMixes = ConcurrentHashMap<String, DailyMixItem>()
 
     fun cacheDailyMixes(mixes: List<DailyMixItem>) {
