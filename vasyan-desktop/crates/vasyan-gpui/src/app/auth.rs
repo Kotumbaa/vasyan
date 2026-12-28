@@ -326,6 +326,67 @@ impl VasyanApp {
         }).detach();
     }
 
+    pub fn submit_yandex_token(&mut self, cx: &mut Context<Self>) {
+        if self.yandex_loading {
+            return;
+        }
+        let raw_token = self.yandex_token_input.read(cx).value.trim().to_string();
+        if raw_token.is_empty() {
+            self.yandex_status_message =
+                Some("Вставьте OAuth-токен или ссылку редиректа Яндекс Музыки".to_string());
+            cx.notify();
+            return;
+        }
+        self.yandex_loading = true;
+        self.yandex_status_message = Some("Проверяем токен Яндекс Музыки…".to_string());
+        cx.notify();
+
+        let http = self.api.http().clone();
+        cx.spawn(async move |this, cx| {
+            let res = runtime::run_tokio(async move {
+                vasyan_core::yandex_music::verify_and_save_token(&http, &raw_token).await
+            })
+            .await;
+            let _ = this.update(cx, |app, cx| {
+                app.yandex_loading = false;
+                match res {
+                    Ok(status) => {
+                        app.yandex_connected = true;
+                        app.yandex_account_label = Some(if status.has_plus {
+                            format!("{} · Плюс", status.login)
+                        } else {
+                            status.login
+                        });
+                        app.yandex_status_message = Some("Яндекс Музыка подключена".to_string());
+                        app.yandex_token_input.update(cx, |input, cx| {
+                            input.value.clear();
+                            cx.notify();
+                        });
+                        app.refresh_streams();
+                    }
+                    Err(err) => {
+                        app.yandex_status_message = Some(err);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn disconnect_yandex_music(&mut self, cx: &mut Context<Self>) {
+        vasyan_core::yandex_music::disconnect();
+        self.yandex_connected = false;
+        self.yandex_account_label = None;
+        self.yandex_status_message = Some("Яндекс Музыка отключена".to_string());
+        if self.preferred_platform == "yandex" {
+            self.preferred_platform = "youtube".to_string();
+            self.save_settings();
+        }
+        self.refresh_streams();
+        cx.notify();
+    }
+
     pub fn start_youtube_oauth(&mut self, cx: &mut Context<Self>) {
         if self.yt_oauth_loading {
             return;

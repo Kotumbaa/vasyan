@@ -381,6 +381,28 @@ class TrackDownloadManager(
 
     private suspend fun resolveStreamForDownload(track: Track): DownloadTarget {
         val prefs = playbackPreferencesStore?.preferences?.value ?: PlaybackPreferences()
+        if (prefs.hasPlatformPriority &&
+            prefs.preferredPlatform == PreferredPlatform.YANDEX &&
+            RustCoreBridge.isYandexConnected()
+        ) {
+            val ymResolved = runCatching {
+                RustCoreBridge.resolveYandexTrack(
+                    trackId = track.id,
+                    title = track.title,
+                    artist = track.artistNames,
+                    durationMs = track.durationMs,
+                )
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+            }.getOrNull()
+            if (ymResolved != null) {
+                return DownloadTarget(
+                    url = ymResolved.url,
+                    isHls = ymResolved.isHls,
+                    loudnessDb = ymResolved.loudnessDb,
+                )
+            }
+        }
         if (track.id.startsWith("sc:", ignoreCase = true)) {
             return try {
                 val relay = apiClient.resolveStream(track.id, track.title, track.artistNames, track.durationMs)

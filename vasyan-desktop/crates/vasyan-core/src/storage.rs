@@ -135,6 +135,46 @@ fn youtube_oauth_path() -> PathBuf {
     app_data_dir().join("youtube_oauth.json")
 }
 
+fn yandex_oauth_path() -> PathBuf {
+    app_data_dir().join("yandex_oauth.json")
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct YandexOAuthSession {
+    pub token: String,
+    #[serde(default)]
+    pub login: Option<String>,
+    #[serde(default)]
+    pub has_plus: bool,
+}
+
+pub fn load_yandex_oauth() -> Option<YandexOAuthSession> {
+    let content = fs::read_to_string(yandex_oauth_path()).ok()?;
+    let parsed: YandexOAuthSession = serde_json::from_str(&content).ok()?;
+    if parsed.token.trim().is_empty() {
+        None
+    } else {
+        Some(parsed)
+    }
+}
+
+pub fn save_yandex_oauth(session: &YandexOAuthSession) -> Result<(), String> {
+    let path = yandex_oauth_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Не удалось создать папку для токена Яндекс Музыки: {e}"))?;
+    }
+    let json = serde_json::to_string_pretty(session)
+        .map_err(|e| format!("Ошибка сериализации токена Яндекс Музыки: {e}"))?;
+    fs::write(&path, json)
+        .map_err(|e| format!("Не удалось сохранить токен Яндекс Музыки: {e}"))?;
+    Ok(())
+}
+
+pub fn clear_yandex_oauth() {
+    let _ = fs::remove_file(yandex_oauth_path());
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct YouTubeOAuthSession {
     pub refresh_token: String,

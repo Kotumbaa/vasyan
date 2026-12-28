@@ -92,6 +92,20 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                                     );
                                                 }),
                                             ),
+                                    )
+                                    .child(
+                                        GlassButton::new("pref-ym", "Яндекс Музыка")
+                                            .selected(app.preferred_platform == "yandex")
+                                            .render(
+                                                app,
+                                                cx,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.set_preferred_platform(
+                                                        "yandex".to_string(),
+                                                        cx,
+                                                    );
+                                                }),
+                                            ),
                                     ),
                             )
                             .child(
@@ -219,6 +233,7 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                             ),
                     ),
                 )
+                .child(render_yandex_music_card(app, cx))
                 .child(
                     GlassSurface::settings_card(16.0).w_full().render(
                         app,
@@ -437,6 +452,119 @@ fn render_network_diagnostics_card(app: &VasyanApp, cx: &Context<VasyanApp>) -> 
                 )
             }),
     )
+}
+
+fn render_yandex_music_card(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
+    let status_text = if app.yandex_connected {
+        match app.yandex_account_label.as_deref() {
+            Some(label) => format!("Подключена · {label}"),
+            None => "Подключена".to_string(),
+        }
+    } else {
+        "Не подключена · токен хранится только локально".to_string()
+    };
+
+    let mut body = div()
+        .p_5()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(StatusDot::new(app.yandex_connected, 7.0))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(theme::text_primary())
+                                        .child("Яндекс Музыка (FLAC)"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme::text_secondary())
+                                .child(status_text),
+                        ),
+                )
+                .when(app.yandex_connected, |el| {
+                    el.child(
+                        GlassButton::new("ym-disconnect-btn", "Отключить").render(
+                            app,
+                            cx,
+                            cx.listener(|this, _, _, cx| {
+                                this.disconnect_yandex_music(cx);
+                            }),
+                        ),
+                    )
+                }),
+        );
+
+    if !app.yandex_connected {
+        body = body
+            .child(app.yandex_token_input.clone())
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        GlassButton::new(
+                            "ym-connect-btn",
+                            if app.yandex_loading {
+                                "Проверка…"
+                            } else {
+                                "Подключить"
+                            },
+                        )
+                        .selected(true)
+                        .render(
+                            app,
+                            cx,
+                            cx.listener(|this, _, _, cx| {
+                                this.submit_yandex_token(cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        GlassButton::new("ym-get-token-btn", "Получить токен").render(
+                            app,
+                            cx,
+                            cx.listener(|_, _, _, cx| {
+                                cx.open_url(vasyan_core::yandex_music::OAUTH_URL);
+                            }),
+                        ),
+                    ),
+            );
+    }
+
+    if let Some(ref msg) = app.yandex_status_message {
+        body = body.child(
+            div()
+                .text_xs()
+                .text_color(theme::text_secondary())
+                .child(msg.clone()),
+        );
+    }
+
+    GlassSurface::settings_card(16.0)
+        .w_full()
+        .render(app, body)
+        .into_any_element()
 }
 
 #[allow(dead_code)]

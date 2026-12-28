@@ -1819,6 +1819,72 @@ public func FfiConverterTypeFfiResolvedStream_lower(_ value: FfiResolvedStream) 
 }
 
 
+public struct FfiYandexAccountStatus {
+    public var login: String
+    public var hasPlus: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(login: String, hasPlus: Bool) {
+        self.login = login
+        self.hasPlus = hasPlus
+    }
+}
+
+
+
+extension FfiYandexAccountStatus: Equatable, Hashable {
+    public static func ==(lhs: FfiYandexAccountStatus, rhs: FfiYandexAccountStatus) -> Bool {
+        if lhs.login != rhs.login {
+            return false
+        }
+        if lhs.hasPlus != rhs.hasPlus {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(login)
+        hasher.combine(hasPlus)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiYandexAccountStatus: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiYandexAccountStatus {
+        return
+            try FfiYandexAccountStatus(
+                login: FfiConverterString.read(from: &buf), 
+                hasPlus: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiYandexAccountStatus, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.login, into: &buf)
+        FfiConverterBool.write(value.hasPlus, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiYandexAccountStatus_lift(_ buf: RustBuffer) throws -> FfiYandexAccountStatus {
+    return try FfiConverterTypeFfiYandexAccountStatus.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiYandexAccountStatus_lower(_ value: FfiYandexAccountStatus) -> RustBuffer {
+    return FfiConverterTypeFfiYandexAccountStatus.lower(value)
+}
+
+
 public struct FfiYouTubeDeviceCode {
     public var deviceCode: String
     public var userCode: String
@@ -2254,6 +2320,30 @@ fileprivate struct FfiConverterOptionTypeFfiResolvedStream: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeFfiYandexAccountStatus: FfiConverterRustBuffer {
+    typealias SwiftType = FfiYandexAccountStatus?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeFfiYandexAccountStatus.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeFfiYandexAccountStatus.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
     typealias SwiftType = [String]
 
@@ -2354,6 +2444,55 @@ public func vasyanCoreVersion() -> String {
 })
 }
 /**
+ * Validates and stores a Yandex Music OAuth token (or redirect URL containing `access_token=`).
+ */
+public func yandexMusicConnectToken(rawToken: String)throws  -> FfiYandexAccountStatus {
+    return try  FfiConverterTypeFfiYandexAccountStatus.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_vasyan_ffi_fn_func_yandex_music_connect_token(
+        FfiConverterString.lower(rawToken),$0
+    )
+})
+}
+/**
+ * Clears the persisted Yandex Music OAuth token.
+ */
+public func yandexMusicDisconnect() {try! rustCall() {
+    uniffi_vasyan_ffi_fn_func_yandex_music_disconnect($0
+    )
+}
+}
+/**
+ * Returns true if a Yandex Music OAuth token is persisted on disk.
+ */
+public func yandexMusicIsConnected() -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vasyan_ffi_fn_func_yandex_music_is_connected($0
+    )
+})
+}
+/**
+ * Resolves a single track directly via Yandex Music (preferring lossless `flac-mp4`).
+ */
+public func yandexMusicResolveTrack(trackId: String, title: String, artist: String, durationMs: UInt64)throws  -> FfiResolvedStream {
+    return try  FfiConverterTypeFfiResolvedStream.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_vasyan_ffi_fn_func_yandex_music_resolve_track(
+        FfiConverterString.lower(trackId),
+        FfiConverterString.lower(title),
+        FfiConverterString.lower(artist),
+        FfiConverterUInt64.lower(durationMs),$0
+    )
+})
+}
+/**
+ * Returns the saved Yandex Music account label and Plus status, if configured.
+ */
+public func yandexMusicSavedAccount() -> FfiYandexAccountStatus? {
+    return try!  FfiConverterOptionTypeFfiYandexAccountStatus.lift(try! rustCall() {
+    uniffi_vasyan_ffi_fn_func_yandex_music_saved_account($0
+    )
+})
+}
+/**
  * Clears the persisted YouTube TV OAuth session.
  */
 public func youtubeOauthDisconnect() {try! rustCall() {
@@ -2418,6 +2557,21 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vasyan_ffi_checksum_func_vasyan_core_version() != 52898) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vasyan_ffi_checksum_func_yandex_music_connect_token() != 34928) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vasyan_ffi_checksum_func_yandex_music_disconnect() != 41937) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vasyan_ffi_checksum_func_yandex_music_is_connected() != 35060) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vasyan_ffi_checksum_func_yandex_music_resolve_track() != 24300) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vasyan_ffi_checksum_func_yandex_music_saved_account() != 16655) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vasyan_ffi_checksum_func_youtube_oauth_disconnect() != 39519) {

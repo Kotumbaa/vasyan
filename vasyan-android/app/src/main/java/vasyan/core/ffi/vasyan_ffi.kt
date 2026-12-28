@@ -812,6 +812,16 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
+
+
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -930,6 +940,16 @@ internal interface UniffiLib : Library {
     fun uniffi_vasyan_ffi_fn_func_resolve_youtube_audio(`videoId`: RustBuffer.ByValue,`verifyStream`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_vasyan_ffi_fn_func_vasyan_core_version(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_vasyan_ffi_fn_func_yandex_music_connect_token(`rawToken`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_vasyan_ffi_fn_func_yandex_music_disconnect(uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_vasyan_ffi_fn_func_yandex_music_is_connected(uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_vasyan_ffi_fn_func_yandex_music_resolve_track(`trackId`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`artist`: RustBuffer.ByValue,`durationMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_vasyan_ffi_fn_func_yandex_music_saved_account(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_vasyan_ffi_fn_func_youtube_oauth_disconnect(uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1061,6 +1081,16 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_vasyan_ffi_checksum_func_vasyan_core_version(
     ): Short
+    fun uniffi_vasyan_ffi_checksum_func_yandex_music_connect_token(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_func_yandex_music_disconnect(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_func_yandex_music_is_connected(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_func_yandex_music_resolve_track(
+    ): Short
+    fun uniffi_vasyan_ffi_checksum_func_yandex_music_saved_account(
+    ): Short
     fun uniffi_vasyan_ffi_checksum_func_youtube_oauth_disconnect(
     ): Short
     fun uniffi_vasyan_ffi_checksum_func_youtube_oauth_is_connected(
@@ -1173,6 +1203,21 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_vasyan_ffi_checksum_func_vasyan_core_version() != 52898.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_func_yandex_music_connect_token() != 34928.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_func_yandex_music_disconnect() != 41937.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_func_yandex_music_is_connected() != 35060.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_func_yandex_music_resolve_track() != 24300.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_func_yandex_music_saved_account() != 16655.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_vasyan_ffi_checksum_func_youtube_oauth_disconnect() != 39519.toShort()) {
@@ -3233,6 +3278,38 @@ public object FfiConverterTypeFfiResolvedStream: FfiConverterRustBuffer<FfiResol
 
 
 
+data class FfiYandexAccountStatus (
+    var `login`: kotlin.String, 
+    var `hasPlus`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiYandexAccountStatus: FfiConverterRustBuffer<FfiYandexAccountStatus> {
+    override fun read(buf: ByteBuffer): FfiYandexAccountStatus {
+        return FfiYandexAccountStatus(
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiYandexAccountStatus) = (
+            FfiConverterString.allocationSize(value.`login`) +
+            FfiConverterBoolean.allocationSize(value.`hasPlus`)
+    )
+
+    override fun write(value: FfiYandexAccountStatus, buf: ByteBuffer) {
+            FfiConverterString.write(value.`login`, buf)
+            FfiConverterBoolean.write(value.`hasPlus`, buf)
+    }
+}
+
+
+
 data class FfiYouTubeDeviceCode (
     var `deviceCode`: kotlin.String, 
     var `userCode`: kotlin.String, 
@@ -3631,6 +3708,38 @@ public object FfiConverterOptionalTypeFfiResolvedStream: FfiConverterRustBuffer<
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeFfiYandexAccountStatus: FfiConverterRustBuffer<FfiYandexAccountStatus?> {
+    override fun read(buf: ByteBuffer): FfiYandexAccountStatus? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeFfiYandexAccountStatus.read(buf)
+    }
+
+    override fun allocationSize(value: FfiYandexAccountStatus?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeFfiYandexAccountStatus.allocationSize(value)
+        }
+    }
+
+    override fun write(value: FfiYandexAccountStatus?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeFfiYandexAccountStatus.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
     override fun read(buf: ByteBuffer): List<kotlin.String> {
         val len = buf.getInt()
@@ -3737,6 +3846,67 @@ public object FfiConverterSequenceTypeFfiHttpHeader: FfiConverterRustBuffer<List
             return FfiConverterString.lift(
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_func_vasyan_core_version(
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * Validates and stores a Yandex Music OAuth token (or redirect URL containing `access_token=`).
+         */
+    @Throws(FfiException::class) fun `yandexMusicConnectToken`(`rawToken`: kotlin.String): FfiYandexAccountStatus {
+            return FfiConverterTypeFfiYandexAccountStatus.lift(
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_func_yandex_music_connect_token(
+        FfiConverterString.lower(`rawToken`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Clears the persisted Yandex Music OAuth token.
+         */ fun `yandexMusicDisconnect`()
+        = 
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_func_yandex_music_disconnect(
+        _status)
+}
+    
+    
+
+        /**
+         * Returns true if a Yandex Music OAuth token is persisted on disk.
+         */ fun `yandexMusicIsConnected`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_func_yandex_music_is_connected(
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * Resolves a single track directly via Yandex Music (preferring lossless `flac-mp4`).
+         */
+    @Throws(FfiException::class) fun `yandexMusicResolveTrack`(`trackId`: kotlin.String, `title`: kotlin.String, `artist`: kotlin.String, `durationMs`: kotlin.ULong): FfiResolvedStream {
+            return FfiConverterTypeFfiResolvedStream.lift(
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_func_yandex_music_resolve_track(
+        FfiConverterString.lower(`trackId`),FfiConverterString.lower(`title`),FfiConverterString.lower(`artist`),FfiConverterULong.lower(`durationMs`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Returns the saved Yandex Music account label and Plus status, if configured.
+         */ fun `yandexMusicSavedAccount`(): FfiYandexAccountStatus? {
+            return FfiConverterOptionalTypeFfiYandexAccountStatus.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_func_yandex_music_saved_account(
         _status)
 }
     )

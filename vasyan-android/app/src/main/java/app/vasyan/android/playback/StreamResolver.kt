@@ -82,6 +82,7 @@ internal class StreamResolver(
             val preferred = when (prefs.preferredPlatform) {
                 PreferredPlatform.SOUNDCLOUD -> "soundcloud"
                 PreferredPlatform.YOUTUBE -> "youtube"
+                PreferredPlatform.YANDEX -> "yandex"
             }
             val rustResolved = withContext(Dispatchers.IO) {
                 rustResolver.resolveTrack(
@@ -95,12 +96,17 @@ internal class StreamResolver(
                 )
             }
             val isSc = rustResolved.source == "soundcloud" || rustResolved.isHls
-            val ttlMs = if (isSc) 12L * 60L * 1000L else 5L * 60L * 60L * 1000L
+            val isYm = rustResolved.source == "yandex"
+            val ttlMs = if (isSc || isYm) 12L * 60L * 1000L else 5L * 60L * 60L * 1000L
             Log.i(TAG, "Resolved via Rust StreamResolver for ${track.id}: source=${rustResolved.source} hls=${rustResolved.isHls}")
             return CachedResolvedStream(
                 url = rustResolved.url,
                 isHls = rustResolved.isHls,
-                sourceLabel = if (isSc) "SC" else "YT",
+                sourceLabel = when {
+                    isYm -> "ЯМ"
+                    isSc -> "SC"
+                    else -> "YT"
+                },
                 expiresAtMs = now + ttlMs,
                 loudnessDb = rustResolved.loudnessDb,
             )
@@ -145,7 +151,7 @@ internal class StreamResolver(
                             resolveDirectInnertube(track, now)
                         }
                 }
-                PreferredPlatform.YOUTUBE -> {
+                PreferredPlatform.YOUTUBE, PreferredPlatform.YANDEX -> {
                     try {
                         withTimeout(2_500L) {
                             resolveDirectInnertube(track, now)

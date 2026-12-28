@@ -219,6 +219,11 @@ pub struct VasyanApp {
     pub yt_oauth_device: Option<vasyan_core::youtube_auth::DeviceCodeInfo>,
     pub yt_oauth_error: Option<String>,
     pub yt_oauth_gen: u64,
+    pub yandex_token_input: Entity<SimpleInput>,
+    pub yandex_connected: bool,
+    pub yandex_account_label: Option<String>,
+    pub yandex_loading: bool,
+    pub yandex_status_message: Option<String>,
     pub active_stream: Option<ActiveStreamSource>,
     pub stream_source_label: String,
     pub loudness_map: HashMap<String, f32>,
@@ -388,6 +393,24 @@ impl VasyanApp {
                 })
         });
 
+        let weak_for_ym_token = cx.entity().downgrade();
+        let yandex_token_input = cx.new(|cx| {
+            SimpleInput::new(cx, "Вставьте OAuth-токен или ссылку редиректа...", true)
+                .on_submit(move |_, _, cx| {
+                    let _ = weak_for_ym_token
+                        .update(cx, |app, cx| app.submit_yandex_token(cx));
+                })
+        });
+        let yandex_saved = vasyan_core::yandex_music::saved_account_status();
+        let yandex_connected = yandex_saved.is_some();
+        let yandex_account_label = yandex_saved.map(|s| {
+            if s.has_plus {
+                format!("{} · Плюс", s.login)
+            } else {
+                s.login
+            }
+        });
+
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle);
 
@@ -515,6 +538,11 @@ impl VasyanApp {
             yt_oauth_device: None,
             yt_oauth_error: None,
             yt_oauth_gen: 0,
+            yandex_token_input,
+            yandex_connected,
+            yandex_account_label,
+            yandex_loading: false,
+            yandex_status_message: None,
             lyrics_offsets: storage::load_lyrics_offsets(),
             lyrics_request_gen: 0,
             lyrics_duration_ms: 0,

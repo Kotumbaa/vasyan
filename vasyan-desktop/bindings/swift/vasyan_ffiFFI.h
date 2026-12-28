@@ -503,6 +503,34 @@ RustBuffer uniffi_vasyan_ffi_fn_func_vasyan_core_version(RustCallStatus *_Nonnul
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_FN_FUNC_YANDEX_MUSIC_CONNECT_TOKEN
+#define UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_FN_FUNC_YANDEX_MUSIC_CONNECT_TOKEN
+RustBuffer uniffi_vasyan_ffi_fn_func_yandex_music_connect_token(RustBuffer raw_token, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_FN_FUNC_YANDEX_MUSIC_DISCONNECT
+#define UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_FN_FUNC_YANDEX_MUSIC_DISCONNECT
+void uniffi_vasyan_ffi_fn_func_yandex_music_disconnect(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_FN_FUNC_YANDEX_MUSIC_IS_CONNECTED
+#define UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_FN_FUNC_YANDEX_MUSIC_IS_CONNECTED
+int8_t uniffi_vasyan_ffi_fn_func_yandex_music_is_connected(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_FN_FUNC_YANDEX_MUSIC_RESOLVE_TRACK
+#define UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_FN_FUNC_YANDEX_MUSIC_RESOLVE_TRACK
+RustBuffer uniffi_vasyan_ffi_fn_func_yandex_music_resolve_track(RustBuffer track_id, RustBuffer title, RustBuffer artist, uint64_t duration_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_FN_FUNC_YANDEX_MUSIC_SAVED_ACCOUNT
+#define UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_FN_FUNC_YANDEX_MUSIC_SAVED_ACCOUNT
+RustBuffer uniffi_vasyan_ffi_fn_func_yandex_music_saved_account(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_FN_FUNC_YOUTUBE_OAUTH_DISCONNECT
 #define UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_FN_FUNC_YOUTUBE_OAUTH_DISCONNECT
 void uniffi_vasyan_ffi_fn_func_youtube_oauth_disconnect(RustCallStatus *_Nonnull out_status
@@ -833,6 +861,36 @@ uint16_t uniffi_vasyan_ffi_checksum_func_resolve_youtube_audio(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_CHECKSUM_FUNC_VASYAN_CORE_VERSION
 #define UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_CHECKSUM_FUNC_VASYAN_CORE_VERSION
 uint16_t uniffi_vasyan_ffi_checksum_func_vasyan_core_version(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_CHECKSUM_FUNC_YANDEX_MUSIC_CONNECT_TOKEN
+#define UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_CHECKSUM_FUNC_YANDEX_MUSIC_CONNECT_TOKEN
+uint16_t uniffi_vasyan_ffi_checksum_func_yandex_music_connect_token(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_CHECKSUM_FUNC_YANDEX_MUSIC_DISCONNECT
+#define UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_CHECKSUM_FUNC_YANDEX_MUSIC_DISCONNECT
+uint16_t uniffi_vasyan_ffi_checksum_func_yandex_music_disconnect(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_CHECKSUM_FUNC_YANDEX_MUSIC_IS_CONNECTED
+#define UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_CHECKSUM_FUNC_YANDEX_MUSIC_IS_CONNECTED
+uint16_t uniffi_vasyan_ffi_checksum_func_yandex_music_is_connected(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_CHECKSUM_FUNC_YANDEX_MUSIC_RESOLVE_TRACK
+#define UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_CHECKSUM_FUNC_YANDEX_MUSIC_RESOLVE_TRACK
+uint16_t uniffi_vasyan_ffi_checksum_func_yandex_music_resolve_track(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_CHECKSUM_FUNC_YANDEX_MUSIC_SAVED_ACCOUNT
+#define UNIFFI_FFIDEF_UNIFFI_VASYAN_FFI_CHECKSUM_FUNC_YANDEX_MUSIC_SAVED_ACCOUNT
+uint16_t uniffi_vasyan_ffi_checksum_func_yandex_music_saved_account(void
     
 );
 #endif

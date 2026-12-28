@@ -14,5 +14,6 @@ pub mod storage;
 pub mod stream_resolver;
 #[cfg(any(windows, target_os = "macos"))]
 pub mod updater;
+pub mod yandex_music;
 pub mod youtube_auth;
 pub mod yt_dlp;

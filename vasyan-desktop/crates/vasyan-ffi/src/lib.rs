@@ -671,3 +671,82 @@ pub fn youtube_oauth_poll_token(
         DevicePollStatus::Expired(reason) => Ok(FfiYouTubePollStatus::Expired { reason }),
     }
 }
+
+#[derive(uniffi::Record)]
+pub struct FfiYandexAccountStatus {
+    pub login: String,
+    pub has_plus: bool,
+}
+
+/// Returns true if a Yandex Music OAuth token is persisted on disk.
+#[uniffi::export]
+pub fn yandex_music_is_connected() -> bool {
+    vasyan_core::yandex_music::is_connected()
+}
+
+/// Returns the saved Yandex Music account label and Plus status, if configured.
+#[uniffi::export]
+pub fn yandex_music_saved_account() -> Option<FfiYandexAccountStatus> {
+    vasyan_core::yandex_music::saved_account_status().map(|s| FfiYandexAccountStatus {
+        login: s.login,
+        has_plus: s.has_plus,
+    })
+}
+
+/// Validates and stores a Yandex Music OAuth token (or redirect URL containing `access_token=`).
+#[uniffi::export]
+pub fn yandex_music_connect_token(raw_token: String) -> Result<FfiYandexAccountStatus, FfiError> {
+    let status = runtime()
+        .block_on(vasyan_core::yandex_music::verify_and_save_token(
+            http_client(),
+            &raw_token,
+        ))
+        .map_err(FfiError::from)?;
+    Ok(FfiYandexAccountStatus {
+        login: status.login,
+        has_plus: status.has_plus,
+    })
+}
+
+/// Clears the persisted Yandex Music OAuth token.
+#[uniffi::export]
+pub fn yandex_music_disconnect() {
+    vasyan_core::yandex_music::disconnect();
+}
+
+/// Resolves a single track directly via Yandex Music (preferring lossless `flac-mp4`).
+#[uniffi::export]
+pub fn yandex_music_resolve_track(
+    track_id: String,
+    title: String,
+    artist: String,
+    duration_ms: u64,
+) -> Result<FfiResolvedStream, FfiError> {
+    let track = Track {
+        id: track_id,
+        title,
+        artists: if artist.is_empty() {
+            Vec::new()
+        } else {
+            vec![TrackArtist {
+                id: None,
+                name: artist,
+            }]
+        },
+        album: None,
+        duration_ms,
+        cover: None,
+    };
+    let resolved = runtime()
+        .block_on(vasyan_core::yandex_music::resolve_track(
+            http_client(),
+            &track,
+        ))
+        .map_err(FfiError::from)?;
+    Ok(FfiResolvedStream {
+        url: resolved.url,
+        is_hls: resolved.is_hls,
+        source: resolved.source,
+        loudness_db: resolved.loudness_db,
+    })
+}

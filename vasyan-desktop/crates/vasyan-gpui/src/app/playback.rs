@@ -93,7 +93,7 @@ impl VasyanApp {
         );
     }
 
-    fn refresh_streams(&self) {
+    pub(super) fn refresh_streams(&self) {
         playback::clear_streams();
         if let Some(index) = self.current_index {
             self.prefetch_upcoming_from(index);

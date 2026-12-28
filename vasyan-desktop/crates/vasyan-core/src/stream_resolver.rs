@@ -19,6 +19,7 @@ pub enum PlatformPriority {
     Auto,
     YouTube,
     SoundCloud,
+    Yandex,
 }
 
 impl PlatformPriority {
@@ -29,6 +30,7 @@ impl PlatformPriority {
         match preferred.to_ascii_lowercase().as_str() {
             "soundcloud" | "sc" => Self::SoundCloud,
             "youtube" | "yt" => Self::YouTube,
+            "yandex" | "ym" | "yandex_music" => Self::Yandex,
             _ => Self::Auto,
         }
     }
@@ -176,7 +178,29 @@ impl StreamResolver {
         verify_stream: bool,
         verify_probe: bool,
     ) -> Result<ResolvedRelayStream, String> {
-        let automatic = priority == PlatformPriority::Auto;
+        if priority == PlatformPriority::Yandex && crate::yandex_music::is_connected() {
+            match tokio::time::timeout(
+                Duration::from_secs(8),
+                crate::yandex_music::resolve_track(api.http(), track),
+            )
+            .await
+            {
+                Ok(Ok(stream)) => return Ok(stream),
+                Ok(Err(err)) => {
+                    logger::log(
+                        "resolver",
+                        format!("Yandex Music miss for {}: {err}; falling back to YT/SC", track.id),
+                    );
+                }
+                Err(_) => {
+                    logger::log(
+                        "resolver",
+                        format!("Yandex Music timed out for {}; falling back to YT/SC", track.id),
+                    );
+                }
+            }
+        }
+        let automatic = priority == PlatformPriority::Auto || priority == PlatformPriority::Yandex;
         let relay_first = track.id.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("sc:"))
             || priority == PlatformPriority::SoundCloud
             || (automatic && self.is_prefer_relay_active());
@@ -498,5 +522,13 @@ mod tests {
         assert_eq!(matches[0].id, "17KKWcvAc3w");
         assert!(check_duration(track.duration_ms, 234_638).is_err());
         assert!(check_duration(track.duration_ms, 178_500).is_ok());
+    }
+
+    #[test]
+    fn platform_priority_parses_yandex_aliases() {
+        assert_eq!(PlatformPriority::from_str_opt(true, "yandex"), PlatformPriority::Yandex);
+        assert_eq!(PlatformPriority::from_str_opt(true, "ym"), PlatformPriority::Yandex);
+        assert_eq!(PlatformPriority::from_str_opt(true, "yandex_music"), PlatformPriority::Yandex);
+        assert_eq!(PlatformPriority::from_str_opt(false, "yandex"), PlatformPriority::Auto);
     }
 }

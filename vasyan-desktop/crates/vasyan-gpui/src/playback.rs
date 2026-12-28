@@ -34,6 +34,7 @@ pub struct PlayTrackOutcome {
 fn stream_label(source: &str) -> String {
     match source {
         "soundcloud" => "SC",
+        "yandex" => "ЯМ",
         _ => "YT",
     }.to_owned()
 }
@@ -450,6 +451,8 @@ pub async fn resolve_and_play_track(
                         let fresh = tokio::time::timeout(Duration::from_secs(8), async {
                             if stream_source == "soundcloud" {
                                 retried_relay = true;
+                                resolve_youtube_recording_with_probe(&api, &track, true, false).await
+                            } else if stream_source == "yandex" {
                                 resolve_youtube_recording_with_probe(&api, &track, true, false).await
                             } else if let Some(rejected_id) =
                                 recording_id.as_deref().filter(|_| e.starts_with(DURATION_MISMATCH))

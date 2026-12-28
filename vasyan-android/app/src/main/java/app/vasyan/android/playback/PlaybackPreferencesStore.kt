@@ -8,7 +8,8 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class PreferredPlatform(val key: String, val label: String) {
     YOUTUBE("youtube", "YouTube"),
-    SOUNDCLOUD("soundcloud", "SoundCloud");
+    SOUNDCLOUD("soundcloud", "SoundCloud"),
+    YANDEX("yandex", "Яндекс");
 
     companion object {
         fun fromKey(raw: String?): PreferredPlatform =

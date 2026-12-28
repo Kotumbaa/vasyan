@@ -30,6 +30,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -79,6 +82,11 @@ fun PlaybackSettingsDialog(
     var ytLoading by remember { mutableStateOf(false) }
     var ytDeviceCode by remember { mutableStateOf<FfiYouTubeDeviceCode?>(null) }
     var ytStatusMessage by remember { mutableStateOf<String?>(null) }
+    var ymSavedAccount by remember { mutableStateOf(RustCoreBridge.getYandexSavedAccount()) }
+    var ymConnected by remember { mutableStateOf(ymSavedAccount != null || RustCoreBridge.isYandexConnected()) }
+    var ymTokenInput by remember { mutableStateOf("") }
+    var ymLoading by remember { mutableStateOf(false) }
+    var ymStatusMessage by remember { mutableStateOf<String?>(null) }
     var updateState by remember { mutableStateOf<AppUpdateState>(AppUpdateState.Idle) }
 
     LaunchedEffect(ytDeviceCode) {
@@ -196,9 +204,10 @@ fun PlaybackSettingsDialog(
                                     ) {
                                         Text(
                                             text = platform.label,
-                                            style = MaterialTheme.typography.labelLarge.copy(
+                                            style = MaterialTheme.typography.labelMedium.copy(
                                                 fontWeight = FontWeight.SemiBold
                                             ),
+                                            maxLines = 1,
                                             color = if (selected) VasyanColors.BtnPrimaryText else VasyanColors.TextPrimary
                                         )
                                     }
@@ -209,6 +218,164 @@ fun PlaybackSettingsDialog(
                 }
 
                 if (rustReady) {
+                    Surface(
+                        shape = VasyanShapes.Panel,
+                        color = VasyanColors.Fill,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Яндекс Музыка (FLAC)",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = VasyanColors.TextPrimary
+                                )
+                                Text(
+                                    text = if (ymConnected) {
+                                        val acc = ymSavedAccount
+                                        when {
+                                            acc != null && acc.hasPlus -> "${acc.login} · Плюс"
+                                            acc != null -> acc.login
+                                            else -> "Подключена"
+                                        }
+                                    } else {
+                                        "Не подключена"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (ymConnected) VasyanColors.TextPrimary else VasyanColors.TextSecondary,
+                                    softWrap = true
+                                )
+                            }
+                            Text(
+                                text = "Стриминг треков в lossless FLAC (при наличии Плюса). Токен хранится только локально.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VasyanColors.TextSecondary,
+                                softWrap = true
+                            )
+                            if (ymConnected) {
+                                Button(
+                                    onClick = {
+                                        RustCoreBridge.disconnectYandex()
+                                        RustCoreBridge.getStreamResolver(BuildConfig.VASYAN_API_BASE_URL)?.clearCache()
+                                        ymConnected = false
+                                        ymSavedAccount = null
+                                        ymStatusMessage = "Яндекс Музыка отключена"
+                                        if (preferences.preferredPlatform == PreferredPlatform.YANDEX) {
+                                            onSelectPlatform(PreferredPlatform.YOUTUBE)
+                                        }
+                                    },
+                                    shape = VasyanShapes.Pill,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = VasyanColors.FillHover,
+                                        contentColor = VasyanColors.TextPrimary
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Отключить Яндекс Музыку",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                                    )
+                                }
+                            } else {
+                                TextField(
+                                    value = ymTokenInput,
+                                    onValueChange = { ymTokenInput = it },
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    placeholder = {
+                                        Text(
+                                            text = "Токен или ссылка редиректа",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = VasyanColors.TextSecondary
+                                        )
+                                    },
+                                    shape = VasyanShapes.Control,
+                                    colors = TextFieldDefaults.colors(
+                                        focusedContainerColor = VasyanColors.FillHover,
+                                        unfocusedContainerColor = VasyanColors.FillHover,
+                                        focusedTextColor = VasyanColors.TextPrimary,
+                                        unfocusedTextColor = VasyanColors.TextPrimary,
+                                        cursorColor = VasyanColors.TextPrimary,
+                                        focusedIndicatorColor = Color.Transparent,
+                                        unfocusedIndicatorColor = Color.Transparent,
+                                        disabledIndicatorColor = Color.Transparent
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        enabled = !ymLoading,
+                                        onClick = {
+                                            val raw = ymTokenInput.trim()
+                                            if (raw.isEmpty()) {
+                                                ymStatusMessage = "Вставьте OAuth-токен или ссылку редиректа"
+                                                return@Button
+                                            }
+                                            ymLoading = true
+                                            ymStatusMessage = "Проверяем токен…"
+                                            scope.launch {
+                                                val res = runCatching { RustCoreBridge.connectYandexToken(raw) }
+                                                ymLoading = false
+                                                val status = res.getOrNull()
+                                                if (status != null) {
+                                                    ymConnected = true
+                                                    ymSavedAccount = status
+                                                    ymTokenInput = ""
+                                                    ymStatusMessage = "Яндекс Музыка подключена"
+                                                    RustCoreBridge.getStreamResolver(BuildConfig.VASYAN_API_BASE_URL)?.clearCache()
+                                                } else {
+                                                    ymStatusMessage = res.exceptionOrNull()?.message ?: "Не удалось подключить токен"
+                                                }
+                                            }
+                                        },
+                                        shape = VasyanShapes.Pill,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = VasyanColors.BtnPrimaryBg,
+                                            contentColor = VasyanColors.BtnPrimaryText
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = if (ymLoading) "Проверка…" else "Подключить",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            val intent = Intent(
+                                                Intent.ACTION_VIEW,
+                                                Uri.parse("https://oauth.yandex.ru/authorize?response_type=token&client_id=23cabbbdc6cd418abb4b39c32c41195d")
+                                            )
+                                            runCatching { context.startActivity(intent) }
+                                        }
+                                    ) {
+                                        Text("Токен", color = VasyanColors.TextSecondary)
+                                    }
+                                }
+                            }
+                            ymStatusMessage?.let { msg ->
+                                Text(
+                                    text = msg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = VasyanColors.TextSecondary,
+                                    softWrap = true
+                                )
+                            }
+                        }
+                    }
+
                     Surface(
                         shape = VasyanShapes.Panel,
                         color = VasyanColors.Fill,

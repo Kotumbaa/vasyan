@@ -9,6 +9,7 @@ import kotlinx.coroutines.withContext
 import vasyan.core.ffi.FfiDownloadResult
 import vasyan.core.ffi.FfiHttpHeader
 import vasyan.core.ffi.FfiResolvedStream
+import vasyan.core.ffi.FfiYandexAccountStatus
 import vasyan.core.ffi.FfiYouTubeDeviceCode
 import vasyan.core.ffi.FfiYouTubePollStatus
 import vasyan.core.ffi.VasyanApiClient
@@ -19,6 +20,11 @@ import vasyan.core.ffi.initVasyanCore
 import vasyan.core.ffi.measureFileLoudnessDb as ffiMeasureFileLoudnessDb
 import vasyan.core.ffi.resolveYoutubeAudio as ffiResolveYoutubeAudio
 import vasyan.core.ffi.vasyanCoreVersion
+import vasyan.core.ffi.yandexMusicConnectToken
+import vasyan.core.ffi.yandexMusicDisconnect
+import vasyan.core.ffi.yandexMusicIsConnected
+import vasyan.core.ffi.yandexMusicResolveTrack
+import vasyan.core.ffi.yandexMusicSavedAccount
 import vasyan.core.ffi.youtubeOauthDisconnect
 import vasyan.core.ffi.youtubeOauthIsConnected
 import vasyan.core.ffi.youtubeOauthPollToken
@@ -131,6 +137,40 @@ object RustCoreBridge {
         if (!isAvailable) return null
         return withContext(Dispatchers.IO) {
             youtubeOauthPollToken(info)
+        }
+    }
+
+    fun isYandexConnected(): Boolean =
+        if (isAvailable) runCatching { yandexMusicIsConnected() }.getOrDefault(false) else false
+
+    fun getYandexSavedAccount(): FfiYandexAccountStatus? =
+        if (isAvailable) runCatching { yandexMusicSavedAccount() }.getOrNull() else null
+
+    suspend fun connectYandexToken(rawToken: String): FfiYandexAccountStatus? {
+        if (!isAvailable) return null
+        return withContext(Dispatchers.IO) {
+            yandexMusicConnectToken(rawToken)
+        }
+    }
+
+    fun disconnectYandex() {
+        if (isAvailable) runCatching { yandexMusicDisconnect() }
+    }
+
+    suspend fun resolveYandexTrack(
+        trackId: String,
+        title: String,
+        artist: String,
+        durationMs: Long,
+    ): FfiResolvedStream? {
+        if (!isAvailable) return null
+        return withContext(Dispatchers.IO) {
+            yandexMusicResolveTrack(
+                trackId = trackId,
+                title = title,
+                artist = artist,
+                durationMs = durationMs.coerceAtLeast(0L).toULong(),
+            )
         }
     }
 }
