@@ -750,3 +750,134 @@ pub fn yandex_music_resolve_track(
         loudness_db: resolved.loudness_db,
     })
 }
+
+#[derive(uniffi::Record)]
+pub struct FfiUsbUac2DeviceInfo {
+    pub control_iface: u8,
+    pub streaming_iface: u8,
+    pub clock_id: u8,
+    pub has_hardware_volume: bool,
+    pub supported_rates: Vec<u32>,
+    pub max_bit_depth: u8,
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiUsbUac2Status {
+    pub is_open: bool,
+    pub is_playing: bool,
+    pub is_paused: bool,
+    pub is_ended: bool,
+    pub position_ms: u64,
+    pub duration_ms: u64,
+    pub sample_rate: u32,
+    pub bit_depth: u8,
+    pub subslot_size: u8,
+    pub has_hardware_volume: bool,
+    pub volume: f32,
+    pub error: Option<String>,
+}
+
+impl From<vasyan_core::usb_uac2::UsbUac2Status> for FfiUsbUac2Status {
+    fn from(s: vasyan_core::usb_uac2::UsbUac2Status) -> Self {
+        Self {
+            is_open: s.is_open,
+            is_playing: s.is_playing,
+            is_paused: s.is_paused,
+            is_ended: s.is_ended,
+            position_ms: s.position_ms,
+            duration_ms: s.duration_ms,
+            sample_rate: s.sample_rate,
+            bit_depth: s.bit_depth,
+            subslot_size: s.subslot_size,
+            has_hardware_volume: s.has_hardware_volume,
+            volume: s.volume,
+            error: s.error,
+        }
+    }
+}
+
+/// Direct userspace USB Audio Class 2.0 (UAC2) engine backed by Android `usbdevfs` + Symphonia.
+#[derive(uniffi::Object)]
+pub struct VasyanUsbAudioEngine {
+    engine: vasyan_core::usb_uac2::UsbUac2Engine,
+    cache_dir: PathBuf,
+}
+
+#[uniffi::export]
+impl VasyanUsbAudioEngine {
+    #[uniffi::constructor]
+    pub fn new(cache_dir: String) -> Arc<Self> {
+        Arc::new(Self {
+            engine: vasyan_core::usb_uac2::UsbUac2Engine::new(),
+            cache_dir: PathBuf::from(cache_dir),
+        })
+    }
+
+    pub fn open(
+        &self,
+        fd: i32,
+        raw_descriptors: Vec<u8>,
+    ) -> Result<FfiUsbUac2DeviceInfo, FfiError> {
+        let info = self
+            .engine
+            .open(fd, &raw_descriptors)
+            .map_err(FfiError::from)?;
+        Ok(FfiUsbUac2DeviceInfo {
+            control_iface: info.control_iface,
+            streaming_iface: info.streaming_iface,
+            clock_id: info.clock_id,
+            has_hardware_volume: info.has_hardware_volume,
+            supported_rates: info.supported_rates,
+            max_bit_depth: info.max_bit_depth,
+        })
+    }
+
+    pub fn play_source(
+        &self,
+        url_or_path: String,
+        is_hls: bool,
+        start_ms: u64,
+        volume: f32,
+    ) -> Result<FfiUsbUac2Status, FfiError> {
+        let status = self
+            .engine
+            .play_url(
+                http_client(),
+                &url_or_path,
+                is_hls,
+                &self.cache_dir,
+                start_ms,
+                volume,
+            )
+            .map_err(FfiError::from)?;
+        Ok(status.into())
+    }
+
+    pub fn pause(&self) {
+        self.engine.pause();
+    }
+
+    pub fn resume(&self) -> Result<(), FfiError> {
+        self.engine.resume().map_err(FfiError::from)
+    }
+
+    pub fn seek_ms(&self, ms: u64) -> Result<(), FfiError> {
+        self.engine.seek_ms(ms).map_err(FfiError::from)
+    }
+
+    pub fn set_volume(&self, volume: f32) {
+        self.engine.set_volume(volume);
+    }
+
+    pub fn stop(&self) {
+        self.engine.stop();
+    }
+
+    pub fn close_device(&self) {
+        self.engine.close();
+    }
+
+    pub fn status(&self) -> FfiUsbUac2Status {
+        self.engine.status().into()
+    }
+}

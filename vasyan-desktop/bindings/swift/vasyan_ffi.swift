@@ -399,6 +399,22 @@ fileprivate class UniffiHandleMap<T> {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterUInt8: FfiConverterPrimitive {
+    typealias FfiType = UInt8
+    typealias SwiftType = UInt8
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt8 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: UInt8, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterUInt16: FfiConverterPrimitive {
     typealias FfiType = UInt16
     typealias SwiftType = UInt16
@@ -424,6 +440,22 @@ fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
     }
 
     public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterInt32: FfiConverterPrimitive {
+    typealias FfiType = Int32
+    typealias SwiftType = Int32
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Int32 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Int32, into buf: inout [UInt8]) {
         writeInt(&buf, lower(value))
     }
 }
@@ -538,6 +570,24 @@ fileprivate struct FfiConverterString: FfiConverter {
         let len = Int32(value.utf8.count)
         writeInt(&buf, len)
         writeBytes(&buf, value.utf8)
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterData: FfiConverterRustBuffer {
+    typealias SwiftType = Data
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Data {
+        let len: Int32 = try readInt(&buf)
+        return Data(try readBytes(&buf, count: Int(len)))
+    }
+
+    public static func write(_ value: Data, into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        writeBytes(&buf, value)
     }
 }
 
@@ -1367,6 +1417,214 @@ public func FfiConverterTypeVasyanStreamResolver_lower(_ value: VasyanStreamReso
 }
 
 
+
+
+/**
+ * Direct userspace USB Audio Class 2.0 (UAC2) engine backed by Android `usbdevfs` + Symphonia.
+ */
+public protocol VasyanUsbAudioEngineProtocol : AnyObject {
+    
+    func closeDevice() 
+    
+    func `open`(fd: Int32, rawDescriptors: Data) throws  -> FfiUsbUac2DeviceInfo
+    
+    func pause() 
+    
+    func playSource(urlOrPath: String, isHls: Bool, startMs: UInt64, volume: Float) throws  -> FfiUsbUac2Status
+    
+    func resume() throws 
+    
+    func seekMs(ms: UInt64) throws 
+    
+    func setVolume(volume: Float) 
+    
+    func status()  -> FfiUsbUac2Status
+    
+    func stop() 
+    
+}
+
+/**
+ * Direct userspace USB Audio Class 2.0 (UAC2) engine backed by Android `usbdevfs` + Symphonia.
+ */
+open class VasyanUsbAudioEngine:
+    VasyanUsbAudioEngineProtocol {
+    fileprivate let pointer: UnsafeMutableRawPointer!
+
+    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoPointer {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+    required public init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
+        self.pointer = pointer
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noPointer: NoPointer) {
+        self.pointer = nil
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiClonePointer() -> UnsafeMutableRawPointer {
+        return try! rustCall { uniffi_vasyan_ffi_fn_clone_vasyanusbaudioengine(self.pointer, $0) }
+    }
+public convenience init(cacheDir: String) {
+    let pointer =
+        try! rustCall() {
+    uniffi_vasyan_ffi_fn_constructor_vasyanusbaudioengine_new(
+        FfiConverterString.lower(cacheDir),$0
+    )
+}
+    self.init(unsafeFromRawPointer: pointer)
+}
+
+    deinit {
+        guard let pointer = pointer else {
+            return
+        }
+
+        try! rustCall { uniffi_vasyan_ffi_fn_free_vasyanusbaudioengine(pointer, $0) }
+    }
+
+    
+
+    
+open func closeDevice() {try! rustCall() {
+    uniffi_vasyan_ffi_fn_method_vasyanusbaudioengine_close_device(self.uniffiClonePointer(),$0
+    )
+}
+}
+    
+open func `open`(fd: Int32, rawDescriptors: Data)throws  -> FfiUsbUac2DeviceInfo {
+    return try  FfiConverterTypeFfiUsbUac2DeviceInfo.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_vasyan_ffi_fn_method_vasyanusbaudioengine_open(self.uniffiClonePointer(),
+        FfiConverterInt32.lower(fd),
+        FfiConverterData.lower(rawDescriptors),$0
+    )
+})
+}
+    
+open func pause() {try! rustCall() {
+    uniffi_vasyan_ffi_fn_method_vasyanusbaudioengine_pause(self.uniffiClonePointer(),$0
+    )
+}
+}
+    
+open func playSource(urlOrPath: String, isHls: Bool, startMs: UInt64, volume: Float)throws  -> FfiUsbUac2Status {
+    return try  FfiConverterTypeFfiUsbUac2Status.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_vasyan_ffi_fn_method_vasyanusbaudioengine_play_source(self.uniffiClonePointer(),
+        FfiConverterString.lower(urlOrPath),
+        FfiConverterBool.lower(isHls),
+        FfiConverterUInt64.lower(startMs),
+        FfiConverterFloat.lower(volume),$0
+    )
+})
+}
+    
+open func resume()throws  {try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_vasyan_ffi_fn_method_vasyanusbaudioengine_resume(self.uniffiClonePointer(),$0
+    )
+}
+}
+    
+open func seekMs(ms: UInt64)throws  {try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_vasyan_ffi_fn_method_vasyanusbaudioengine_seek_ms(self.uniffiClonePointer(),
+        FfiConverterUInt64.lower(ms),$0
+    )
+}
+}
+    
+open func setVolume(volume: Float) {try! rustCall() {
+    uniffi_vasyan_ffi_fn_method_vasyanusbaudioengine_set_volume(self.uniffiClonePointer(),
+        FfiConverterFloat.lower(volume),$0
+    )
+}
+}
+    
+open func status() -> FfiUsbUac2Status {
+    return try!  FfiConverterTypeFfiUsbUac2Status.lift(try! rustCall() {
+    uniffi_vasyan_ffi_fn_method_vasyanusbaudioengine_status(self.uniffiClonePointer(),$0
+    )
+})
+}
+    
+open func stop() {try! rustCall() {
+    uniffi_vasyan_ffi_fn_method_vasyanusbaudioengine_stop(self.uniffiClonePointer(),$0
+    )
+}
+}
+    
+
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeVasyanUsbAudioEngine: FfiConverter {
+
+    typealias FfiType = UnsafeMutableRawPointer
+    typealias SwiftType = VasyanUsbAudioEngine
+
+    public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> VasyanUsbAudioEngine {
+        return VasyanUsbAudioEngine(unsafeFromRawPointer: pointer)
+    }
+
+    public static func lower(_ value: VasyanUsbAudioEngine) -> UnsafeMutableRawPointer {
+        return value.uniffiClonePointer()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> VasyanUsbAudioEngine {
+        let v: UInt64 = try readInt(&buf)
+        // The Rust code won't compile if a pointer won't fit in a UInt64.
+        // We have to go via `UInt` because that's the thing that's the size of a pointer.
+        let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
+        if (ptr == nil) {
+            throw UniffiInternalError.unexpectedNullPointer
+        }
+        return try lift(ptr!)
+    }
+
+    public static func write(_ value: VasyanUsbAudioEngine, into buf: inout [UInt8]) {
+        // This fiddling is because `Int` is the thing that's the same size as a pointer.
+        // The Rust code won't compile if a pointer won't fit in a `UInt64`.
+        writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
+    }
+}
+
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeVasyanUsbAudioEngine_lift(_ pointer: UnsafeMutableRawPointer) throws -> VasyanUsbAudioEngine {
+    return try FfiConverterTypeVasyanUsbAudioEngine.lift(pointer)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeVasyanUsbAudioEngine_lower(_ value: VasyanUsbAudioEngine) -> UnsafeMutableRawPointer {
+    return FfiConverterTypeVasyanUsbAudioEngine.lower(value)
+}
+
+
 public struct FfiAuthSession {
     public var accessToken: String
     public var refreshToken: String
@@ -1816,6 +2074,250 @@ public func FfiConverterTypeFfiResolvedStream_lift(_ buf: RustBuffer) throws -> 
 #endif
 public func FfiConverterTypeFfiResolvedStream_lower(_ value: FfiResolvedStream) -> RustBuffer {
     return FfiConverterTypeFfiResolvedStream.lower(value)
+}
+
+
+public struct FfiUsbUac2DeviceInfo {
+    public var controlIface: UInt8
+    public var streamingIface: UInt8
+    public var clockId: UInt8
+    public var hasHardwareVolume: Bool
+    public var supportedRates: [UInt32]
+    public var maxBitDepth: UInt8
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(controlIface: UInt8, streamingIface: UInt8, clockId: UInt8, hasHardwareVolume: Bool, supportedRates: [UInt32], maxBitDepth: UInt8) {
+        self.controlIface = controlIface
+        self.streamingIface = streamingIface
+        self.clockId = clockId
+        self.hasHardwareVolume = hasHardwareVolume
+        self.supportedRates = supportedRates
+        self.maxBitDepth = maxBitDepth
+    }
+}
+
+
+
+extension FfiUsbUac2DeviceInfo: Equatable, Hashable {
+    public static func ==(lhs: FfiUsbUac2DeviceInfo, rhs: FfiUsbUac2DeviceInfo) -> Bool {
+        if lhs.controlIface != rhs.controlIface {
+            return false
+        }
+        if lhs.streamingIface != rhs.streamingIface {
+            return false
+        }
+        if lhs.clockId != rhs.clockId {
+            return false
+        }
+        if lhs.hasHardwareVolume != rhs.hasHardwareVolume {
+            return false
+        }
+        if lhs.supportedRates != rhs.supportedRates {
+            return false
+        }
+        if lhs.maxBitDepth != rhs.maxBitDepth {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(controlIface)
+        hasher.combine(streamingIface)
+        hasher.combine(clockId)
+        hasher.combine(hasHardwareVolume)
+        hasher.combine(supportedRates)
+        hasher.combine(maxBitDepth)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiUsbUac2DeviceInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiUsbUac2DeviceInfo {
+        return
+            try FfiUsbUac2DeviceInfo(
+                controlIface: FfiConverterUInt8.read(from: &buf), 
+                streamingIface: FfiConverterUInt8.read(from: &buf), 
+                clockId: FfiConverterUInt8.read(from: &buf), 
+                hasHardwareVolume: FfiConverterBool.read(from: &buf), 
+                supportedRates: FfiConverterSequenceUInt32.read(from: &buf), 
+                maxBitDepth: FfiConverterUInt8.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiUsbUac2DeviceInfo, into buf: inout [UInt8]) {
+        FfiConverterUInt8.write(value.controlIface, into: &buf)
+        FfiConverterUInt8.write(value.streamingIface, into: &buf)
+        FfiConverterUInt8.write(value.clockId, into: &buf)
+        FfiConverterBool.write(value.hasHardwareVolume, into: &buf)
+        FfiConverterSequenceUInt32.write(value.supportedRates, into: &buf)
+        FfiConverterUInt8.write(value.maxBitDepth, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiUsbUac2DeviceInfo_lift(_ buf: RustBuffer) throws -> FfiUsbUac2DeviceInfo {
+    return try FfiConverterTypeFfiUsbUac2DeviceInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiUsbUac2DeviceInfo_lower(_ value: FfiUsbUac2DeviceInfo) -> RustBuffer {
+    return FfiConverterTypeFfiUsbUac2DeviceInfo.lower(value)
+}
+
+
+public struct FfiUsbUac2Status {
+    public var isOpen: Bool
+    public var isPlaying: Bool
+    public var isPaused: Bool
+    public var isEnded: Bool
+    public var positionMs: UInt64
+    public var durationMs: UInt64
+    public var sampleRate: UInt32
+    public var bitDepth: UInt8
+    public var subslotSize: UInt8
+    public var hasHardwareVolume: Bool
+    public var volume: Float
+    public var error: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(isOpen: Bool, isPlaying: Bool, isPaused: Bool, isEnded: Bool, positionMs: UInt64, durationMs: UInt64, sampleRate: UInt32, bitDepth: UInt8, subslotSize: UInt8, hasHardwareVolume: Bool, volume: Float, error: String?) {
+        self.isOpen = isOpen
+        self.isPlaying = isPlaying
+        self.isPaused = isPaused
+        self.isEnded = isEnded
+        self.positionMs = positionMs
+        self.durationMs = durationMs
+        self.sampleRate = sampleRate
+        self.bitDepth = bitDepth
+        self.subslotSize = subslotSize
+        self.hasHardwareVolume = hasHardwareVolume
+        self.volume = volume
+        self.error = error
+    }
+}
+
+
+
+extension FfiUsbUac2Status: Equatable, Hashable {
+    public static func ==(lhs: FfiUsbUac2Status, rhs: FfiUsbUac2Status) -> Bool {
+        if lhs.isOpen != rhs.isOpen {
+            return false
+        }
+        if lhs.isPlaying != rhs.isPlaying {
+            return false
+        }
+        if lhs.isPaused != rhs.isPaused {
+            return false
+        }
+        if lhs.isEnded != rhs.isEnded {
+            return false
+        }
+        if lhs.positionMs != rhs.positionMs {
+            return false
+        }
+        if lhs.durationMs != rhs.durationMs {
+            return false
+        }
+        if lhs.sampleRate != rhs.sampleRate {
+            return false
+        }
+        if lhs.bitDepth != rhs.bitDepth {
+            return false
+        }
+        if lhs.subslotSize != rhs.subslotSize {
+            return false
+        }
+        if lhs.hasHardwareVolume != rhs.hasHardwareVolume {
+            return false
+        }
+        if lhs.volume != rhs.volume {
+            return false
+        }
+        if lhs.error != rhs.error {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(isOpen)
+        hasher.combine(isPlaying)
+        hasher.combine(isPaused)
+        hasher.combine(isEnded)
+        hasher.combine(positionMs)
+        hasher.combine(durationMs)
+        hasher.combine(sampleRate)
+        hasher.combine(bitDepth)
+        hasher.combine(subslotSize)
+        hasher.combine(hasHardwareVolume)
+        hasher.combine(volume)
+        hasher.combine(error)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiUsbUac2Status: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiUsbUac2Status {
+        return
+            try FfiUsbUac2Status(
+                isOpen: FfiConverterBool.read(from: &buf), 
+                isPlaying: FfiConverterBool.read(from: &buf), 
+                isPaused: FfiConverterBool.read(from: &buf), 
+                isEnded: FfiConverterBool.read(from: &buf), 
+                positionMs: FfiConverterUInt64.read(from: &buf), 
+                durationMs: FfiConverterUInt64.read(from: &buf), 
+                sampleRate: FfiConverterUInt32.read(from: &buf), 
+                bitDepth: FfiConverterUInt8.read(from: &buf), 
+                subslotSize: FfiConverterUInt8.read(from: &buf), 
+                hasHardwareVolume: FfiConverterBool.read(from: &buf), 
+                volume: FfiConverterFloat.read(from: &buf), 
+                error: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiUsbUac2Status, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.isOpen, into: &buf)
+        FfiConverterBool.write(value.isPlaying, into: &buf)
+        FfiConverterBool.write(value.isPaused, into: &buf)
+        FfiConverterBool.write(value.isEnded, into: &buf)
+        FfiConverterUInt64.write(value.positionMs, into: &buf)
+        FfiConverterUInt64.write(value.durationMs, into: &buf)
+        FfiConverterUInt32.write(value.sampleRate, into: &buf)
+        FfiConverterUInt8.write(value.bitDepth, into: &buf)
+        FfiConverterUInt8.write(value.subslotSize, into: &buf)
+        FfiConverterBool.write(value.hasHardwareVolume, into: &buf)
+        FfiConverterFloat.write(value.volume, into: &buf)
+        FfiConverterOptionString.write(value.error, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiUsbUac2Status_lift(_ buf: RustBuffer) throws -> FfiUsbUac2Status {
+    return try FfiConverterTypeFfiUsbUac2Status.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiUsbUac2Status_lower(_ value: FfiUsbUac2Status) -> RustBuffer {
+    return FfiConverterTypeFfiUsbUac2Status.lower(value)
 }
 
 
@@ -2344,6 +2846,31 @@ fileprivate struct FfiConverterOptionTypeFfiYandexAccountStatus: FfiConverterRus
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceUInt32: FfiConverterRustBuffer {
+    typealias SwiftType = [UInt32]
+
+    public static func write(_ value: [UInt32], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterUInt32.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [UInt32] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [UInt32]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterUInt32.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
     typealias SwiftType = [String]
 
@@ -2685,6 +3212,33 @@ private var initializationResult: InitializationResult = {
     if (uniffi_vasyan_ffi_checksum_method_vasyanstreamresolver_resolve_track() != 40685) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vasyan_ffi_checksum_method_vasyanusbaudioengine_close_device() != 12146) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vasyan_ffi_checksum_method_vasyanusbaudioengine_open() != 5761) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vasyan_ffi_checksum_method_vasyanusbaudioengine_pause() != 38385) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vasyan_ffi_checksum_method_vasyanusbaudioengine_play_source() != 49683) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vasyan_ffi_checksum_method_vasyanusbaudioengine_resume() != 23223) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vasyan_ffi_checksum_method_vasyanusbaudioengine_seek_ms() != 54412) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vasyan_ffi_checksum_method_vasyanusbaudioengine_set_volume() != 6933) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vasyan_ffi_checksum_method_vasyanusbaudioengine_status() != 12505) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vasyan_ffi_checksum_method_vasyanusbaudioengine_stop() != 45448) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vasyan_ffi_checksum_constructor_vasyanapiclient_new() != 11390) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -2695,6 +3249,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vasyan_ffi_checksum_constructor_vasyanstreamresolver_new() != 39698) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vasyan_ffi_checksum_constructor_vasyanusbaudioengine_new() != 51272) {
         return InitializationResult.apiChecksumMismatch
     }
 

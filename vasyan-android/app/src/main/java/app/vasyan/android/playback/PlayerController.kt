@@ -109,6 +109,77 @@ class PlayerController(
     /** Set by LanConnectManager; routes playback/controls to active Slave when this device is Master. */
     var remoteBridge: RemotePlaybackBridge? = null
 
+    private var usbUac2Controller: UsbUac2Controller? = null
+    private var isUac2PlaybackActive: Boolean = false
+    private var uac2MonitorJob: Job? = null
+
+    fun attachUsbUac2Controller(controller: UsbUac2Controller) {
+        usbUac2Controller = controller
+        controller.onDeviceDetached = {
+            if (isUac2PlaybackActive) {
+                stopUac2Session(updatePaused = true)
+            }
+        }
+        controller.onAudioFocusLost = {
+            if (isUac2PlaybackActive) {
+                stopUac2Session(updatePaused = true)
+            }
+        }
+    }
+
+    private fun stopUac2Session(updatePaused: Boolean) {
+        uac2MonitorJob?.cancel()
+        uac2MonitorJob = null
+        isUac2PlaybackActive = false
+        usbUac2Controller?.stopAndRelease()
+        if (updatePaused) {
+            _state.update { it.copy(isPlaying = false, isBuffering = false) }
+        }
+    }
+
+    private fun startUac2Monitor() {
+        uac2MonitorJob?.cancel()
+        uac2MonitorJob = scope.launch {
+            while (isActive && isUac2PlaybackActive) {
+                val st = usbUac2Controller?.pollStatus()
+                if (st == null) {
+                    delay(300L)
+                    continue
+                }
+                if (st.error != null) {
+                    stopUac2Session(updatePaused = true)
+                    _state.update { it.copy(errorMessage = st.error) }
+                    break
+                }
+                _state.update {
+                    it.copy(
+                        positionMs = st.positionMs.toLong().coerceAtLeast(0L),
+                        durationMs = st.durationMs.toLong().takeIf { d -> d > 0L } ?: it.durationMs,
+                        isPlaying = st.isPlaying,
+                    )
+                }
+                if (st.isEnded) {
+                    val current = _state.value
+                    when (current.repeatMode) {
+                        RepeatMode.ONE -> {
+                            usbUac2Controller?.seekTo(0L)
+                        }
+                        RepeatMode.ALL -> {
+                            if (current.currentIndex < current.queue.lastIndex) {
+                                next()
+                            } else if (current.queue.isNotEmpty()) {
+                                playIndex(0)
+                            }
+                        }
+                        RepeatMode.OFF -> next()
+                    }
+                    break
+                }
+                delay(250L)
+            }
+        }
+    }
+
     private var mediaController: MediaController? = null
     private var resolveJob: Job? = null
     private var prefetchJob: Job? = null
@@ -428,6 +499,14 @@ class PlayerController(
     }
 
     fun playLocal() {
+        if (isUac2PlaybackActive) {
+            remoteBridge?.onLocalPlaybackClaimed()
+            if (usbUac2Controller?.resume() == true) {
+                _state.update { it.copy(isPlaying = true, errorMessage = null) }
+                startUac2Monitor()
+            }
+            return
+        }
         val controller = mediaController ?: return
         remoteBridge?.onLocalPlaybackClaimed()
         onBeforeLocalPlayback?.invoke()
@@ -442,6 +521,13 @@ class PlayerController(
     }
 
     fun pauseLocal() {
+        if (isUac2PlaybackActive) {
+            uac2MonitorJob?.cancel()
+            uac2MonitorJob = null
+            usbUac2Controller?.pause()
+            _state.update { it.copy(isPlaying = false) }
+            return
+        }
         val controller = mediaController ?: return
         if (isRemoteSessionAttached()) return
         _state.update { it.copy(isPlaying = false) }
@@ -452,6 +538,10 @@ class PlayerController(
     }
 
     fun setLocalVolume(volume: Float) {
+        if (isUac2PlaybackActive) {
+            usbUac2Controller?.setVolume(volume)
+            return
+        }
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
         val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         val target = (volume.coerceIn(0f, 1f) * max).toInt().coerceIn(0, max)
@@ -459,6 +549,9 @@ class PlayerController(
     }
 
     fun getLocalVolume(): Float {
+        if (isUac2PlaybackActive) {
+            return usbUac2Controller?.state?.value?.volume ?: 1f
+        }
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 1f
         val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         return (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max).coerceIn(0f, 1f)
@@ -485,6 +578,10 @@ class PlayerController(
             remoteBridge?.sendSlaveCommand("toggle")
             return
         }
+        if (isUac2PlaybackActive) {
+            if (_state.value.isPlaying) pauseLocal() else playLocal()
+            return
+        }
         val controller = mediaController ?: return
         val currentlyPlaying = _state.value.isPlaying || (!isRemoteSessionAttached() && (controller.isPlaying || controller.playWhenReady))
         if (currentlyPlaying) {
@@ -505,6 +602,12 @@ class PlayerController(
     }
 
     fun seekLocal(positionMs: Long) {
+        if (isUac2PlaybackActive) {
+            val clamped = positionMs.coerceAtLeast(0L)
+            usbUac2Controller?.seekTo(clamped)
+            _state.update { it.copy(positionMs = clamped) }
+            return
+        }
         val controller = mediaController ?: return
         onBeforeLocalPlayback?.invoke()
         val clamped = positionMs.coerceAtLeast(0L)
@@ -713,6 +816,40 @@ class PlayerController(
                         streamResolver.putCached(track.id, fresh)
                     }
                 }
+                val uac2 = usbUac2Controller
+                val useUac2 = playbackPreferencesStore?.preferences?.value?.usbDirectUac2Enabled == true &&
+                    uac2?.canPlayDirect() == true
+                if (useUac2 && uac2 != null) {
+                    runCatching { mediaController?.pause() }
+                    stopPositionTicker()
+                    val uac2Res = uac2.playSource(
+                        urlOrPath = resolvedPlayable.url,
+                        isHls = resolvedPlayable.isHls,
+                        startMs = clampedInitialPos,
+                    )
+                    if (uac2Res.isSuccess) {
+                        val st = uac2Res.getOrThrow()
+                        isUac2PlaybackActive = true
+                        _state.update {
+                            it.copy(
+                                activeStreamSource = "${resolvedPlayable.sourceLabel}·USB",
+                                isPlaying = st.isPlaying,
+                                isBuffering = false,
+                                durationMs = st.durationMs.toLong().takeIf { d -> d > 0L } ?: it.durationMs,
+                                errorMessage = null,
+                            )
+                        }
+                        startUac2Monitor()
+                        prefetchNextTrack(index)
+                        return@runCatching
+                    } else {
+                        Log.w("PlayerController", "UAC2 failed, falling back to ExoPlayer: ${uac2Res.exceptionOrNull()?.message}")
+                        isUac2PlaybackActive = false
+                    }
+                } else if (isUac2PlaybackActive) {
+                    stopUac2Session(updatePaused = false)
+                }
+
                 _state.update { it.copy(activeStreamSource = resolvedPlayable.sourceLabel) }
                 val playUri = Uri.parse(resolvedPlayable.url)
                 val controller = ensureController()
@@ -842,6 +979,7 @@ class PlayerController(
 
     fun release() {
         stopPositionTicker()
+        stopUac2Session(updatePaused = false)
         resolveJob?.cancel()
         lyricsController.cancel()
         prefetchJob?.cancel()

@@ -15,6 +15,7 @@ import vasyan.core.ffi.FfiYouTubePollStatus
 import vasyan.core.ffi.VasyanApiClient
 import vasyan.core.ffi.VasyanPlaybackCore
 import vasyan.core.ffi.VasyanStreamResolver
+import vasyan.core.ffi.VasyanUsbAudioEngine
 import vasyan.core.ffi.downloadStreamToFile as ffiDownloadStreamToFile
 import vasyan.core.ffi.initVasyanCore
 import vasyan.core.ffi.measureFileLoudnessDb as ffiMeasureFileLoudnessDb
@@ -60,6 +61,11 @@ object RustCoreBridge {
     fun createPlaybackCore(): VasyanPlaybackCore? {
         if (!isAvailable) return null
         return runCatching { VasyanPlaybackCore() }.getOrNull()
+    }
+
+    fun createUsbAudioEngine(cacheDir: String): VasyanUsbAudioEngine? {
+        if (!isAvailable) return null
+        return runCatching { VasyanUsbAudioEngine(cacheDir) }.getOrNull()
     }
 
     fun createHttpExecutor(baseUrl: String): RawHttpExecutor? {

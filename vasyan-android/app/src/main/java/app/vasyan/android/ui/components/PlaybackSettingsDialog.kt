@@ -25,6 +25,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -59,6 +61,7 @@ import app.vasyan.android.core.RustCoreBridge
 import app.vasyan.android.playback.PlaybackPreferences
 import app.vasyan.android.playback.PreferredPlatform
 import app.vasyan.android.playback.UsbAudioStatus
+import app.vasyan.android.playback.UsbUac2UiState
 import app.vasyan.android.ui.theme.VasyanColors
 import app.vasyan.android.ui.theme.VasyanMotion
 import app.vasyan.android.ui.theme.VasyanShapes
@@ -81,6 +84,9 @@ fun PlaybackSettingsDialog(
     val appContainer = remember(context) { (context.applicationContext as? VasyanApplication)?.container }
     val usbStatus = appContainer?.usbBitPerfectManager?.status?.collectAsState()?.value ?: UsbAudioStatus(
         enabled = preferences.usbBitPerfectEnabled,
+    )
+    val uac2State = appContainer?.usbUac2Controller?.state?.collectAsState()?.value ?: UsbUac2UiState(
+        volume = preferences.usbHardwareVolume,
     )
     val scope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotion()
@@ -242,15 +248,19 @@ fun PlaybackSettingsDialog(
                         ) {
                             Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                                 Text(
-                                    text = "USB-ЦАП (Bit-Perfect)",
+                                    text = "Прямой USB-драйвер (UAC2)",
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                                     color = VasyanColors.TextPrimary,
                                     softWrap = true
                                 )
                                 Text(
-                                    text = usbStatus.statusSummary,
+                                    text = if (uac2State.isUac2DeviceConnected) {
+                                        uac2State.statusSummary
+                                    } else {
+                                        "Обходит AudioFlinger и ресемплинг One UI напрямую через usbdevfs"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (usbStatus.isBitPerfectActive) {
+                                    color = if (uac2State.isActive && uac2State.isPlaying) {
                                         VasyanColors.TextPrimary
                                     } else {
                                         VasyanColors.TextSecondary
@@ -259,10 +269,14 @@ fun PlaybackSettingsDialog(
                                 )
                             }
                             Switch(
-                                checked = preferences.usbBitPerfectEnabled,
+                                checked = preferences.usbDirectUac2Enabled,
                                 onCheckedChange = { enabled ->
-                                    appContainer?.playbackPreferencesStore?.setUsbBitPerfectEnabled(enabled)
-                                    appContainer?.usbBitPerfectManager?.setEnabled(enabled)
+                                    appContainer?.playbackPreferencesStore?.setUsbDirectUac2Enabled(enabled)
+                                    if (!enabled) {
+                                        appContainer?.usbUac2Controller?.stopAndRelease()
+                                    } else {
+                                        appContainer?.usbUac2Controller?.refreshDeviceState()
+                                    }
                                 },
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = VasyanColors.BtnPrimaryText,
@@ -273,20 +287,20 @@ fun PlaybackSettingsDialog(
                                 )
                             )
                         }
-                        usbStatus.connectedDeviceName?.let { name ->
-                            val vidSuffix = usbStatus.usbVidPid?.let { " ($it)" }.orEmpty()
+                        val dacName = uac2State.deviceName ?: usbStatus.connectedDeviceName
+                        val dacVidPid = uac2State.vidPid ?: usbStatus.usbVidPid
+                        if (dacName != null) {
+                            val vidSuffix = dacVidPid?.let { " ($it)" }.orEmpty()
                             Text(
-                                text = "Устройство: $name$vidSuffix",
+                                text = "Устройство: $dacName$vidSuffix",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = VasyanColors.TextSecondary,
                                 softWrap = true
                             )
                         }
-                        if (usbStatus.connectedDeviceName != null && usbStatus.isApiSupported) {
-                            val supportLine = usbStatus.supportedBitPerfectSummary
-                                ?: "нет профилей BIT_PERFECT"
+                        uac2State.supportedRatesSummary?.let { rates ->
                             Text(
-                                text = "Поддержка One UI: $supportLine",
+                                text = "Частоты ЦАП: $rates",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = VasyanColors.TextSecondary,
                                 softWrap = true
@@ -304,12 +318,55 @@ fun PlaybackSettingsDialog(
                                 softWrap = true
                             )
                         }
+                        if (uac2State.isUac2DeviceConnected && !uac2State.hasPermission) {
+                            Button(
+                                onClick = { appContainer?.usbUac2Controller?.requestPermission() },
+                                shape = VasyanShapes.Pill,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = VasyanColors.BtnPrimaryBg,
+                                    contentColor = VasyanColors.BtnPrimaryText
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Выдать доступ к USB-ЦАП",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                            }
+                        } else if (preferences.usbDirectUac2Enabled && uac2State.isUac2DeviceConnected && uac2State.hasPermission) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = if (uac2State.hasHardwareVolume) {
+                                        "Громкость ЦАП (аппаратная): ${(uac2State.volume * 100).toInt()}%"
+                                    } else {
+                                        "Громкость USB: ${(uac2State.volume * 100).toInt()}%"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = VasyanColors.TextSecondary,
+                                    softWrap = true
+                                )
+                                Slider(
+                                    value = uac2State.volume,
+                                    onValueChange = { vol ->
+                                        appContainer?.usbUac2Controller?.setVolume(vol)
+                                    },
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = VasyanColors.BtnPrimaryBg,
+                                        activeTrackColor = VasyanColors.BtnPrimaryBg,
+                                        inactiveTrackColor = VasyanColors.FillStrong
+                                    )
+                                )
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End
                         ) {
                             TextButton(
-                                onClick = { appContainer?.usbBitPerfectManager?.refresh() }
+                                onClick = {
+                                    appContainer?.usbBitPerfectManager?.refresh()
+                                    appContainer?.usbUac2Controller?.refreshDeviceState()
+                                }
                             ) {
                                 Text("Обновить статус USB", color = VasyanColors.TextSecondary)
                             }

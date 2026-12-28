@@ -22,6 +22,7 @@ import app.vasyan.android.playback.PlayerController
 import app.vasyan.android.playback.TrackDownloadManager
 import app.vasyan.android.playback.TrackLoudnessStore
 import app.vasyan.android.playback.UsbBitPerfectManager
+import app.vasyan.android.playback.UsbUac2Controller
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -79,6 +80,13 @@ class AppContainer(context: Context) {
 
     val playbackPreferencesStore = PlaybackPreferencesStore(appContext)
     val usbBitPerfectManager = UsbBitPerfectManager(appContext)
+    val usbUac2Controller = UsbUac2Controller(
+        context = appContext,
+        preferencesStore = playbackPreferencesStore,
+        scope = appScope,
+    ).apply {
+        start()
+    }
 
     val loudnessStore = TrackLoudnessStore(
         context = appContext,
@@ -101,7 +109,10 @@ class AppContainer(context: Context) {
         scope = appScope,
         loudnessStore = loudnessStore,
         playbackPreferencesStore = playbackPreferencesStore
-    ).also { it.downloadManager = downloadManager }
+    ).also {
+        it.downloadManager = downloadManager
+        it.attachUsbUac2Controller(usbUac2Controller)
+    }
 
     val lanConnectManager = LanConnectManager(
         context = appContext,

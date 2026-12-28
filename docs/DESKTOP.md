@@ -61,6 +61,7 @@ vasyan-desktop\
 │       ├── lan_connect.rs        # LAN Connect (UDP discovery 45788 + WebSocket 45789, совместим с Android)
 │       ├── models.rs             # Доменные модели треков/плейлистов/сессии/лирики
 │       ├── storage.rs            # Сессия/громкость/платформа (%APPDATA%\vasyan-rs) и кэш аудио (%LOCALAPPDATA%\vasyan-rs\cache)
+│       ├── usb_uac2.rs           # Парсер дескрипторов UAC2 и прямой Android `usbdevfs` isochronous-движок (Symphonia integer PCM, Feature Unit volume, async feedback)
 │       ├── yandex_music.rs       # Стриминг через Яндекс Музыку по локальному OAuth-токену (`flac-mp4` lossless через `/get-file-info` + HMAC-SHA256, fallback на `aac`/`mp3`, строгое сопоставление записи)
 │       ├── yt_dlp.rs             # Опциональный desktop fallback через yt-dlp (VASYAN_YT_DLP_PATH / рядом с exe / %APPDATA%\vasyan-rs\bin / PATH, Symphonia-совместимые m4a/aac/mp3, CREATE_NO_WINDOW)
 │       └── logger.rs             # Логирование в %APPDATA%\vasyan-rs\debug.log и секцию «Дебаг-лог» в Настройках
