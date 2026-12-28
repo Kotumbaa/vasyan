@@ -23,6 +23,7 @@ data class PlaybackPreferences(
     val usbBitPerfectEnabled: Boolean = true,
     val usbDirectUac2Enabled: Boolean = false,
     val usbHardwareVolume: Float = 0.70f,
+    val usbCaptureWavEnabled: Boolean = false,
 )
 
 class PlaybackPreferencesStore(context: Context) {
@@ -38,12 +39,14 @@ class PlaybackPreferencesStore(context: Context) {
         val usbBitPerfect = prefs.getBoolean(KEY_USB_BIT_PERFECT, true)
         val usbDirectUac2 = prefs.getBoolean(KEY_USB_DIRECT_UAC2, false)
         val usbHwVol = prefs.getFloat(KEY_USB_HARDWARE_VOLUME, 0.70f).coerceIn(0f, 1f)
+        val usbCaptureWav = prefs.getBoolean(KEY_USB_CAPTURE_WAV, false)
         return PlaybackPreferences(
             hasPlatformPriority = hasPriority,
             preferredPlatform = platform,
             usbBitPerfectEnabled = usbBitPerfect,
             usbDirectUac2Enabled = usbDirectUac2,
             usbHardwareVolume = usbHwVol,
+            usbCaptureWavEnabled = usbCaptureWav,
         )
     }
 
@@ -73,6 +76,11 @@ class PlaybackPreferencesStore(context: Context) {
         _preferences.value = _preferences.value.copy(usbHardwareVolume = clamped)
     }
 
+    fun setUsbCaptureWavEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_USB_CAPTURE_WAV, enabled).apply()
+        _preferences.value = _preferences.value.copy(usbCaptureWavEnabled = enabled)
+    }
+
     private companion object {
         const val PREFS_NAME = "vasyan_playback_prefs"
         const val KEY_HAS_PRIORITY = "has_platform_priority"
@@ -80,5 +88,6 @@ class PlaybackPreferencesStore(context: Context) {
         const val KEY_USB_BIT_PERFECT = "usb_bit_perfect_enabled"
         const val KEY_USB_DIRECT_UAC2 = "usb_direct_uac2_enabled"
         const val KEY_USB_HARDWARE_VOLUME = "usb_hardware_volume"
+        const val KEY_USB_CAPTURE_WAV = "usb_capture_wav_enabled"
     }
 }

@@ -844,6 +844,8 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -971,6 +973,8 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_vasyan_ffi_fn_method_vasyanusbaudioengine_seek_ms(`ptr`: Pointer,`ms`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    fun uniffi_vasyan_ffi_fn_method_vasyanusbaudioengine_set_capture_wav_enabled(`ptr`: Pointer,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_vasyan_ffi_fn_method_vasyanusbaudioengine_set_volume(`ptr`: Pointer,`volume`: Float,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_vasyan_ffi_fn_method_vasyanusbaudioengine_status(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
@@ -1223,6 +1227,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_vasyan_ffi_checksum_method_vasyanusbaudioengine_seek_ms(
     ): Short
+    fun uniffi_vasyan_ffi_checksum_method_vasyanusbaudioengine_set_capture_wav_enabled(
+    ): Short
     fun uniffi_vasyan_ffi_checksum_method_vasyanusbaudioengine_set_volume(
     ): Short
     fun uniffi_vasyan_ffi_checksum_method_vasyanusbaudioengine_status(
@@ -1413,6 +1419,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_vasyan_ffi_checksum_method_vasyanusbaudioengine_seek_ms() != 54412.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_vasyan_ffi_checksum_method_vasyanusbaudioengine_set_capture_wav_enabled() != 42152.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_vasyan_ffi_checksum_method_vasyanusbaudioengine_set_volume() != 6933.toShort()) {
@@ -3333,6 +3342,8 @@ public interface VasyanUsbAudioEngineInterface {
     
     fun `seekMs`(`ms`: kotlin.ULong)
     
+    fun `setCaptureWavEnabled`(`enabled`: kotlin.Boolean): kotlin.String?
+    
     fun `setVolume`(`volume`: kotlin.Float)
     
     fun `status`(): FfiUsbUac2Status
@@ -3503,6 +3514,18 @@ open class VasyanUsbAudioEngine: Disposable, AutoCloseable, VasyanUsbAudioEngine
 }
     }
     
+    
+
+    override fun `setCaptureWavEnabled`(`enabled`: kotlin.Boolean): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_vasyan_ffi_fn_method_vasyanusbaudioengine_set_capture_wav_enabled(
+        it, FfiConverterBoolean.lower(`enabled`),_status)
+}
+    }
+    )
+    }
     
 
     override fun `setVolume`(`volume`: kotlin.Float)

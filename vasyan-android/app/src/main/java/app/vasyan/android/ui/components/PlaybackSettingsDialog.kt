@@ -357,6 +357,50 @@ fun PlaybackSettingsDialog(
                                     )
                                 )
                             }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Записывать USB-дамп (WAV)",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                        color = VasyanColors.TextPrimary,
+                                        softWrap = true
+                                    )
+                                    Text(
+                                        text = if (preferences.usbCaptureWavEnabled) {
+                                            "Запись включена · cache/uac2_stream/uac2_usb_tap.wav"
+                                        } else {
+                                            "Сохраняет сырой PCM перед USB для проверки в DeltaWave"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = VasyanColors.TextSecondary,
+                                        softWrap = true
+                                    )
+                                }
+                                Switch(
+                                    checked = preferences.usbCaptureWavEnabled,
+                                    onCheckedChange = { enabled ->
+                                        appContainer?.usbUac2Controller?.setCaptureWavEnabled(enabled)
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = VasyanColors.BtnPrimaryText,
+                                        checkedTrackColor = VasyanColors.BtnPrimaryBg,
+                                        uncheckedThumbColor = VasyanColors.TextSecondary,
+                                        uncheckedTrackColor = VasyanColors.FillStrong,
+                                        uncheckedBorderColor = Color.Transparent
+                                    )
+                                )
+                            }
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),

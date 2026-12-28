@@ -853,6 +853,19 @@ impl VasyanUsbAudioEngine {
         Ok(status.into())
     }
 
+    pub fn set_capture_wav_enabled(&self, enabled: bool) -> Option<String> {
+        if enabled {
+            let _ = std::fs::create_dir_all(&self.cache_dir);
+            let p = self.cache_dir.join("uac2_usb_tap.wav");
+            let out = p.to_string_lossy().into_owned();
+            self.engine.set_capture_wav_path(Some(p));
+            Some(out)
+        } else {
+            self.engine.set_capture_wav_path(None);
+            None
+        }
+    }
+
     pub fn pause(&self) {
         self.engine.pause();
     }

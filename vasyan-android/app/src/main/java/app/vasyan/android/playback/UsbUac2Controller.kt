@@ -44,6 +44,8 @@ data class UsbUac2UiState(
     val supportedRatesSummary: String? = null,
     val statusSummary: String = "UAC2-ЦАП не подключён",
     val errorMessage: String? = null,
+    val captureWavEnabled: Boolean = false,
+    val captureWavPath: String? = null,
 )
 
 class UsbUac2Controller(
@@ -59,9 +61,16 @@ class UsbUac2Controller(
     private val rustEngine: VasyanUsbAudioEngine? = RustCoreBridge.createUsbAudioEngine(cacheDir.absolutePath)
 
     private val _state = MutableStateFlow(
-        UsbUac2UiState(volume = preferencesStore.preferences.value.usbHardwareVolume)
+        UsbUac2UiState(
+            volume = preferencesStore.preferences.value.usbHardwareVolume,
+            captureWavEnabled = preferencesStore.preferences.value.usbCaptureWavEnabled,
+        )
     )
     val state: StateFlow<UsbUac2UiState> = _state.asStateFlow()
+
+    init {
+        applyCaptureWavPreference(preferencesStore.preferences.value.usbCaptureWavEnabled)
+    }
 
     var onDeviceDetached: (() -> Unit)? = null
     var onAudioFocusLost: (() -> Unit)? = null
@@ -240,11 +249,16 @@ class UsbUac2Controller(
                 )
             }
             val vol = preferencesStore.preferences.value.usbHardwareVolume.coerceIn(0f, 1f)
+            applyCaptureWavPreference(preferencesStore.preferences.value.usbCaptureWavEnabled)
             val status = engine.playSource(
                 urlOrPath = urlOrPath,
                 isHls = isHls,
                 startMs = startMs.coerceAtLeast(0L).toULong(),
                 volume = vol,
+            )
+            Log.i(
+                TAG,
+                "UAC2 stream started: ${status.sampleRate}Hz ${status.bitDepth}bit subslot=${status.subslotSize}B hwVol=${status.hasHardwareVolume} tap=${_state.value.captureWavEnabled}",
             )
             _state.update {
                 it.copy(
@@ -321,6 +335,21 @@ class UsbUac2Controller(
         preferencesStore.setUsbHardwareVolume(clamped)
         runCatching { rustEngine?.setVolume(clamped) }
         _state.update { it.copy(volume = clamped) }
+    }
+
+    fun setCaptureWavEnabled(enabled: Boolean) {
+        preferencesStore.setUsbCaptureWavEnabled(enabled)
+        applyCaptureWavPreference(enabled)
+    }
+
+    private fun applyCaptureWavPreference(enabled: Boolean) {
+        val path = runCatching { rustEngine?.setCaptureWavEnabled(enabled) }.getOrNull()
+        _state.update {
+            it.copy(
+                captureWavEnabled = enabled,
+                captureWavPath = path,
+            )
+        }
     }
 
     fun pollStatus(): FfiUsbUac2Status? {

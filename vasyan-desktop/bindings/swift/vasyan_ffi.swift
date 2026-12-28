@@ -1436,6 +1436,8 @@ public protocol VasyanUsbAudioEngineProtocol : AnyObject {
     
     func seekMs(ms: UInt64) throws 
     
+    func setCaptureWavEnabled(enabled: Bool)  -> String?
+    
     func setVolume(volume: Float) 
     
     func status()  -> FfiUsbUac2Status
@@ -1548,6 +1550,14 @@ open func seekMs(ms: UInt64)throws  {try rustCallWithError(FfiConverterTypeFfiEr
         FfiConverterUInt64.lower(ms),$0
     )
 }
+}
+    
+open func setCaptureWavEnabled(enabled: Bool) -> String? {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_vasyan_ffi_fn_method_vasyanusbaudioengine_set_capture_wav_enabled(self.uniffiClonePointer(),
+        FfiConverterBool.lower(enabled),$0
+    )
+})
 }
     
 open func setVolume(volume: Float) {try! rustCall() {
@@ -3228,6 +3238,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vasyan_ffi_checksum_method_vasyanusbaudioengine_seek_ms() != 54412) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vasyan_ffi_checksum_method_vasyanusbaudioengine_set_capture_wav_enabled() != 42152) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vasyan_ffi_checksum_method_vasyanusbaudioengine_set_volume() != 6933) {

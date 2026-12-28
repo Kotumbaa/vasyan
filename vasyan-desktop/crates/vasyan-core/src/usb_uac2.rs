@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const STANDARD_SAMPLE_RATES: &[u32] = &[
     44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000,
@@ -430,6 +430,34 @@ pub fn pack_pcm_i32_to_usb(samples: &[i32], subslot_size: u8, sw_gain: f32, out:
     }
 }
 
+pub fn build_pcm_wav_header(
+    sample_rate: u32,
+    channels: u16,
+    bits_per_sample: u16,
+    data_bytes: u32,
+) -> [u8; 44] {
+    let bytes_per_sample = bits_per_sample / 8;
+    let block_align = channels.saturating_mul(bytes_per_sample);
+    let byte_rate = sample_rate.saturating_mul(block_align as u32);
+    let chunk_size = 36u32.saturating_add(data_bytes);
+
+    let mut hdr = [0u8; 44];
+    hdr[0..4].copy_from_slice(b"RIFF");
+    hdr[4..8].copy_from_slice(&chunk_size.to_le_bytes());
+    hdr[8..12].copy_from_slice(b"WAVE");
+    hdr[12..16].copy_from_slice(b"fmt ");
+    hdr[16..20].copy_from_slice(&16u32.to_le_bytes());
+    hdr[20..22].copy_from_slice(&1u16.to_le_bytes()); // PCM
+    hdr[22..24].copy_from_slice(&channels.to_le_bytes());
+    hdr[24..28].copy_from_slice(&sample_rate.to_le_bytes());
+    hdr[28..32].copy_from_slice(&byte_rate.to_le_bytes());
+    hdr[32..34].copy_from_slice(&block_align.to_le_bytes());
+    hdr[34..36].copy_from_slice(&bits_per_sample.to_le_bytes());
+    hdr[36..40].copy_from_slice(b"data");
+    hdr[40..44].copy_from_slice(&data_bytes.to_le_bytes());
+    hdr
+}
+
 #[cfg(target_os = "android")]
 mod android_driver {
     use super::*;
@@ -438,8 +466,10 @@ mod android_driver {
     use std::ffi::c_int;
     use std::ffi::c_void;
     use std::fs::File;
+    use std::io::{BufWriter, Seek, SeekFrom, Write};
     use std::ptr;
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+    use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
     use std::sync::{Arc, Mutex};
     use std::thread::JoinHandle;
     use std::time::{Duration, Instant};
@@ -939,11 +969,149 @@ mod android_driver {
         error: Arc<Mutex<Option<String>>>,
     }
 
+    struct WavTapMeta {
+        sample_rate: u32,
+        source_bit_depth: u8,
+        usb_subslot_size: u8,
+        alt_setting: u8,
+        has_hardware_volume: bool,
+        sw_gain: f32,
+        source_path: String,
+    }
+
+    struct WavTapHandle {
+        tx: Option<SyncSender<Vec<u8>>>,
+        dropped_urbs: Arc<AtomicU64>,
+        join: Option<JoinHandle<()>>,
+    }
+
+    impl WavTapHandle {
+        fn start(path: PathBuf, meta: WavTapMeta) -> Result<Self, String> {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let mut file = File::create(&path)
+                .map_err(|e| format!("Не удалось создать USB WAV-дамп: {e}"))?;
+            let usb_bits = (meta.usb_subslot_size as u16) * 8;
+            let init_hdr = build_pcm_wav_header(meta.sample_rate, 2, usb_bits, 0);
+            file.write_all(&init_hdr)
+                .map_err(|e| format!("Не удалось записать заголовок WAV-дампа: {e}"))?;
+
+            let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(64);
+            let dropped_urbs = Arc::new(AtomicU64::new(0));
+            let dropped_bg = Arc::clone(&dropped_urbs);
+            let meta_path = path.with_extension("txt");
+            let sample_rate = meta.sample_rate;
+
+            let flush_meta = move |written_bytes: u64, dropped: u64| {
+                let body = format!(
+                    "sample_rate={}\nsource_bit_depth={}\nusb_subslot_size={}\nusb_bits={}\nalt_setting={}\nhas_hardware_volume={}\nsw_gain={:.6}\ntap_bytes_written={}\ntap_dropped_urbs={}\nsource_path={}\n",
+                    meta.sample_rate,
+                    meta.source_bit_depth,
+                    meta.usb_subslot_size,
+                    usb_bits,
+                    meta.alt_setting,
+                    meta.has_hardware_volume,
+                    meta.sw_gain,
+                    written_bytes,
+                    dropped,
+                    meta.source_path,
+                );
+                let _ = std::fs::write(&meta_path, body);
+            };
+            flush_meta(0, 0);
+
+            let join = std::thread::Builder::new()
+                .name("vasyan-uac2-tap".to_string())
+                .spawn(move || {
+                    let mut writer = BufWriter::with_capacity(64 * 1024, file);
+                    let mut written_bytes: u64 = 0;
+                    let mut last_flush = Instant::now();
+                    let mut dirty = false;
+
+                    let rewrite_header = |w: &mut BufWriter<File>, total: u64| {
+                        let _ = w.flush();
+                        let data_len = u32::try_from(total).unwrap_or(u32::MAX);
+                        let hdr = build_pcm_wav_header(sample_rate, 2, usb_bits, data_len);
+                        if w.seek(SeekFrom::Start(0)).is_ok() {
+                            let _ = w.write_all(&hdr);
+                            let _ = w.flush();
+                            let _ = w.seek(SeekFrom::End(0));
+                        }
+                    };
+
+                    loop {
+                        match rx.recv_timeout(Duration::from_millis(250)) {
+                            Ok(chunk) => {
+                                if writer.write_all(&chunk).is_ok() {
+                                    written_bytes = written_bytes.saturating_add(chunk.len() as u64);
+                                    dirty = true;
+                                }
+                                if dirty && last_flush.elapsed() >= Duration::from_millis(1500) {
+                                    rewrite_header(&mut writer, written_bytes);
+                                    flush_meta(written_bytes, dropped_bg.load(Ordering::Acquire));
+                                    dirty = false;
+                                    last_flush = Instant::now();
+                                }
+                            }
+                            Err(RecvTimeoutError::Timeout) => {
+                                if dirty && last_flush.elapsed() >= Duration::from_millis(1500) {
+                                    rewrite_header(&mut writer, written_bytes);
+                                    flush_meta(written_bytes, dropped_bg.load(Ordering::Acquire));
+                                    dirty = false;
+                                    last_flush = Instant::now();
+                                }
+                            }
+                            Err(RecvTimeoutError::Disconnected) => break,
+                        }
+                    }
+
+                    rewrite_header(&mut writer, written_bytes);
+                    let dropped = dropped_bg.load(Ordering::Acquire);
+                    flush_meta(written_bytes, dropped);
+                    logger::log(
+                        "uac2",
+                        format!(
+                            "WAV tap finalized: {} bytes ({}Hz / {}bit), dropped={}",
+                            written_bytes, sample_rate, usb_bits, dropped
+                        ),
+                    );
+                })
+                .map_err(|e| format!("Не удалось запустить поток записи WAV-дампа: {e}"))?;
+
+            Ok(Self {
+                tx: Some(tx),
+                dropped_urbs,
+                join: Some(join),
+            })
+        }
+
+        #[inline]
+        fn try_push(&self, bytes: &[u8]) {
+            if let Some(ref tx) = self.tx {
+                match tx.try_send(bytes.to_vec()) {
+                    Ok(()) => {}
+                    Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {
+                        self.dropped_urbs.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            }
+        }
+
+        fn finish(mut self) {
+            drop(self.tx.take());
+            if let Some(handle) = self.join.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
     #[derive(Default)]
     struct InnerState {
         device: Option<OpenDevice>,
         session: Option<ActiveSession>,
         volume: f32,
+        capture_wav_path: Option<PathBuf>,
     }
 
     pub struct UsbUac2Engine {
@@ -957,6 +1125,7 @@ mod android_driver {
                     device: None,
                     session: None,
                     volume: 0.70,
+                    capture_wav_path: None,
                 }),
             }
         }
@@ -1079,12 +1248,35 @@ mod android_driver {
             let duration_ms = reader.duration_ms;
             let bit_depth = reader.bits_per_sample;
             let subslot_size = alt.subslot_size;
+            let tap = match guard.capture_wav_path.clone() {
+                Some(tap_path) => {
+                    match WavTapHandle::start(
+                        tap_path,
+                        WavTapMeta {
+                            sample_rate: active_rate,
+                            source_bit_depth: bit_depth,
+                            usb_subslot_size: subslot_size,
+                            alt_setting: alt.alt_setting,
+                            has_hardware_volume: has_hw_vol,
+                            sw_gain,
+                            source_path: clean_path.to_string(),
+                        },
+                    ) {
+                        Ok(handle) => Some(handle),
+                        Err(e) => {
+                            logger::log("uac2", format!("WAV tap init failed: {e}"));
+                            None
+                        }
+                    }
+                }
+                None => None,
+            };
 
             logger::log(
                 "uac2",
                 format!(
-                    "Start UAC2 stream: {active_rate}Hz / {bit_depth}bit (subslot={subslot_size}, alt={}, ep=0x{:02x}, fb={:?}, hwVol={has_hw_vol})",
-                    alt.alt_setting, alt.out_ep, alt.feedback_ep
+                    "Start UAC2 stream: {active_rate}Hz / {bit_depth}bit (subslot={subslot_size}, alt={}, ep=0x{:02x}, fb={:?}, hwVol={has_hw_vol}, tap={})",
+                    alt.alt_setting, alt.out_ep, alt.feedback_ep, tap.is_some()
                 ),
             );
 
@@ -1100,6 +1292,7 @@ mod android_driver {
                         reader,
                         thread_ctrl,
                         thread_err,
+                        tap,
                     );
                 })
                 .map_err(|e| format!("Не удалось запустить поток UAC2: {e}"))?;
@@ -1152,6 +1345,12 @@ mod android_driver {
                 client, url, is_hls, &tmp_path,
             ))?;
             self.play_file(&tmp_path.to_string_lossy(), start_ms, volume)
+        }
+
+        pub fn set_capture_wav_path(&self, path: Option<PathBuf>) {
+            if let Ok(mut guard) = self.inner.lock() {
+                guard.capture_wav_path = path;
+            }
         }
 
         pub fn pause(&self) {
@@ -1275,6 +1474,7 @@ mod android_driver {
         mut reader: SymphoniaPcmReader,
         ctrl: Arc<StreamControl>,
         err_slot: Arc<Mutex<Option<String>>>,
+        tap: Option<WavTapHandle>,
     ) {
         unsafe {
             setpriority(PRIO_PROCESS, 0, -16);
@@ -1341,11 +1541,12 @@ mod android_driver {
                 total_urb_frames += clamped_frames;
             }
 
-            if paused || reader.eof {
+            let valid_audio_bytes = if paused || reader.eof {
                 packed_bytes.resize(total_urb_frames * frame_bytes, 0);
                 if reader.eof && !paused {
                     saw_eof = true;
                 }
+                0usize
             } else {
                 let got = reader.read_stereo_i32(total_urb_frames, pcm_i32);
                 pack_pcm_i32_to_usb(pcm_i32, alt.subslot_size, sw_gain, packed_bytes);
@@ -1353,10 +1554,12 @@ mod android_driver {
                 if reader.eof && reader.pending.is_empty() {
                     saw_eof = true;
                 }
-            }
+                got * frame_bytes
+            };
 
             let copy_len = packed_bytes.len().min(urb.buf.len());
             urb.buf[..copy_len].copy_from_slice(&packed_bytes[..copy_len]);
+            let tap_len = valid_audio_bytes.min(copy_len);
             let buf_ptr = urb.buf.as_mut_ptr();
             let buf_len = urb.buf.len();
             {
@@ -1389,6 +1592,11 @@ mod android_driver {
                 Err(last_errno())
             } else {
                 urb.submitted = true;
+                if tap_len > 0 {
+                    if let Some(ref t) = tap {
+                        t.try_push(&urb.buf[..tap_len]);
+                    }
+                }
                 Ok(saw_eof)
             }
         };
@@ -1619,6 +1827,10 @@ mod android_driver {
         }
         let _ = usb_set_interface(fd, streaming_iface, 0);
 
+        if let Some(t) = tap {
+            t.finish();
+        }
+
         if let Some(err) = loop_error {
             logger::log("uac2", format!("Stream loop ended with error: {err}"));
             if let Ok(mut g) = err_slot.lock() {
@@ -1671,6 +1883,8 @@ mod stub_driver {
         ) -> Result<UsbUac2Status, String> {
             Err("Прямой UAC2 USB-вывод доступен только на Android".to_string())
         }
+
+        pub fn set_capture_wav_path(&self, _path: Option<PathBuf>) {}
 
         pub fn pause(&self) {}
 
@@ -1798,5 +2012,31 @@ mod tests {
         let half = volume_linear_to_uac2_db256(0.5, -15360, 0, 256);
         assert!(half <= -1280 && half >= -1792, "half={half}");
         assert_eq!(half % 256, 0);
+    }
+
+    #[test]
+    fn builds_valid_pcm_wav_header() {
+        for bits in [16u16, 24u16, 32u16] {
+            let sr = 44_100u32;
+            let ch = 2u16;
+            let bytes_per_sample = bits / 8;
+            let block_align = ch * bytes_per_sample;
+            let byte_rate = sr * (block_align as u32);
+            let data_bytes = 44_100u32 * (block_align as u32);
+            let hdr = build_pcm_wav_header(sr, ch, bits, data_bytes);
+            assert_eq!(&hdr[0..4], b"RIFF");
+            assert_eq!(u32::from_le_bytes(hdr[4..8].try_into().unwrap()), 36 + data_bytes);
+            assert_eq!(&hdr[8..12], b"WAVE");
+            assert_eq!(&hdr[12..16], b"fmt ");
+            assert_eq!(u32::from_le_bytes(hdr[16..20].try_into().unwrap()), 16);
+            assert_eq!(u16::from_le_bytes(hdr[20..22].try_into().unwrap()), 1);
+            assert_eq!(u16::from_le_bytes(hdr[22..24].try_into().unwrap()), ch);
+            assert_eq!(u32::from_le_bytes(hdr[24..28].try_into().unwrap()), sr);
+            assert_eq!(u32::from_le_bytes(hdr[28..32].try_into().unwrap()), byte_rate);
+            assert_eq!(u16::from_le_bytes(hdr[32..34].try_into().unwrap()), block_align);
+            assert_eq!(u16::from_le_bytes(hdr[34..36].try_into().unwrap()), bits);
+            assert_eq!(&hdr[36..40], b"data");
+            assert_eq!(u32::from_le_bytes(hdr[40..44].try_into().unwrap()), data_bytes);
+        }
     }
 }
