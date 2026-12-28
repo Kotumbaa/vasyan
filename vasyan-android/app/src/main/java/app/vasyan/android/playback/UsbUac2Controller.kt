@@ -19,6 +19,7 @@ import android.util.Log
 import app.vasyan.android.core.RustCoreBridge
 import java.io.File
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -337,6 +338,15 @@ class UsbUac2Controller(
         _state.update { it.copy(volume = clamped) }
     }
 
+    fun stepVolume(deltaSteps: Int, maxSteps: Int = DEFAULT_VOLUME_STEPS): Float {
+        val safeMax = maxSteps.coerceAtLeast(1)
+        val currentSteps = (_state.value.volume * safeMax).roundToInt().coerceIn(0, safeMax)
+        val nextSteps = (currentSteps + deltaSteps).coerceIn(0, safeMax)
+        val nextVol = nextSteps.toFloat() / safeMax.toFloat()
+        setVolume(nextVol)
+        return nextVol
+    }
+
     fun setCaptureWavEnabled(enabled: Boolean) {
         preferencesStore.setUsbCaptureWavEnabled(enabled)
         applyCaptureWavPreference(enabled)
@@ -513,8 +523,9 @@ class UsbUac2Controller(
             intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
         }
 
-    private companion object {
-        const val TAG = "UsbUac2"
-        const val ACTION_USB_PERMISSION = "app.vasyan.android.USB_UAC2_PERMISSION"
+    companion object {
+        const val DEFAULT_VOLUME_STEPS = 30
+        private const val TAG = "UsbUac2"
+        private const val ACTION_USB_PERMISSION = "app.vasyan.android.USB_UAC2_PERMISSION"
     }
 }

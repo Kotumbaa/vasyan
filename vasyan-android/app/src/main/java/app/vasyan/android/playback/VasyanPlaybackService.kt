@@ -43,6 +43,9 @@ class VasyanPlaybackService : MediaSessionService() {
     private var chunkedDataSourceFactory: ChunkedGoogleVideoDataSource.Factory? = null
     private var exoPlayer: ExoPlayer? = null
     private var remotePlayer: RemoteMediaPlayer? = null
+    private var usbUac2Player: UsbUac2MediaPlayer? = null
+    private var usbUac2ControllerRef: UsbUac2Controller? = null
+    private var lastSyncedUac2PosMs: Long = Long.MIN_VALUE
     private var serviceScope: CoroutineScope? = null
     private var exoPlayerListener: Player.Listener? = null
     private var analyticsListener: AnalyticsListener? = null
@@ -109,8 +112,14 @@ class VasyanPlaybackService : MediaSessionService() {
         val remote = RemoteMediaPlayer(lanConnectManager)
         remotePlayer = remote
 
+        val uac2Controller = container.usbUac2Controller
+        usbUac2ControllerRef = uac2Controller
+        val uac2Player = UsbUac2MediaPlayer(playerController, uac2Controller)
+        usbUac2Player = uac2Player
+
         mediaSession = MediaSession.Builder(this, player)
             .build()
+        playerController.platformSessionToken = mediaSession?.platformToken
 
         playerController.onBeforeLocalPlayback = {
             val session = mediaSession
@@ -134,11 +143,19 @@ class VasyanPlaybackService : MediaSessionService() {
 
         val listener = object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                syncSessionPlayer(lanConnectManager.remoteState.value)
+                syncSessionPlayer(
+                    lanConnectManager.remoteState.value,
+                    usbUac2ControllerRef?.state?.value ?: UsbUac2UiState(),
+                    playerController.state.value,
+                )
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                syncSessionPlayer(lanConnectManager.remoteState.value)
+                syncSessionPlayer(
+                    lanConnectManager.remoteState.value,
+                    usbUac2ControllerRef?.state?.value ?: UsbUac2UiState(),
+                    playerController.state.value,
+                )
             }
         }
         exoPlayerListener = listener
@@ -240,14 +257,26 @@ class VasyanPlaybackService : MediaSessionService() {
         scope.launch {
             combine(
                 lanConnectManager.remoteState,
-                playerController.state.map { it.isBuffering }.distinctUntilChanged()
-            ) { remoteState, _ ->
-                remoteState
-            }.collect { remoteState ->
-                syncSessionPlayer(remoteState)
+                uac2Controller.state,
+                playerController.state.distinctUntilChanged { prev, next ->
+                    prev.currentTrack?.id == next.currentTrack?.id &&
+                        prev.isPlaying == next.isPlaying &&
+                        prev.isBuffering == next.isBuffering &&
+                        prev.durationMs == next.durationMs &&
+                        (next.isPlaying && kotlin.math.abs(next.positionMs - lastSyncedUac2PosMs) <= 1_500L ||
+                            prev.positionMs == next.positionMs)
+                }
+            ) { remoteState, uac2State, playbackState ->
+                Triple(remoteState, uac2State, playbackState)
+            }.collect { (remoteState, uac2State, playbackState) ->
+                syncSessionPlayer(remoteState, uac2State, playbackState)
             }
         }
-        syncSessionPlayer(lanConnectManager.remoteState.value)
+        syncSessionPlayer(
+            lanConnectManager.remoteState.value,
+            uac2Controller.state.value,
+            playerController.state.value,
+        )
 
         val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
             .setChannelId(NOTIFICATION_CHANNEL_ID)
@@ -274,11 +303,37 @@ class VasyanPlaybackService : MediaSessionService() {
         }
     }
 
-    private fun syncSessionPlayer(remoteState: RemotePlaybackState?) {
+    private fun syncSessionPlayer(
+        remoteState: RemotePlaybackState?,
+        uac2State: UsbUac2UiState,
+        playbackState: PlaybackUiState,
+    ) {
         val session = mediaSession ?: return
         val local = exoPlayer ?: return
         val remote = remotePlayer ?: return
-        val isLocalBuffering = playerControllerRef?.state?.value?.isBuffering == true
+        val uac2 = usbUac2Player ?: return
+
+        if (uac2State.isActive) {
+            lastSyncedUac2PosMs = playbackState.positionMs
+            uac2.updateState(
+                UsbUac2SessionSnapshot(
+                    track = playbackState.currentTrack,
+                    isPlaying = uac2State.isPlaying,
+                    positionMs = playbackState.positionMs,
+                    durationMs = playbackState.durationMs,
+                    volume = uac2State.volume,
+                )
+            )
+            if (session.player !== uac2) {
+                session.setPlayer(uac2)
+            }
+            return
+        }
+
+        uac2.updateState(null)
+        lastSyncedUac2PosMs = Long.MIN_VALUE
+
+        val isLocalBuffering = playbackState.isBuffering
         val isLocalActive = local.playWhenReady ||
             local.playbackState == Player.STATE_BUFFERING ||
             isLocalBuffering
@@ -320,6 +375,7 @@ class VasyanPlaybackService : MediaSessionService() {
         downloadManagerRef = null
         serviceScope?.cancel()
         serviceScope = null
+        playerControllerRef?.platformSessionToken = null
         playerControllerRef?.onBeforeLocalPlayback = null
         playerControllerRef?.onApplyLoudnessDb = null
         playerControllerRef?.onClearAudioCache = null
@@ -342,6 +398,9 @@ class VasyanPlaybackService : MediaSessionService() {
         exoPlayer = null
         remotePlayer?.release()
         remotePlayer = null
+        usbUac2Player?.release()
+        usbUac2Player = null
+        usbUac2ControllerRef = null
         audioCache?.release()
         audioCache = null
         chunkedDataSourceFactory?.release()

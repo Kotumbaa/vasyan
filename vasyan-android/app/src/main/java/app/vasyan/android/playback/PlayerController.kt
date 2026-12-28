@@ -103,6 +103,9 @@ class PlayerController(
     var onApplyLoudnessDb: ((Float?) -> Unit)? = null
     var onClearAudioCache: (() -> Unit)? = null
 
+    @Volatile
+    var platformSessionToken: android.media.session.MediaSession.Token? = null
+
     /** Set by AppContainer; when a track is downloaded, playback uses the local file. */
     var downloadManager: TrackDownloadManager? = null
 
@@ -223,6 +226,7 @@ class PlayerController(
         }
 
         override fun onDeviceInfoChanged(deviceInfo: DeviceInfo) {
+            if (isUac2PlaybackActive) return
             if (deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_LOCAL) {
                 val controller = mediaController ?: return
                 val effective = controller.isPlaying ||
@@ -820,6 +824,7 @@ class PlayerController(
                 val useUac2 = playbackPreferencesStore?.preferences?.value?.usbDirectUac2Enabled == true &&
                     uac2?.canPlayDirect() == true
                 if (useUac2 && uac2 != null) {
+                    runCatching { ensureController() }
                     runCatching { mediaController?.pause() }
                     stopPositionTicker()
                     val uac2Res = uac2.playSource(
@@ -839,6 +844,7 @@ class PlayerController(
                                 errorMessage = null,
                             )
                         }
+                        runCatching { ensureController() }
                         startUac2Monitor()
                         prefetchNextTrack(index)
                         return@runCatching
