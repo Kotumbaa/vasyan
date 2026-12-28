@@ -61,6 +61,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import androidx.compose.foundation.border
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -457,6 +461,50 @@ private fun CoverPlaceholder() {
 }
 
 @Composable
+fun Modifier.liquidGlassSurface(
+    hazeState: HazeState?,
+    shape: Shape,
+    tintColor: Color = Color(0xFF181B22),
+    blurRadius: Dp = 26.dp,
+    tintAlpha: Float = 0.42f,
+    drawRim: Boolean = true
+): Modifier {
+    val clipped = this.clip(shape)
+    val frosted = if (hazeState != null) {
+        clipped.hazeEffect(
+            state = hazeState,
+            style = HazeStyle(
+                backgroundColor = tintColor,
+                tint = HazeTint(tintColor.copy(alpha = tintAlpha)),
+                blurRadius = blurRadius
+            )
+        )
+    } else {
+        clipped.background(tintColor.copy(alpha = (tintAlpha + 0.34f).coerceAtMost(0.92f)))
+    }
+    val withSheen = frosted.background(
+        Brush.verticalGradient(
+            0.00f to Color.White.copy(alpha = 0.13f),
+            0.45f to Color.Transparent,
+            1.00f to Color.White.copy(alpha = 0.05f)
+        )
+    )
+    return if (drawRim) {
+        withSheen.border(
+            width = 0.6.dp,
+            brush = Brush.verticalGradient(
+                0.00f to Color.White.copy(alpha = 0.28f),
+                0.50f to Color.White.copy(alpha = 0.07f),
+                1.00f to Color.White.copy(alpha = 0.20f)
+            ),
+            shape = shape
+        )
+    } else {
+        withSheen
+    }
+}
+
+@Composable
 fun VasyanWordmark(
     modifier: Modifier = Modifier
 ) {
@@ -468,19 +516,17 @@ fun VasyanWordmark(
         Image(
             painter = painterResource(R.drawable.vasyan_mark),
             contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(10.dp))
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.size(30.dp)
         )
         Text(
             text = "vasyan",
             style = MaterialTheme.typography.headlineMedium.copy(
-                fontSize = 26.sp,
+                fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = (-1.1).sp
+                letterSpacing = (-0.8).sp
             ),
-            color = VasyanColors.TextPrimary
+            color = Color.White
         )
     }
 }
@@ -489,7 +535,7 @@ fun VasyanWordmark(
 fun ProfileBadge(
     user: AuthUser?,
     modifier: Modifier = Modifier,
-    size: Dp = 30.dp
+    size: Dp = 32.dp
 ) {
     if (user != null) {
         val name = user.displayName?.takeIf { it.isNotBlank() }
@@ -508,13 +554,13 @@ fun ProfileBadge(
             modifier = modifier
                 .size(size)
                 .clip(CircleShape)
-                .background(Color(0xFFE3E3E3)),
+                .background(Color(0xFFEAEAEA)),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = initials,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 12.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.sp
                 ),
@@ -533,7 +579,7 @@ fun ProfileBadge(
             Icon(
                 imageVector = Icons.Rounded.Person,
                 contentDescription = null,
-                tint = VasyanColors.TextPrimary,
+                tint = Color.White,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -552,20 +598,31 @@ fun VasyanTopActionsCapsule(
     val fastDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_FAST
     val isConnected = !connectedDeviceName.isNullOrBlank()
     val deviceTint by animateColorAsState(
-        targetValue = if (isConnected) VasyanColors.MintAccent else VasyanColors.TextPrimary.copy(alpha = 0.88f),
+        targetValue = if (isConnected) VasyanColors.MintAccent else Color.White.copy(alpha = 0.94f),
         animationSpec = VasyanMotion.easeOutTween(fastDuration),
         label = "topActionsDeviceTint"
     )
     val devicesInteraction = remember { MutableInteractionSource() }
     val profileInteraction = remember { MutableInteractionSource() }
 
-    Surface(
-        modifier = modifier,
-        shape = VasyanShapes.Pill,
-        color = VasyanColors.HeroGlass
+    Box(
+        modifier = modifier
+            .height(44.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.09f))
+            .border(
+                width = 0.6.dp,
+                brush = Brush.verticalGradient(
+                    0.00f to Color.White.copy(alpha = 0.28f),
+                    0.50f to Color.White.copy(alpha = 0.07f),
+                    1.00f to Color.White.copy(alpha = 0.20f)
+                ),
+                shape = CircleShape
+            ),
+        contentAlignment = Alignment.Center
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
@@ -575,7 +632,7 @@ fun VasyanTopActionsCapsule(
                 shape = CircleShape,
                 color = Color.Transparent,
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(42.dp)
                     .pressScale(devicesInteraction, targetScale = 0.92f)
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -583,7 +640,7 @@ fun VasyanTopActionsCapsule(
                         imageVector = if (isConnected) Icons.Rounded.GraphicEq else Icons.Rounded.Devices,
                         contentDescription = if (isConnected) "Устройства, подключено: $connectedDeviceName" else "Устройства",
                         tint = deviceTint,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                     androidx.compose.animation.AnimatedVisibility(
                         visible = isConnected,
@@ -609,11 +666,11 @@ fun VasyanTopActionsCapsule(
                 shape = CircleShape,
                 color = Color.Transparent,
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(42.dp)
                     .pressScale(profileInteraction, targetScale = 0.92f)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    ProfileBadge(user = user, size = 30.dp)
+                    ProfileBadge(user = user, size = 32.dp)
                 }
             }
         }

@@ -11,6 +11,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -37,6 +38,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -59,6 +61,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -91,6 +95,7 @@ import app.vasyan.android.ui.components.AtmosphericBackdrop
 import app.vasyan.android.ui.components.HumanCheckDialog
 import app.vasyan.android.ui.components.LocalTrackDownloads
 import app.vasyan.android.ui.components.UpdateAvailableDialog
+import app.vasyan.android.ui.components.liquidGlassSurface
 import app.vasyan.android.ui.home.HomeScreen
 import app.vasyan.android.ui.home.HomeViewModel
 import app.vasyan.android.ui.library.LibraryScreen
@@ -216,7 +221,7 @@ private fun VasyanAppContent(container: AppContainer) {
             retainedRemoteState = activeRemote
         }
         val navBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val settledBottomPadding = navBarBottomInset + if (showMiniPlayer) 132.dp else 56.dp
+        val settledBottomPadding = navBarBottomInset + if (showMiniPlayer) 144.dp else 80.dp
         val onRemoteToggle = remember(container) { { container.lanConnectManager.sendCommand("toggle") } }
         val onRemotePrev = remember(container) { { container.lanConnectManager.sendCommand("prev") } }
         val onRemoteNext = remember(container) { { container.lanConnectManager.sendCommand("next") } }
@@ -246,7 +251,11 @@ private fun VasyanAppContent(container: AppContainer) {
                     },
                 bottomBar = {
                     Column(
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         AnimatedVisibility(
                             visible = showMiniPlayer,
@@ -267,32 +276,26 @@ private fun VasyanAppContent(container: AppContainer) {
                             val miniRemoteState = activeRemote ?: if (currentTrack == null) retainedRemoteState else null
                             val miniTrack = miniPlaybackState.currentTrack
                             val miniLiked = miniTrack != null && likedIds.contains(miniTrack.id)
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 4.dp)
-                            ) {
-                                MiniPlayerBar(
-                                    playbackState = miniPlaybackState,
-                                    isLiked = miniLiked,
-                                    onToggleLike = { miniTrack?.let(container::toggleLike) },
-                                    onTogglePlayPause = container.playerController::togglePlayPause,
-                                    onClick = { isNowPlayingOpen = true },
-                                    onPrevious = container.playerController::previous,
-                                    onNext = container.playerController::next,
-                                    remoteState = miniRemoteState,
-                                    onRemoteTogglePlayPause = onRemoteToggle,
-                                    onRemotePrevious = onRemotePrev,
-                                    onRemoteNext = onRemoteNext,
-                                    onPlayOnPhone = onPlayOnPhone
-                                )
-                            }
+                            MiniPlayerBar(
+                                playbackState = miniPlaybackState,
+                                isLiked = miniLiked,
+                                onToggleLike = { miniTrack?.let(container::toggleLike) },
+                                onTogglePlayPause = container.playerController::togglePlayPause,
+                                onClick = { isNowPlayingOpen = true },
+                                onPrevious = container.playerController::previous,
+                                onNext = container.playerController::next,
+                                remoteState = miniRemoteState,
+                                onRemoteTogglePlayPause = onRemoteToggle,
+                                onRemotePrevious = onRemotePrev,
+                                onRemoteNext = onRemoteNext,
+                                onPlayOnPhone = onPlayOnPhone
+                            )
                         }
 
                         val currentDestination = navBackStackEntry?.destination
                         val isHome = currentDestination?.hierarchy?.any { it.route == VasyanRoutes.TAB_HOME } == true
-                        val isSearch = currentDestination?.hierarchy?.any { it.route == VasyanRoutes.TAB_SEARCH } == true
                         val isLibrary = currentDestination?.hierarchy?.any { it.route == VasyanRoutes.TAB_LIBRARY } == true
+                        val isSearch = currentDestination?.hierarchy?.any { it.route == VasyanRoutes.TAB_SEARCH } == true
 
                         fun navigateToTab(tabRoute: String, rootRoute: String, isCurrentlySelected: Boolean) {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -311,34 +314,25 @@ private fun VasyanAppContent(container: AppContainer) {
                             }
                         }
 
-                        // Frosted-glass translucent + backdrop blur bottom navigation bar
+                        // iOS 26 floating Liquid Glass capsule Tab Bar (Главная · Медиатека · Поиск)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .hazeEffect(
-                                    state = bottomBarHazeState,
-                                    style = HazeStyle(
-                                        backgroundColor = VasyanColors.BgCanvas,
-                                        tint = HazeTint(VasyanColors.BgCanvas.copy(alpha = 0.56f)),
-                                        blurRadius = 24.dp
-                                    )
+                                .height(62.dp)
+                                .liquidGlassSurface(
+                                    hazeState = bottomBarHazeState,
+                                    shape = CircleShape,
+                                    tintColor = Color(0xFF161920),
+                                    blurRadius = 28.dp,
+                                    tintAlpha = 0.36f
                                 )
-                                .background(
-                                    Brush.verticalGradient(
-                                        0.0f to Color.White.copy(alpha = 0.05f),
-                                        0.04f to Color.Transparent,
-                                        1.0f to Color(0x550A0C10)
-                                    )
-                                )
-                                .navigationBarsPadding()
                         ) {
                             Row(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(56.dp)
-                                    .padding(horizontal = 12.dp),
+                                    .fillMaxSize()
+                                    .padding(4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceEvenly
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 VasyanBottomNavItem(
                                     label = "Главная",
@@ -348,17 +342,17 @@ private fun VasyanAppContent(container: AppContainer) {
                                     modifier = Modifier.weight(1f)
                                 )
                                 VasyanBottomNavItem(
-                                    label = "Поиск",
-                                    iconRes = if (isSearch) R.drawable.ic_mgc_search_fill else R.drawable.ic_mgc_search_line,
-                                    selected = isSearch,
-                                    onClick = { navigateToTab(VasyanRoutes.TAB_SEARCH, VasyanRoutes.SEARCH, isSearch) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                VasyanBottomNavItem(
                                     label = "Медиатека",
                                     iconRes = if (isLibrary) R.drawable.ic_mgc_library_fill else R.drawable.ic_mgc_library_line,
                                     selected = isLibrary,
                                     onClick = { navigateToTab(VasyanRoutes.TAB_LIBRARY, VasyanRoutes.LIBRARY, isLibrary) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                VasyanBottomNavItem(
+                                    label = "Поиск",
+                                    iconRes = if (isSearch) R.drawable.ic_mgc_search_fill else R.drawable.ic_mgc_search_line,
+                                    selected = isSearch,
+                                    onClick = { navigateToTab(VasyanRoutes.TAB_SEARCH, VasyanRoutes.SEARCH, isSearch) },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -654,20 +648,28 @@ private fun VasyanBottomNavItem(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val reducedMotion = rememberReducedMotion()
+    val fastDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_FAST
     val contentColor by animateColorAsState(
-        targetValue = if (selected) VasyanColors.TextPrimary else Color.White.copy(alpha = 0.45f),
-        animationSpec = VasyanMotion.easeOutTween(if (reducedMotion) 0 else VasyanMotion.DURATION_FAST),
+        targetValue = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
+        animationSpec = VasyanMotion.easeOutTween(fastDuration),
         label = "bottomNavColor"
+    )
+    val pillBg by animateColorAsState(
+        targetValue = if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent,
+        animationSpec = VasyanMotion.easeOutTween(fastDuration),
+        label = "bottomNavPillBg"
     )
     Column(
         modifier = modifier
+            .fillMaxHeight()
             .pressScale(interactionSource, targetScale = 0.94f)
+            .clip(CircleShape)
+            .background(pillBg)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
-            )
-            .padding(vertical = 6.dp),
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -677,10 +679,13 @@ private fun VasyanBottomNavItem(
             tint = contentColor,
             modifier = Modifier.size(22.dp)
         )
-        Spacer(modifier = Modifier.height(3.dp))
+        Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            ),
             color = contentColor,
             maxLines = 1
         )
@@ -804,8 +809,8 @@ private fun isDetailDestination(dest: NavDestination?): Boolean {
 
 private fun tabIndex(dest: NavDestination?): Int? = when {
     dest?.hierarchy?.any { it.route == VasyanRoutes.TAB_HOME } == true -> 0
-    dest?.hierarchy?.any { it.route == VasyanRoutes.TAB_SEARCH } == true -> 1
-    dest?.hierarchy?.any { it.route == VasyanRoutes.TAB_LIBRARY } == true -> 2
+    dest?.hierarchy?.any { it.route == VasyanRoutes.TAB_LIBRARY } == true -> 1
+    dest?.hierarchy?.any { it.route == VasyanRoutes.TAB_SEARCH } == true -> 2
     else -> null
 }
 
