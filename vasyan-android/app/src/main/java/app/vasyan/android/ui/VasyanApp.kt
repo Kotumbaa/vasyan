@@ -53,9 +53,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -170,17 +173,25 @@ private fun VasyanAppContent(container: AppContainer) {
         val currentRoute = navBackStackEntry?.destination?.route
         val reducedMotion = rememberReducedMotion()
 
-        val playbackState by container.playerController.state.collectAsStateWithLifecycle()
+        val currentTrack by remember(container) {
+            container.playerController.state.map { it.currentTrack }.distinctUntilChanged()
+        }.collectAsStateWithLifecycle(initialValue = container.playerController.state.value.currentTrack)
         val remoteState by container.lanConnectManager.remoteState.collectAsStateWithLifecycle()
         val isLocalSlave by container.lanConnectManager.isLocalSlave.collectAsStateWithLifecycle()
         val likedIds by container.likedTrackIds.collectAsStateWithLifecycle()
         var isNowPlayingOpen by rememberSaveable { mutableStateOf(false) }
         var menuTrack by remember { mutableStateOf<Track?>(null) }
+        var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
+        val navTabIndex = tabIndex(navBackStackEntry?.destination)
+        LaunchedEffect(navTabIndex) {
+            if (navTabIndex != null && navTabIndex != selectedTabIndex) {
+                selectedTabIndex = navTabIndex
+            }
+        }
         val haptics = LocalHapticFeedback.current
         val bottomBarHazeState = remember { HazeState() }
 
-        val currentTrack = playbackState.currentTrack
-        val isCurrentTrackLiked = currentTrack != null && likedIds.contains(currentTrack.id)
+        val isCurrentTrackLiked = currentTrack != null && likedIds.contains(currentTrack!!.id)
         val activeRemote = remoteState?.takeIf { remote ->
             remote.track != null && !isLocalSlave && (remote.isSlave || remote.isPlaying)
         }
@@ -216,11 +227,7 @@ private fun VasyanAppContent(container: AppContainer) {
         }
         val trackMenuOpener = remember { { track: Track -> menuTrack = track } }
         val showMiniPlayer = currentTrack != null || activeRemote != null
-        var retainedPlaybackState by remember { mutableStateOf(playbackState) }
         var retainedRemoteState by remember { mutableStateOf(activeRemote) }
-        if (currentTrack != null) {
-            retainedPlaybackState = playbackState
-        }
         if (activeRemote != null) {
             retainedRemoteState = activeRemote
         }
@@ -241,7 +248,8 @@ private fun VasyanAppContent(container: AppContainer) {
         LiquidGlassTheme(
             dark = true,
             background = VasyanColors.AmbientBase,
-            glass = Glass.Regular
+            glass = Glass.Regular,
+            renderScale = 0.65f
         ) {
         AtmosphericBackdrop(
             modifier = Modifier.fillMaxSize(),
@@ -269,14 +277,11 @@ private fun VasyanAppContent(container: AppContainer) {
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (showMiniPlayer) {
-                            val miniPlaybackState = if (currentTrack != null) playbackState else retainedPlaybackState
                             val miniRemoteState = activeRemote ?: if (currentTrack == null) retainedRemoteState else null
-                            val miniTrack = miniPlaybackState.currentTrack
-                            val miniLiked = miniTrack != null && likedIds.contains(miniTrack.id)
                             MiniPlayerBar(
-                                playbackState = miniPlaybackState,
-                                isLiked = miniLiked,
-                                onToggleLike = { miniTrack?.let(container::toggleLike) },
+                                playbackStateFlow = container.playerController.state,
+                                isLiked = isCurrentTrackLiked,
+                                onToggleLike = { currentTrack?.let(container::toggleLike) },
                                 onTogglePlayPause = container.playerController::togglePlayPause,
                                 onClick = { isNowPlayingOpen = true },
                                 onPrevious = container.playerController::previous,
@@ -289,14 +294,10 @@ private fun VasyanAppContent(container: AppContainer) {
                             )
                         }
 
-                        val currentDestination = navBackStackEntry?.destination
-                        val isHome = currentDestination?.hierarchy?.any { it.route == VasyanRoutes.TAB_HOME } == true
-                        val isLibrary = currentDestination?.hierarchy?.any { it.route == VasyanRoutes.TAB_LIBRARY } == true
-                        val isSearch = currentDestination?.hierarchy?.any { it.route == VasyanRoutes.TAB_SEARCH } == true
-
-                        fun navigateToTab(tabRoute: String, rootRoute: String, isCurrentlySelected: Boolean) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            if (isCurrentlySelected) {
+                        fun navigateToTab(idx: Int, tabRoute: String, rootRoute: String) {
+                            val wasSelected = selectedTabIndex == idx
+                            selectedTabIndex = idx
+                            if (wasSelected) {
                                 if (currentRoute != rootRoute) {
                                     navController.popBackStack(rootRoute, inclusive = false)
                                 }
@@ -311,21 +312,15 @@ private fun VasyanAppContent(container: AppContainer) {
                             }
                         }
 
-                        val selectedTabIndex = when {
-                            isLibrary -> 1
-                            isSearch -> 2
-                            else -> 0
-                        }
-
                         // Real iOS 26/27 Liquid Glass Tab Bar with draggable lifting lens
                         GlassTabBar(
                             itemCount = 3,
                             selectedIndex = selectedTabIndex,
                             onSelected = { idx ->
                                 when (idx) {
-                                    0 -> navigateToTab(VasyanRoutes.TAB_HOME, VasyanRoutes.HOME, isHome)
-                                    1 -> navigateToTab(VasyanRoutes.TAB_LIBRARY, VasyanRoutes.LIBRARY, isLibrary)
-                                    else -> navigateToTab(VasyanRoutes.TAB_SEARCH, VasyanRoutes.SEARCH, isSearch)
+                                    0 -> navigateToTab(0, VasyanRoutes.TAB_HOME, VasyanRoutes.HOME)
+                                    1 -> navigateToTab(1, VasyanRoutes.TAB_LIBRARY, VasyanRoutes.LIBRARY)
+                                    else -> navigateToTab(2, VasyanRoutes.TAB_SEARCH, VasyanRoutes.SEARCH)
                                 }
                             },
                             motionEnabled = !reducedMotion,
@@ -375,9 +370,7 @@ private fun VasyanAppContent(container: AppContainer) {
                             val from = tabIndex(initialState.destination)
                             val to = tabIndex(targetState.destination)
                             if (from != null && to != null && from != to) {
-                                val dir = if (to > from) 1 else -1
-                                slideInHorizontally(VasyanMotion.easeOutTween(VasyanMotion.DURATION_NORMAL)) { dir * (it / 10) } +
-                                    fadeIn(VasyanMotion.easeOutTween(VasyanMotion.DURATION_NORMAL))
+                                fadeIn(VasyanMotion.easeOutTween(140))
                             } else if (isDetailDestination(targetState.destination)) {
                                 slideInHorizontally(VasyanMotion.easeOutTween(VasyanMotion.DURATION_NORMAL)) { it / 8 } +
                                     fadeIn(VasyanMotion.easeOutTween(180))
@@ -393,9 +386,7 @@ private fun VasyanAppContent(container: AppContainer) {
                             val from = tabIndex(initialState.destination)
                             val to = tabIndex(targetState.destination)
                             if (from != null && to != null && from != to) {
-                                val dir = if (to > from) 1 else -1
-                                slideOutHorizontally(VasyanMotion.easeOutTween(200)) { -dir * (it / 10) } +
-                                    fadeOut(VasyanMotion.easeOutTween(180))
+                                fadeOut(VasyanMotion.easeOutTween(110))
                             } else if (isDetailDestination(targetState.destination)) {
                                 slideOutHorizontally(VasyanMotion.easeOutTween(VasyanMotion.DURATION_NORMAL)) { -it / 12 } +
                                     fadeOut(VasyanMotion.easeOutTween(180))
@@ -411,9 +402,7 @@ private fun VasyanAppContent(container: AppContainer) {
                             val from = tabIndex(initialState.destination)
                             val to = tabIndex(targetState.destination)
                             if (from != null && to != null && from != to) {
-                                val dir = if (to > from) 1 else -1
-                                slideInHorizontally(VasyanMotion.easeOutTween(VasyanMotion.DURATION_NORMAL)) { dir * (it / 10) } +
-                                    fadeIn(VasyanMotion.easeOutTween(VasyanMotion.DURATION_NORMAL))
+                                fadeIn(VasyanMotion.easeOutTween(140))
                             } else if (isDetailDestination(initialState.destination)) {
                                 slideInHorizontally(VasyanMotion.easeOutTween(VasyanMotion.DURATION_NORMAL)) { -it / 12 } +
                                     fadeIn(VasyanMotion.easeOutTween(VasyanMotion.DURATION_NORMAL))
@@ -429,9 +418,7 @@ private fun VasyanAppContent(container: AppContainer) {
                             val from = tabIndex(initialState.destination)
                             val to = tabIndex(targetState.destination)
                             if (from != null && to != null && from != to) {
-                                val dir = if (to > from) 1 else -1
-                                slideOutHorizontally(VasyanMotion.easeOutTween(200)) { -dir * (it / 10) } +
-                                    fadeOut(VasyanMotion.easeOutTween(180))
+                                fadeOut(VasyanMotion.easeOutTween(110))
                             } else if (isDetailDestination(initialState.destination)) {
                                 slideOutHorizontally(VasyanMotion.easeOutTween(200)) { it / 8 } +
                                     fadeOut(VasyanMotion.easeOutTween(160))
@@ -547,8 +534,9 @@ private fun VasyanAppContent(container: AppContainer) {
                             alpha = if (reducedMotion) (1f - sheetProgress.value) else 1f
                         }
                 ) {
+                    val nowPlayingState by container.playerController.state.collectAsStateWithLifecycle()
                     NowPlayingScreen(
-                        playbackState = playbackState,
+                        playbackState = nowPlayingState,
                         isLiked = isCurrentTrackLiked,
                         onCollapse = { isNowPlayingOpen = false },
                         onDragDelta = { deltaPx ->

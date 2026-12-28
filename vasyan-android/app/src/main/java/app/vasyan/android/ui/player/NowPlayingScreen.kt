@@ -283,7 +283,8 @@ fun NowPlayingScreen(
     LiquidGlassTheme(
         dark = true,
         background = VasyanColors.AmbientBase,
-        glass = Glass.Regular
+        glass = Glass.Regular,
+        renderScale = 0.65f
     ) {
     Box(
         modifier = Modifier

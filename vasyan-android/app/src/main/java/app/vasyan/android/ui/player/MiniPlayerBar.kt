@@ -64,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.vasyan.android.R
 import app.vasyan.android.playback.PlaybackUiState
 import app.vasyan.android.playback.RemotePlaybackState
@@ -75,11 +76,14 @@ import app.vasyan.android.ui.theme.rememberReducedMotion
 import com.wexpa.liquidglass.Glass
 import com.wexpa.liquidglass.glassEffect
 import kotlin.math.abs
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @Composable
 fun MiniPlayerBar(
-    playbackState: PlaybackUiState,
+    playbackStateFlow: StateFlow<PlaybackUiState>,
     isLiked: Boolean,
     onToggleLike: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -93,24 +97,30 @@ fun MiniPlayerBar(
     onRemoteNext: () -> Unit = {},
     onPlayOnPhone: () -> Unit = {}
 ) {
+    // Collect ONLY track/play/buffer changes so 200ms positionMs ticks never recompose the glass capsule
+    val coreState by remember(playbackStateFlow) {
+        playbackStateFlow.map { Triple(it.currentTrack, it.isPlaying, it.isBuffering) }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = playbackStateFlow.value.let { Triple(it.currentTrack, it.isPlaying, it.isBuffering) }
+    )
+    val (localTrack, localIsPlaying, localIsBuffering) = coreState
+
     val activeRemote = remoteState?.takeIf { it.track != null }
-    val localTrack = playbackState.currentTrack
     if (localTrack == null && activeRemote == null) return
 
     val showRemoteAsMain = activeRemote != null &&
-        (localTrack == null || activeRemote.isSlave || (!playbackState.isPlaying && activeRemote.isPlaying))
+        (localTrack == null || activeRemote.isSlave || (!localIsPlaying && activeRemote.isPlaying))
 
     val title: String
     val artist: String
     val coverUrl: String?
     val isPlaying: Boolean
     val isBuffering: Boolean
-    val progress: Float
     val mainTogglePlayPause: () -> Unit
     val mainPrevious: () -> Unit
     val mainNext: () -> Unit
 
-    if (showRemoteAsMain && activeRemote != null) {
+    if (showRemoteAsMain) {
         val remoteTrack = activeRemote.track!!
         title = remoteTrack.title
         val remoteArtist = remoteTrack.artist.ifBlank { "Неизвестный артист" }
@@ -118,11 +128,6 @@ fun MiniPlayerBar(
         coverUrl = remoteTrack.coverUrl
         isPlaying = activeRemote.isPlaying
         isBuffering = false
-        progress = if (activeRemote.durationMs > 0L) {
-            (activeRemote.positionMs.toFloat() / activeRemote.durationMs.toFloat()).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
         mainTogglePlayPause = onRemoteTogglePlayPause
         mainPrevious = onRemotePrevious
         mainNext = onRemoteNext
@@ -131,13 +136,8 @@ fun MiniPlayerBar(
         title = track.title
         artist = track.artistNames.ifBlank { "Неизвестный артист" }
         coverUrl = track.cover?.url ?: track.cover?.fallbackUrl
-        isPlaying = playbackState.isPlaying
-        isBuffering = playbackState.isBuffering
-        progress = if (playbackState.durationMs > 0L) {
-            (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
+        isPlaying = localIsPlaying
+        isBuffering = localIsBuffering
         mainTogglePlayPause = onTogglePlayPause
         mainPrevious = onPrevious
         mainNext = onNext
@@ -146,11 +146,6 @@ fun MiniPlayerBar(
     val reducedMotion = rememberReducedMotion()
     val fastDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_FAST
     val normalDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_NORMAL
-    val animatedProgressState = animateFloatAsState(
-        targetValue = progress,
-        animationSpec = VasyanMotion.easeOutTween(normalDuration),
-        label = "miniPlayerProgress"
-    )
 
     val swipeOffsetX = remember { Animatable(0f) }
     val swipeOffsetY = remember { Animatable(0f) }
@@ -467,24 +462,61 @@ fun MiniPlayerBar(
                 }
             }
 
-            // Thin iOS 26 DockProgress capsule pinned cleanly inside the bottom of the pill
-            Box(
+            MiniPlayerDockProgress(
+                playbackStateFlow = playbackStateFlow,
+                remoteState = activeRemote,
+                showRemoteAsMain = showRemoteAsMain,
+                reducedMotion = reducedMotion,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .padding(start = 58.dp, end = 22.dp, bottom = 2.dp)
-                    .height(2.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.16f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(animatedProgressState.value.coerceIn(0f, 1f))
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.86f))
-                )
-            }
+            )
         }
+    }
+}
+
+@Composable
+private fun MiniPlayerDockProgress(
+    playbackStateFlow: StateFlow<PlaybackUiState>,
+    remoteState: RemotePlaybackState?,
+    showRemoteAsMain: Boolean,
+    reducedMotion: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val progressPair by remember(playbackStateFlow) {
+        playbackStateFlow.map { it.positionMs to it.durationMs }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = playbackStateFlow.value.let { it.positionMs to it.durationMs }
+    )
+    val progress = if (showRemoteAsMain && remoteState != null) {
+        if (remoteState.durationMs > 0L) {
+            (remoteState.positionMs.toFloat() / remoteState.durationMs.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+    } else {
+        val (pos, dur) = progressPair
+        if (dur > 0L) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+    }
+    val normalDuration = if (reducedMotion) 0 else VasyanMotion.DURATION_NORMAL
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress,
+        animationSpec = VasyanMotion.easeOutTween(normalDuration),
+        label = "miniPlayerProgress"
+    )
+    Box(
+        modifier = modifier
+            .height(2.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.16f))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .fillMaxWidth(animatedProgress.coerceIn(0f, 1f))
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.86f))
+        )
     }
 }

@@ -83,7 +83,6 @@ import app.vasyan.android.core.model.DailyMixItem
 import app.vasyan.android.core.model.Track
 import app.vasyan.android.core.model.WaveVibe
 import app.vasyan.android.playback.RemotePlaybackState
-import app.vasyan.android.ui.components.LocalAppHazeState
 import app.vasyan.android.ui.components.LocalTrackMenuOpener
 import app.vasyan.android.ui.components.PlaybackSettingsDialog
 import app.vasyan.android.ui.components.TrackListSkeleton
@@ -98,8 +97,6 @@ import app.vasyan.android.ui.theme.VasyanMotion
 import app.vasyan.android.ui.theme.VasyanShapes
 import app.vasyan.android.ui.theme.pressScale
 import app.vasyan.android.ui.theme.rememberReducedMotion
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -158,8 +155,6 @@ fun HomeScreen(
 
     val haptics = LocalHapticFeedback.current
     val listState = rememberLazyListState()
-    val localFallbackHaze = remember { HazeState() }
-    val appHazeState = LocalAppHazeState.current ?: localFallbackHaze
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val reducedMotion = rememberReducedMotion()
     val pullRefreshState = rememberPullToRefreshState()
@@ -235,11 +230,10 @@ fun HomeScreen(
         label = "homeFanAmbientTint"
     )
 
-    // Single hazeSource at the screen content root — scrolling content blurs cleanly behind the floating bottom capsules
+    // LiquidGlassTheme records the root screen directly — no duplicate Haze recording layer needed
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .hazeSource(state = appHazeState)
             .drawBehind {
                 if (currentPlayingCoverUrl.isNullOrBlank() && warmFallbackTint.alpha > 0f) {
                     drawRect(

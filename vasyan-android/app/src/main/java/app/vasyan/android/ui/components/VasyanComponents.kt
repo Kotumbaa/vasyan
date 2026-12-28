@@ -610,7 +610,17 @@ fun VasyanTopActionsCapsule(
     Box(
         modifier = modifier
             .height(44.dp)
-            .glassEffect(Glass.Regular.interactive(), CircleShape),
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.10f))
+            .border(
+                width = 0.6.dp,
+                brush = Brush.verticalGradient(
+                    0.00f to Color.White.copy(alpha = 0.28f),
+                    0.50f to Color.White.copy(alpha = 0.08f),
+                    1.00f to Color.White.copy(alpha = 0.20f)
+                ),
+                shape = CircleShape
+            ),
         contentAlignment = Alignment.Center
     ) {
         Row(
