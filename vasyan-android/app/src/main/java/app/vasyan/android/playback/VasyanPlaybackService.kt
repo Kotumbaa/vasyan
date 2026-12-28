@@ -5,6 +5,7 @@ import androidx.annotation.OptIn
 import kotlin.math.pow
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
@@ -13,8 +14,11 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheSpan
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -41,6 +45,9 @@ class VasyanPlaybackService : MediaSessionService() {
     private var remotePlayer: RemoteMediaPlayer? = null
     private var serviceScope: CoroutineScope? = null
     private var exoPlayerListener: Player.Listener? = null
+    private var analyticsListener: AnalyticsListener? = null
+    private var usbBitPerfectManagerRef: UsbBitPerfectManager? = null
+    private var lastAppliedLoudnessDb: Float? = null
     private var playerControllerRef: PlayerController? = null
     private var downloadManagerRef: TrackDownloadManager? = null
     private var activeCacheKey: String? = null
@@ -137,8 +144,57 @@ class VasyanPlaybackService : MediaSessionService() {
         exoPlayerListener = listener
         player.addListener(listener)
 
+        val usbManager = container.usbBitPerfectManager
+        usbBitPerfectManagerRef = usbManager
+        usbManager.setEnabled(container.playbackPreferencesStore.preferences.value.usbBitPerfectEnabled)
+        usbManager.start()
+
+        val usbAnalytics = object : AnalyticsListener {
+            override fun onAudioInputFormatChanged(
+                eventTime: AnalyticsListener.EventTime,
+                format: Format,
+                decoderReuseEvaluation: DecoderReuseEvaluation?,
+            ) {
+                usbManager.onTrackAudioFormat(
+                    sampleRate = format.sampleRate,
+                    channelCount = format.channelCount,
+                    pcmEncoding = format.pcmEncoding,
+                    mimeType = format.sampleMimeType,
+                )
+            }
+
+            override fun onAudioTrackInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                audioTrackConfig: AudioSink.AudioTrackConfig,
+            ) {
+                usbManager.onAudioTrackOpened(
+                    sampleRate = audioTrackConfig.sampleRate,
+                    encoding = audioTrackConfig.encoding,
+                    offload = audioTrackConfig.offload,
+                )
+            }
+        }
+        analyticsListener = usbAnalytics
+        player.addAnalyticsListener(usbAnalytics)
+
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         serviceScope = scope
+        scope.launch {
+            container.playbackPreferencesStore.preferences
+                .map { it.usbBitPerfectEnabled }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    usbManager.setEnabled(enabled)
+                }
+        }
+        scope.launch {
+            usbManager.status
+                .map { it.isBitPerfectActive }
+                .distinctUntilChanged()
+                .collect {
+                    applyLoudnessNormalization(player, lastAppliedLoudnessDb)
+                }
+        }
         scope.launch {
             var previousTrack = playerController.state.value.currentTrack
             playerController.state
@@ -272,6 +328,12 @@ class VasyanPlaybackService : MediaSessionService() {
             exoPlayer?.removeListener(listener)
         }
         exoPlayerListener = null
+        analyticsListener?.let { listener ->
+            exoPlayer?.removeAnalyticsListener(listener)
+        }
+        analyticsListener = null
+        usbBitPerfectManagerRef?.stop()
+        usbBitPerfectManagerRef = null
         mediaSession?.run {
             release()
             mediaSession = null
@@ -288,6 +350,11 @@ class VasyanPlaybackService : MediaSessionService() {
     }
 
     private fun applyLoudnessNormalization(player: ExoPlayer, loudnessDb: Float?) {
+        lastAppliedLoudnessDb = loudnessDb
+        if (usbBitPerfectManagerRef?.status?.value?.isBitPerfectActive == true) {
+            player.volume = 1.0f
+            return
+        }
         player.volume = if (loudnessDb != null && loudnessDb.isFinite()) {
             10f.pow(-loudnessDb / 20f).coerceIn(0.25f, 1.0f)
         } else {

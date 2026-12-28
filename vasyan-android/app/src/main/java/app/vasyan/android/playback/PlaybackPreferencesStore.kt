@@ -20,6 +20,7 @@ enum class PreferredPlatform(val key: String, val label: String) {
 data class PlaybackPreferences(
     val hasPlatformPriority: Boolean = true,
     val preferredPlatform: PreferredPlatform = PreferredPlatform.YOUTUBE,
+    val usbBitPerfectEnabled: Boolean = true,
 )
 
 class PlaybackPreferencesStore(context: Context) {
@@ -32,9 +33,11 @@ class PlaybackPreferencesStore(context: Context) {
     private fun load(): PlaybackPreferences {
         val hasPriority = prefs.getBoolean(KEY_HAS_PRIORITY, true)
         val platform = PreferredPlatform.fromKey(prefs.getString(KEY_PLATFORM, PreferredPlatform.YOUTUBE.key))
+        val usbBitPerfect = prefs.getBoolean(KEY_USB_BIT_PERFECT, true)
         return PlaybackPreferences(
             hasPlatformPriority = hasPriority,
             preferredPlatform = platform,
+            usbBitPerfectEnabled = usbBitPerfect,
         )
     }
 
@@ -48,9 +51,15 @@ class PlaybackPreferencesStore(context: Context) {
         _preferences.value = _preferences.value.copy(preferredPlatform = platform)
     }
 
+    fun setUsbBitPerfectEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_USB_BIT_PERFECT, enabled).apply()
+        _preferences.value = _preferences.value.copy(usbBitPerfectEnabled = enabled)
+    }
+
     private companion object {
         const val PREFS_NAME = "vasyan_playback_prefs"
         const val KEY_HAS_PRIORITY = "has_platform_priority"
         const val KEY_PLATFORM = "preferred_platform"
+        const val KEY_USB_BIT_PERFECT = "usb_bit_perfect_enabled"
     }
 }

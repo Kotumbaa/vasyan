@@ -34,6 +34,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,12 +51,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import app.vasyan.android.BuildConfig
+import app.vasyan.android.VasyanApplication
 import app.vasyan.android.core.AppUpdateChecker
 import app.vasyan.android.core.AppUpdateInfo
 import app.vasyan.android.core.AppUpdateState
 import app.vasyan.android.core.RustCoreBridge
 import app.vasyan.android.playback.PlaybackPreferences
 import app.vasyan.android.playback.PreferredPlatform
+import app.vasyan.android.playback.UsbAudioStatus
 import app.vasyan.android.ui.theme.VasyanColors
 import app.vasyan.android.ui.theme.VasyanMotion
 import app.vasyan.android.ui.theme.VasyanShapes
@@ -75,6 +78,10 @@ fun PlaybackSettingsDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val appContainer = remember(context) { (context.applicationContext as? VasyanApplication)?.container }
+    val usbStatus = appContainer?.usbBitPerfectManager?.status?.collectAsState()?.value ?: UsbAudioStatus(
+        enabled = preferences.usbBitPerfectEnabled,
+    )
     val scope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotion()
     val rustReady = remember { RustCoreBridge.isAvailable }
@@ -212,6 +219,99 @@ fun PlaybackSettingsDialog(
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = VasyanShapes.Panel,
+                    color = VasyanColors.Fill,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    text = "USB-ЦАП (Bit-Perfect)",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = VasyanColors.TextPrimary,
+                                    softWrap = true
+                                )
+                                Text(
+                                    text = usbStatus.statusSummary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (usbStatus.isBitPerfectActive) {
+                                        VasyanColors.TextPrimary
+                                    } else {
+                                        VasyanColors.TextSecondary
+                                    },
+                                    softWrap = true
+                                )
+                            }
+                            Switch(
+                                checked = preferences.usbBitPerfectEnabled,
+                                onCheckedChange = { enabled ->
+                                    appContainer?.playbackPreferencesStore?.setUsbBitPerfectEnabled(enabled)
+                                    appContainer?.usbBitPerfectManager?.setEnabled(enabled)
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = VasyanColors.BtnPrimaryText,
+                                    checkedTrackColor = VasyanColors.BtnPrimaryBg,
+                                    uncheckedThumbColor = VasyanColors.TextSecondary,
+                                    uncheckedTrackColor = VasyanColors.FillStrong,
+                                    uncheckedBorderColor = Color.Transparent
+                                )
+                            )
+                        }
+                        usbStatus.connectedDeviceName?.let { name ->
+                            val vidSuffix = usbStatus.usbVidPid?.let { " ($it)" }.orEmpty()
+                            Text(
+                                text = "Устройство: $name$vidSuffix",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VasyanColors.TextSecondary,
+                                softWrap = true
+                            )
+                        }
+                        if (usbStatus.connectedDeviceName != null && usbStatus.isApiSupported) {
+                            val supportLine = usbStatus.supportedBitPerfectSummary
+                                ?: "нет профилей BIT_PERFECT"
+                            Text(
+                                text = "Поддержка One UI: $supportLine",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VasyanColors.TextSecondary,
+                                softWrap = true
+                            )
+                        }
+                        if (usbStatus.inputFormatSummary != null || usbStatus.outputFormatSummary != null) {
+                            val parts = buildList {
+                                usbStatus.inputFormatSummary?.let { add("Вход: $it") }
+                                usbStatus.outputFormatSummary?.let { add("Выход AudioTrack: $it") }
+                            }.joinToString(" · ")
+                            Text(
+                                text = parts,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VasyanColors.TextSecondary,
+                                softWrap = true
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(
+                                onClick = { appContainer?.usbBitPerfectManager?.refresh() }
+                            ) {
+                                Text("Обновить статус USB", color = VasyanColors.TextSecondary)
                             }
                         }
                     }

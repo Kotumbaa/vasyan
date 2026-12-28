@@ -28,7 +28,8 @@ vasyan-android\
     │   ├── TrackDownloadManager.kt          # Фоновая загрузка треков для офлайна
     │   ├── TrackLoudnessStore.kt            # Дисковый LRU-кэш громкости (filesDir/loudness_cache.json, 2000 треков)
     │   ├── AudioLoudnessAnalyzer.kt         # Измерение LUFS (MediaExtractor + MediaCodec + ITU-R BS.1770)
-    │   └── PlaybackPreferencesStore.kt      # Настройки приоритета и предпочитаемой платформы
+    │   ├── UsbBitPerfectManager.kt          # Android 14+ MIXER_BEHAVIOR_BIT_PERFECT для USB-ЦАП и диагностика форматов
+    │   └── PlaybackPreferencesStore.kt      # Настройки приоритета, предпочитаемой платформы и USB Bit-Perfect
     └── ui\
         ├── VasyanApp.kt                      # Навигация (3 вложенных графа), единый LocalAppHazeState, Top/Bottom Blur
         ├── theme\                           # Color.kt, Shape.kt, Motion.kt, Type.kt, Theme.kt
@@ -58,8 +59,9 @@ vasyan-android\
   - `TrackDownloadManager` поддерживает `sp:*`/`sc:*` через Worker relay + `downloadHls()` (включая `#EXT-X-MAP:URI="..."` init-сегмент для fMP4 и автоочистку битых `styp`-файлов без заголовка при старте), сериализует удаление под `downloadSemaphore`, а `redownloadAll()` перекачивает все офлайн-треки.
   - **Автосохранение лайкнутых треков из `SimpleCache` (`TrackDownloadManager.promoteFromCacheIfAvailable`):** если трек находится в «Понравившемся» и полностью закеширован в `SimpleCache` (непрерывное покрытие `[0, contentLength)`), он атомарно копируется в постоянные загрузки `filesDir/downloads/<id>.audio` без повторного скачивания из сети (с замером громкости BS.1770). Срабатывает при нажатии лайка (`AppContainer.toggleLike`), при загрузке списка лайков (`LibraryViewModel.refresh`), а также автоматически по `Cache.Listener.onSpanAdded` и при переходе трека в `VasyanPlaybackService`.
   - `VasyanPlaybackService` использует `bufferForPlaybackMs = 250 ms` и освобождает `chunkedDataSourceFactory` в `onDestroy()`.
-- **Нормализация громкости:**
-  - Статическая нормализация на уровне трека через `player.volume` (`10^(-loudnessDb/20)` в `[0.25, 1.0]`, либо `0.90f` при отсутствии `loudnessDb`), без real-time DSP (`LoudnessEnhancer` / `DynamicsProcessing`), чтобы не искажать динамику.
+- **Нормализация громкости и USB Bit-Perfect:**
+  - Статическая нормализация на уровне трека через `player.volume` (`10^(-loudnessDb/20)` в `[0.25, 1.0]`, либо `0.90f` при отсутствии `loudnessDb`), без real-time DSP (`LoudnessEnhancer` / `DynamicsProcessing`), чтобы не искажать динамику. При активном `UsbBitPerfectManager` (`MIXER_BEHAVIOR_BIT_PERFECT` на Android 14+) `player.volume` автоматически ставится в `1.0f` (честный unity gain).
+  - `UsbBitPerfectManager` отслеживает подключение USB-ЦАП (`AudioDeviceCallback` + `UsbManager` VID:PID), запрашивает `getSupportedMixerAttributes()` / `setPreferredMixerAttributes()` под частоту/битность текущего трека и выводит живую диагностику (устройство, профили One UI, вход/выход `AudioTrack`) в `PlaybackSettingsDialog` и Logcat (`UsbBitPerfect`).
   - `TrackLoudnessStore` сохраняет значения на диске, `AudioLoudnessAnalyzer` измеряет громкость как скачанных файлов, так и удалённых потоков до полного скачивания (`measureRemoteSampledLoudnessDb`) и синхронизирует с воркером (`POST /v1/stream/loudness`).
 - **Zero-CPU режим в фоне (`MainActivity.onStop -> setUiForeground(false)`):**
   - В фоне `PlayerController` останавливает `200 ms` тикер позиции (`positionTickerJob`) и не открывает фоновые SSE-потоки лирики (`loadLyrics` вызывается лениво при возврате в UI); `LanConnectManager` не шлёт UDP broadcast'ы и не перебирает `NetworkInterface`; `AppContainer` собирает `userAgent` из `Build.VERSION.RELEASE`/`Build.MODEL` без `WebSettings.getDefaultUserAgent` (не поднимает процесс WebView на 55 МБ).

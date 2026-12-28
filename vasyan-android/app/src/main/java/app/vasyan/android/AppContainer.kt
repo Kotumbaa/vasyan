@@ -21,6 +21,7 @@ import app.vasyan.android.playback.PlaybackPreferencesStore
 import app.vasyan.android.playback.PlayerController
 import app.vasyan.android.playback.TrackDownloadManager
 import app.vasyan.android.playback.TrackLoudnessStore
+import app.vasyan.android.playback.UsbBitPerfectManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -77,6 +78,7 @@ class AppContainer(context: Context) {
     val innertubeClient = InnertubeClient()
 
     val playbackPreferencesStore = PlaybackPreferencesStore(appContext)
+    val usbBitPerfectManager = UsbBitPerfectManager(appContext)
 
     val loudnessStore = TrackLoudnessStore(
         context = appContext,
