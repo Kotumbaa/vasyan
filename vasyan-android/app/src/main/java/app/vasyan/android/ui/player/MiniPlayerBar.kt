@@ -48,6 +48,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -66,13 +67,13 @@ import androidx.compose.ui.unit.sp
 import app.vasyan.android.R
 import app.vasyan.android.playback.PlaybackUiState
 import app.vasyan.android.playback.RemotePlaybackState
-import app.vasyan.android.ui.components.LocalAppHazeState
 import app.vasyan.android.ui.components.VasyanCoverArt
-import app.vasyan.android.ui.components.liquidGlassSurface
 import app.vasyan.android.ui.theme.VasyanColors
 import app.vasyan.android.ui.theme.VasyanMotion
 import app.vasyan.android.ui.theme.pressScale
 import app.vasyan.android.ui.theme.rememberReducedMotion
+import com.wexpa.liquidglass.Glass
+import com.wexpa.liquidglass.glassEffect
 import kotlin.math.abs
 import kotlinx.coroutines.launch
 
@@ -151,7 +152,6 @@ fun MiniPlayerBar(
         label = "miniPlayerProgress"
     )
 
-    val hazeState = LocalAppHazeState.current
     val swipeOffsetX = remember { Animatable(0f) }
     val swipeOffsetY = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -182,13 +182,7 @@ fun MiniPlayerBar(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .liquidGlassSurface(
-                            hazeState = hazeState,
-                            shape = CircleShape,
-                            tintColor = Color(0xFF1A1D24),
-                            blurRadius = 22.dp,
-                            tintAlpha = 0.48f
-                        )
+                        .glassEffect(Glass.Regular, CircleShape)
                         .padding(start = 14.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
                 ) {
                     Row(
@@ -245,19 +239,11 @@ fun MiniPlayerBar(
                 .fillMaxWidth()
                 .height(56.dp)
                 .graphicsLayer {
-                    val offsetX = swipeOffsetX.value
-                    val offsetY = swipeOffsetY.value
-                    translationX = offsetX
-                    translationY = offsetY
-                    alpha = (1f - (abs(offsetX) / (swipeThresholdPx * 3.0f))).coerceIn(0.68f, 1f)
+                    translationX = swipeOffsetX.value
+                    translationY = swipeOffsetY.value
                 }
-                .liquidGlassSurface(
-                    hazeState = hazeState,
-                    shape = CircleShape,
-                    tintColor = Color(0xFF1A1D24),
-                    blurRadius = 26.dp,
-                    tintAlpha = 0.36f
-                )
+                .shadow(12.dp, CircleShape, clip = false)
+                .glassEffect(Glass.TabBar.interactive(), CircleShape)
                 .pointerInput(Unit) {
                     var rawDragX = 0f
                     var rawDragY = 0f

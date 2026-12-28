@@ -62,8 +62,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import com.wexpa.liquidglass.Glass
+import com.wexpa.liquidglass.GlassTabBar
+import com.wexpa.liquidglass.LiquidGlassTheme
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.size
@@ -232,6 +236,13 @@ private fun VasyanAppContent(container: AppContainer) {
             LocalAppHazeState provides bottomBarHazeState,
             LocalReducedMotion provides reducedMotion
         ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+        // Layer 1: Main Shell inside its own LiquidGlassTheme so bottom capsules never bleed above NowPlayingScreen
+        LiquidGlassTheme(
+            dark = true,
+            background = VasyanColors.AmbientBase,
+            glass = Glass.Regular
+        ) {
         AtmosphericBackdrop(
             modifier = Modifier.fillMaxSize(),
             coverUrl = activeCoverUrl
@@ -257,21 +268,7 @@ private fun VasyanAppContent(container: AppContainer) {
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        AnimatedVisibility(
-                            visible = showMiniPlayer,
-                            enter = if (reducedMotion) {
-                                fadeIn(tween(0))
-                            } else {
-                                slideInVertically(VasyanMotion.appleDefaultSpring()) { it / 2 } +
-                                    fadeIn(VasyanMotion.easeOutTween(VasyanMotion.DURATION_NORMAL))
-                            },
-                            exit = if (reducedMotion) {
-                                fadeOut(tween(0))
-                            } else {
-                                slideOutVertically(VasyanMotion.easeOutTween(VasyanMotion.DURATION_FAST)) { it / 2 } +
-                                    fadeOut(VasyanMotion.easeOutTween(VasyanMotion.DURATION_FAST))
-                            }
-                        ) {
+                        if (showMiniPlayer) {
                             val miniPlaybackState = if (currentTrack != null) playbackState else retainedPlaybackState
                             val miniRemoteState = activeRemote ?: if (currentTrack == null) retainedRemoteState else null
                             val miniTrack = miniPlaybackState.currentTrack
@@ -314,46 +311,54 @@ private fun VasyanAppContent(container: AppContainer) {
                             }
                         }
 
-                        // iOS 26 floating Liquid Glass capsule Tab Bar (Главная · Медиатека · Поиск)
-                        Box(
+                        val selectedTabIndex = when {
+                            isLibrary -> 1
+                            isSearch -> 2
+                            else -> 0
+                        }
+
+                        // Real iOS 26/27 Liquid Glass Tab Bar with draggable lifting lens
+                        GlassTabBar(
+                            itemCount = 3,
+                            selectedIndex = selectedTabIndex,
+                            onSelected = { idx ->
+                                when (idx) {
+                                    0 -> navigateToTab(VasyanRoutes.TAB_HOME, VasyanRoutes.HOME, isHome)
+                                    1 -> navigateToTab(VasyanRoutes.TAB_LIBRARY, VasyanRoutes.LIBRARY, isLibrary)
+                                    else -> navigateToTab(VasyanRoutes.TAB_SEARCH, VasyanRoutes.SEARCH, isSearch)
+                                }
+                            },
+                            motionEnabled = !reducedMotion,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(62.dp)
-                                .liquidGlassSurface(
-                                    hazeState = bottomBarHazeState,
-                                    shape = CircleShape,
-                                    tintColor = Color(0xFF161920),
-                                    blurRadius = 28.dp,
-                                    tintAlpha = 0.36f
-                                )
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                .shadow(15.dp, CircleShape, clip = false)
+                        ) { index, selected ->
+                            val (label, iconRes) = when (index) {
+                                0 -> "Главная" to R.drawable.ic_mgc_home_fill
+                                1 -> "Медиатека" to R.drawable.ic_mgc_library_fill
+                                else -> "Поиск" to R.drawable.ic_mgc_search_fill
+                            }
+                            val tint = if (selected) Color.White else Color.White.copy(alpha = 0.62f)
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(vertical = 4.dp)
                             ) {
-                                VasyanBottomNavItem(
-                                    label = "Главная",
-                                    iconRes = if (isHome) R.drawable.ic_mgc_home_fill else R.drawable.ic_mgc_home_line,
-                                    selected = isHome,
-                                    onClick = { navigateToTab(VasyanRoutes.TAB_HOME, VasyanRoutes.HOME, isHome) },
-                                    modifier = Modifier.weight(1f)
+                                Icon(
+                                    painter = painterResource(iconRes),
+                                    contentDescription = label,
+                                    tint = tint,
+                                    modifier = Modifier.size(22.dp)
                                 )
-                                VasyanBottomNavItem(
-                                    label = "Медиатека",
-                                    iconRes = if (isLibrary) R.drawable.ic_mgc_library_fill else R.drawable.ic_mgc_library_line,
-                                    selected = isLibrary,
-                                    onClick = { navigateToTab(VasyanRoutes.TAB_LIBRARY, VasyanRoutes.LIBRARY, isLibrary) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                VasyanBottomNavItem(
-                                    label = "Поиск",
-                                    iconRes = if (isSearch) R.drawable.ic_mgc_search_fill else R.drawable.ic_mgc_search_line,
-                                    selected = isSearch,
-                                    onClick = { navigateToTab(VasyanRoutes.TAB_SEARCH, VasyanRoutes.SEARCH, isSearch) },
-                                    modifier = Modifier.weight(1f)
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    color = tint,
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -526,8 +531,11 @@ private fun VasyanAppContent(container: AppContainer) {
                     }
                 }
             }
+        }
+        } // end Layer 1 LiquidGlassTheme
 
-            if (hasPlayableTrack && (isNowPlayingOpen || isSheetMounted)) {
+        // Layer 2: NowPlayingScreen sibling OUTSIDE Layer 1 LiquidGlassTheme
+        if (hasPlayableTrack && (isNowPlayingOpen || isSheetMounted)) {
                 BackHandler(enabled = isNowPlayingOpen) {
                     isNowPlayingOpen = false
                 }
@@ -623,7 +631,7 @@ private fun VasyanAppContent(container: AppContainer) {
                     onDismiss = { menuTrack = null }
                 )
             }
-        }
+        } // end outer Box
         }
     }
 

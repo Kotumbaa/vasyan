@@ -65,6 +65,8 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import androidx.compose.foundation.border
+import com.wexpa.liquidglass.Glass
+import com.wexpa.liquidglass.glassEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -608,17 +610,7 @@ fun VasyanTopActionsCapsule(
     Box(
         modifier = modifier
             .height(44.dp)
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.09f))
-            .border(
-                width = 0.6.dp,
-                brush = Brush.verticalGradient(
-                    0.00f to Color.White.copy(alpha = 0.28f),
-                    0.50f to Color.White.copy(alpha = 0.07f),
-                    1.00f to Color.White.copy(alpha = 0.20f)
-                ),
-                shape = CircleShape
-            ),
+            .glassEffect(Glass.Regular.interactive(), CircleShape),
         contentAlignment = Alignment.Center
     ) {
         Row(

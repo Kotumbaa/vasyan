@@ -532,7 +532,6 @@ class TrackDownloadManager(
                             setState(track.id, TrackDownloadState.Downloading(progress))
                         }
                     } catch (chunkErr: IOException) {
-                        if (chunkErr is CancellationException) throw chunkErr
                         Log.w(TAG, "Chunked download failed for ${track.id} (attempt $attempt), trying plain GET: ${chunkErr.message}")
                         part.delete()
                         setState(track.id, TrackDownloadState.Downloading(0f))

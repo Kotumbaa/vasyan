@@ -104,6 +104,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.wexpa.liquidglass.Glass
+import com.wexpa.liquidglass.LiquidGlassTheme
+import com.wexpa.liquidglass.glassEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.vasyan.android.R
 import app.vasyan.android.VasyanApplication
@@ -277,6 +280,11 @@ fun NowPlayingScreen(
     val haptics = LocalHapticFeedback.current
     val dismissThresholdPx = with(LocalDensity.current) { 110.dp.toPx() }
 
+    LiquidGlassTheme(
+        dark = true,
+        background = VasyanColors.AmbientBase,
+        glass = Glass.Regular
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -569,18 +577,20 @@ fun NowPlayingScreen(
                                 -1
                             }
                             val previewInteraction = remember { MutableInteractionSource() }
-                            Surface(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    showLyrics = true
-                                },
-                                interactionSource = previewInteraction,
-                                shape = RoundedCornerShape(18.dp),
-                                color = Color.White.copy(alpha = 0.10f),
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(72.dp)
                                     .pressScale(previewInteraction, targetScale = 0.97f)
+                                    .glassEffect(Glass.Regular.interactive(), RoundedCornerShape(18.dp))
+                                    .clickable(
+                                        interactionSource = previewInteraction,
+                                        indication = null
+                                    ) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        showLyrics = true
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
                                 AnimatedContent(
                                     targetState = if (hasSyncedPreview && previewIndex >= 0) previewIndex else -1,
@@ -738,35 +748,35 @@ fun NowPlayingScreen(
                         }
                         previousLiked = isLiked
                     }
-                    Surface(
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onToggleLike()
-                        },
-                        interactionSource = likeInteraction,
-                        shape = CircleShape,
-                        color = Color.White.copy(alpha = 0.11f),
+                    Box(
                         modifier = Modifier
                             .size(44.dp)
                             .pressScale(likeInteraction, targetScale = 0.92f)
+                            .glassEffect(Glass.Regular.interactive(), CircleShape)
+                            .clickable(
+                                interactionSource = likeInteraction,
+                                indication = null
+                            ) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleLike()
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                painter = painterResource(
-                                    if (isLiked) R.drawable.ic_mgc_heart_fill else R.drawable.ic_mgc_heart_line
-                                ),
-                                contentDescription = stringResource(
-                                    if (isLiked) R.string.cd_unlike else R.string.cd_like
-                                ),
-                                tint = heartTint,
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .graphicsLayer {
-                                        scaleX = heartScale.value
-                                        scaleY = heartScale.value
-                                    }
-                            )
-                        }
+                        Icon(
+                            painter = painterResource(
+                                if (isLiked) R.drawable.ic_mgc_heart_fill else R.drawable.ic_mgc_heart_line
+                            ),
+                            contentDescription = stringResource(
+                                if (isLiked) R.string.cd_unlike else R.string.cd_like
+                            ),
+                            tint = heartTint,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .graphicsLayer {
+                                    scaleX = heartScale.value
+                                    scaleY = heartScale.value
+                                }
+                        )
                     }
                 }
             }
@@ -1016,10 +1026,10 @@ fun NowPlayingScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             // iOS PlayerTools bottom glass capsule (Output | Lyrics | Download | Speed & Sleep | Queue)
-            Surface(
-                shape = RoundedCornerShape(26.dp),
-                color = Color.White.copy(alpha = 0.10f),
-                modifier = Modifier.fillMaxWidth()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassEffect(Glass.Toolbar, RoundedCornerShape(26.dp))
             ) {
                 Row(
                     modifier = Modifier
@@ -1146,6 +1156,8 @@ fun NowPlayingScreen(
                 )
             }
         }
+    } // end LiquidGlassTheme Box
+    } // end LiquidGlassTheme
 
         if (showOutputDialog) {
             OutputDeviceDialog(
@@ -1192,7 +1204,6 @@ fun NowPlayingScreen(
                 onDismiss = { showQueueSheet = false }
             )
         }
-    }
 }
 
 @Composable
