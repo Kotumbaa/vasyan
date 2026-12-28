@@ -90,6 +90,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires physical Windows WASAPI audio device"]
     fn test_audio_output_init_and_boost() {
         let host = cpal::default_host();
         if host.default_output_device().is_none() {
