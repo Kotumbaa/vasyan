@@ -42,6 +42,17 @@ object VasyanMotion {
     fun <T> easeOutTween(durationMs: Int = DURATION_NORMAL): TweenSpec<T> =
         tween(durationMillis = durationMs, easing = EaseOut)
 
+    /**
+     * SwiftUI perceptual duration/bounce spring physics conversion.
+     */
+    fun <T> iosSpring(durationSec: Float, bounce: Float = 0f): SpringSpec<T> {
+        val safeDuration = durationSec.coerceAtLeast(0.05f)
+        val omega = (2.0 * kotlin.math.PI / safeDuration.toDouble()).toFloat()
+        val stiffness = (omega * omega).coerceIn(50f, 4000f)
+        val dampingRatio = (1f - bounce).coerceIn(0.15f, 1.5f)
+        return spring(stiffness = stiffness, dampingRatio = dampingRatio)
+    }
+
     /** Apple WWDC critically damped default (damping 1.0, zero overshoot). */
     fun <T> appleDefaultSpring(): SpringSpec<T> =
         spring(stiffness = 420f, dampingRatio = Spring.DampingRatioNoBouncy)
@@ -110,17 +121,29 @@ fun rememberReducedMotion(): Boolean {
 
 fun Modifier.pressScale(
     interactionSource: InteractionSource,
-    targetScale: Float = 0.97f,
+    targetScale: Float = 0.96f,
+    pressedAlpha: Float = 0.76f,
 ): Modifier = composed {
     val pressed by interactionSource.collectIsPressedAsState()
     val reduced = rememberReducedMotion()
+    val pressSpec = if (reduced) {
+        tween<Float>(durationMillis = 0)
+    } else {
+        VasyanMotion.iosSpring(durationSec = 0.22f, bounce = 0.12f)
+    }
     val scale by animateFloatAsState(
         targetValue = if (pressed && !reduced) targetScale else 1f,
-        animationSpec = spring(stiffness = 700f, dampingRatio = Spring.DampingRatioNoBouncy),
+        animationSpec = pressSpec,
         label = "pressScale"
+    )
+    val alpha by animateFloatAsState(
+        targetValue = if (pressed) pressedAlpha else 1f,
+        animationSpec = pressSpec,
+        label = "pressAlpha"
     )
     graphicsLayer {
         scaleX = scale
         scaleY = scale
+        this.alpha = alpha
     }
 }

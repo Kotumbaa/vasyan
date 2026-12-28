@@ -1,6 +1,21 @@
 package app.vasyan.android.ui.player
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
 import android.os.Build
+import androidx.compose.animation.core.snap
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withLink
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -165,14 +180,17 @@ internal fun MinimalScrubber(
     onScrub: (Long) -> Unit,
     onScrubEnd: (Long) -> Unit,
     onScrubCancel: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    idleHeight: Dp = 6.dp,
+    dragHeight: Dp = 11.dp,
+    trackAlpha: Float = 0.24f,
 ) {
     val pillShape = RoundedCornerShape(999.dp)
     val reducedMotion = rememberReducedMotion()
     var isDragging by remember { mutableStateOf(false) }
     val trackHeightDp by animateDpAsState(
-        targetValue = if (isDragging) 6.dp else 4.dp,
-        animationSpec = VasyanMotion.easeOutTween(if (reducedMotion) 0 else VasyanMotion.DURATION_FAST),
+        targetValue = if (isDragging) dragHeight else idleHeight,
+        animationSpec = if (reducedMotion) snap() else VasyanMotion.iosSpring(durationSec = 0.25f),
         label = "scrubberTrackHeight"
     )
     val animatedProgressState = animateFloatAsState(
@@ -184,11 +202,11 @@ internal fun MinimalScrubber(
         },
         label = "scrubberProgress"
     )
-    val trackBgColor = Color.White.copy(alpha = 0.18f)
+    val trackBgColor = Color.White.copy(alpha = trackAlpha)
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(26.dp)
+            .height(30.dp)
             .pointerInput(durationMs) {
                 detectTapGestures { offset ->
                     val fraction = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -239,6 +257,168 @@ internal fun MinimalScrubber(
                         )
                     }
                 }
+        )
+    }
+}
+
+@Composable
+internal fun ArtistLinks(
+    artists: List<TrackArtist>,
+    fallbackText: String,
+    textStyle: TextStyle,
+    color: Color,
+    onOpenArtist: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    maxLines: Int = 2,
+) {
+    val haptics = LocalHapticFeedback.current
+    val nonEmptyArtists = remember(artists) { artists.filter { it.name.isNotBlank() } }
+    if (nonEmptyArtists.isEmpty()) {
+        Text(
+            text = fallbackText,
+            style = textStyle,
+            color = color,
+            maxLines = maxLines,
+            softWrap = true,
+            modifier = modifier
+        )
+        return
+    }
+    val annotated = remember(nonEmptyArtists, color, onOpenArtist) {
+        buildAnnotatedString {
+            nonEmptyArtists.forEachIndexed { index, artist ->
+                if (index > 0) append(", ")
+                val targetId = artist.id.takeIf { it.isNotBlank() && it != "unknown" }
+                    ?: "name:${artist.name}"
+                withLink(
+                    LinkAnnotation.Clickable(
+                        tag = targetId,
+                        styles = TextLinkStyles(style = SpanStyle(color = color)),
+                        linkInteractionListener = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenArtist(targetId)
+                        }
+                    )
+                ) {
+                    append(artist.name)
+                }
+            }
+        }
+    }
+    Text(
+        text = annotated,
+        style = textStyle.copy(color = color),
+        maxLines = maxLines,
+        softWrap = true,
+        modifier = modifier
+    )
+}
+
+@Composable
+internal fun ActiveOutputVolumeRow(
+    isRemoteMode: Boolean,
+    remoteVolume: Float?,
+    onSetRemoteVolume: (Float) -> Unit,
+    isUac2Active: Boolean,
+    uac2Volume: Float,
+    onSetUac2Volume: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+    var systemVolume by remember {
+        mutableFloatStateOf(
+            if (audioManager != null) {
+                val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max).coerceIn(0f, 1f)
+            } else {
+                1f
+            }
+        )
+    }
+    var scrubbingVolume by remember { mutableStateOf<Float?>(null) }
+    var lastSentAt by remember { mutableLongStateOf(0L) }
+
+    DisposableEffect(context, audioManager, isRemoteMode, isUac2Active) {
+        if (isRemoteMode || isUac2Active || audioManager == null) {
+            return@DisposableEffect onDispose {}
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                systemVolume = (current.toFloat() / max).coerceIn(0f, 1f)
+            }
+        }
+        val filter = IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+        runCatching {
+            ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        }
+        onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+
+    val liveVolume = when {
+        isRemoteMode -> (remoteVolume ?: 1f).coerceIn(0f, 1f)
+        isUac2Active -> uac2Volume.coerceIn(0f, 1f)
+        else -> systemVolume
+    }
+
+    fun applyVolume(vol: Float, force: Boolean) {
+        val clamped = vol.coerceIn(0f, 1f)
+        val now = System.currentTimeMillis()
+        if (!force && now - lastSentAt < 45L) return
+        lastSentAt = now
+        when {
+            isRemoteMode -> onSetRemoteVolume(clamped)
+            isUac2Active -> onSetUac2Volume(clamped)
+            audioManager != null -> {
+                val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                val targetStep = (clamped * max).toInt().coerceIn(0, max)
+                runCatching { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0) }
+                systemVolume = clamped
+            }
+        }
+    }
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.VolumeOff,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.70f),
+            modifier = Modifier.size(17.dp)
+        )
+        MinimalScrubber(
+            progress = scrubbingVolume ?: liveVolume,
+            durationMs = 1000L,
+            idleHeight = 4.dp,
+            dragHeight = 8.dp,
+            trackAlpha = 0.22f,
+            onScrub = { v ->
+                val vol = (v / 1000f).coerceIn(0f, 1f)
+                scrubbingVolume = vol
+                applyVolume(vol, force = false)
+            },
+            onScrubEnd = { v ->
+                val vol = (v / 1000f).coerceIn(0f, 1f)
+                applyVolume(vol, force = true)
+                scrubbingVolume = null
+            },
+            onScrubCancel = { scrubbingVolume = null },
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            imageVector = Icons.Rounded.VolumeUp,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.70f),
+            modifier = Modifier.size(17.dp)
         )
     }
 }

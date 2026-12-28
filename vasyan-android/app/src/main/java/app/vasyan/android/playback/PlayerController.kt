@@ -86,6 +86,9 @@ data class PlaybackUiState(
     val waveVibe: String = "all",
     val waveSeedLabel: String = "",
     val isWaveLoading: Boolean = false,
+    val playbackSpeed: Float = 1.0f,
+    val sleepTimerEndMs: Long? = null,
+    val lyricOffsetMs: Long = 0L,
 )
 
 class PlayerController(
@@ -190,9 +193,14 @@ class PlayerController(
     private val rustPlaybackCore = RustCoreBridge.createPlaybackCore()
     private val trackJson = Json { ignoreUnknownKeys = true; encodeDefaults = false }
     private val trackListSerializer = ListSerializer(Track.serializer())
-    private val lyricsController = LyricsController(apiClient, scope) { lyrics, loading ->
+    private val lyricsController = LyricsController(context, apiClient, scope) { lyrics, loading ->
         _state.update { it.copy(lyrics = lyrics, isLyricsLoading = loading) }
     }
+    private val lyricOffsetPrefs = context.applicationContext.getSharedPreferences(
+        "vasyan_lyric_offsets",
+        Context.MODE_PRIVATE
+    )
+    private var sleepTimerJob: Job? = null
     private var positionTickerJob: Job? = null
     private var waveJob: Job? = null
     private var waveRefillJob: Job? = null
@@ -700,6 +708,98 @@ class PlayerController(
         _state.update { it.copy(queue = updated) }
     }
 
+    fun enqueueLast(track: Track) {
+        val current = _state.value
+        if (current.queue.isEmpty() || current.currentIndex < 0) {
+            playSingle(track)
+            return
+        }
+        val updated = current.queue.toMutableList().apply {
+            add(track)
+        }
+        _state.update { it.copy(queue = updated) }
+    }
+
+    fun removeFromQueue(index: Int) {
+        val current = _state.value
+        if (index !in current.queue.indices || index == current.currentIndex) return
+        val updated = current.queue.toMutableList().apply {
+            removeAt(index)
+        }
+        val nextCurrentIndex = if (index < current.currentIndex) {
+            (current.currentIndex - 1).coerceAtLeast(0)
+        } else {
+            current.currentIndex
+        }
+        _state.update { it.copy(queue = updated, currentIndex = nextCurrentIndex) }
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val current = _state.value
+        if (fromIndex !in current.queue.indices || toIndex !in current.queue.indices || fromIndex == toIndex) return
+        val updated = current.queue.toMutableList()
+        val item = updated.removeAt(fromIndex)
+        updated.add(toIndex, item)
+        val nextCurrentIndex = when {
+            fromIndex == current.currentIndex -> toIndex
+            fromIndex < current.currentIndex && toIndex >= current.currentIndex -> current.currentIndex - 1
+            fromIndex > current.currentIndex && toIndex <= current.currentIndex -> current.currentIndex + 1
+            else -> current.currentIndex
+        }
+        _state.update { it.copy(queue = updated, currentIndex = nextCurrentIndex) }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        _state.update { it.copy(playbackSpeed = clamped) }
+        if (!isUac2PlaybackActive) {
+            runCatching { mediaController?.setPlaybackSpeed(clamped) }
+        }
+    }
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        if (minutes <= 0) {
+            _state.update { it.copy(sleepTimerEndMs = null) }
+            return
+        }
+        val delayMs = minutes * 60_000L
+        val endMs = System.currentTimeMillis() + delayMs
+        _state.update { it.copy(sleepTimerEndMs = endMs) }
+        sleepTimerJob = scope.launch {
+            delay(delayMs)
+            if (isUac2PlaybackActive) {
+                usbUac2Controller?.pause()
+            } else {
+                mediaController?.pause()
+            }
+            _state.update { it.copy(isPlaying = false, sleepTimerEndMs = null) }
+        }
+    }
+
+    fun setLyricOffsetMs(offsetMs: Long) {
+        val trackId = _state.value.currentTrack?.id
+        val clamped = offsetMs.coerceIn(-30_000L, 30_000L)
+        if (!trackId.isNullOrBlank()) {
+            lyricOffsetPrefs.edit().putLong("lyricDelay.$trackId", clamped).apply()
+        }
+        _state.update { it.copy(lyricOffsetMs = clamped) }
+    }
+
+    fun reloadLyrics() {
+        val track = _state.value.currentTrack ?: return
+        lyricsController.load(track, forceNetwork = true)
+    }
+
+    fun savePersonalLyrics(rawLrc: String): Boolean {
+        val track = _state.value.currentTrack ?: return false
+        val parsed = lyricsController.savePersonalLrc(track, rawLrc) ?: return false
+        setLyricOffsetMs(0L)
+        _state.update { it.copy(lyrics = parsed, isLyricsLoading = false) }
+        return true
+    }
+
     fun playQueueIndex(index: Int) {
         val current = _state.value
         if (index in current.queue.indices) {
@@ -731,6 +831,7 @@ class PlayerController(
         resolveJob?.cancel()
 
         val clampedInitialPos = initialPositionMs.coerceAtLeast(0L)
+        val savedOffsetMs = lyricOffsetPrefs.getLong("lyricDelay.${track.id}", 0L)
         _state.update {
             it.copy(
                 currentIndex = index,
@@ -738,7 +839,8 @@ class PlayerController(
                 isBuffering = true,
                 positionMs = clampedInitialPos,
                 durationMs = track.durationMs,
-                errorMessage = null
+                errorMessage = null,
+                lyricOffsetMs = savedOffsetMs
             )
         }
 
@@ -904,6 +1006,10 @@ class PlayerController(
 
                 controller.setMediaItem(mediaItem, clampedInitialPos)
                 controller.prepare()
+                val speed = _state.value.playbackSpeed
+                if (speed != 1.0f) {
+                    runCatching { controller.setPlaybackSpeed(speed) }
+                }
                 controller.play()
                 prefetchNextTrack(index)
             }.onFailure { error ->
@@ -984,6 +1090,8 @@ class PlayerController(
     }
 
     fun release() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
         stopPositionTicker()
         stopUac2Session(updatePaused = false)
         resolveJob?.cancel()

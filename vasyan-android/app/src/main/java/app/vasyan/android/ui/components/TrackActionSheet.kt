@@ -311,6 +311,15 @@ fun TrackActionSheet(
                             }
                         )
                         SheetActionRow(
+                            icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                            label = "В конец очереди",
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                container.playerController.enqueueLast(track)
+                                dismissWithAnimation()
+                            }
+                        )
+                        SheetActionRow(
                             icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                             label = "Добавить в плейлист",
                             onClick = {
@@ -327,7 +336,23 @@ fun TrackActionSheet(
                                 dismissWithAnimation()
                             }
                         )
-                        if (artistTargetId != null) {
+                        val validArtists = track.artists.filter { it.name.isNotBlank() }
+                        if (validArtists.isNotEmpty()) {
+                            validArtists.forEach { credit ->
+                                val targetId = credit.id.takeIf { it.isNotBlank() && it != "unknown" }
+                                    ?: "name:${credit.name}"
+                                SheetActionRow(
+                                    icon = Icons.Rounded.Person,
+                                    label = credit.name,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        dismissWithAnimation {
+                                            onOpenArtist(targetId)
+                                        }
+                                    }
+                                )
+                            }
+                        } else if (artistTargetId != null) {
                             SheetActionRow(
                                 icon = Icons.Rounded.Person,
                                 label = "Перейти к артисту",

@@ -599,6 +599,13 @@ private fun VasyanAppContent(container: AppContainer) {
                         },
                         onCycleRepeat = container.playerController::cycleRepeatMode,
                         onPlayQueueIndex = container.playerController::playQueueIndex,
+                        onRemoveQueueIndex = container.playerController::removeFromQueue,
+                        onMoveQueueItem = container.playerController::moveQueueItem,
+                        onSetPlaybackSpeed = container.playerController::setPlaybackSpeed,
+                        onSetSleepTimerMinutes = container.playerController::setSleepTimerMinutes,
+                        onSetLyricOffsetMs = container.playerController::setLyricOffsetMs,
+                        onReloadLyrics = container.playerController::reloadLyrics,
+                        onSavePersonalLyrics = container.playerController::savePersonalLyrics,
                         onOpenTrackMenu = { t -> menuTrack = t }
                     )
                 }

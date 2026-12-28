@@ -1,11 +1,14 @@
 package app.vasyan.android.playback
 
+import android.content.Context
 import app.vasyan.android.core.lyrics.LyricsFormat
 import app.vasyan.android.core.lyrics.LyricsParser
 import app.vasyan.android.core.lyrics.SyncedLyrics
 import app.vasyan.android.core.model.LyricsStreamEvent
 import app.vasyan.android.core.model.Track
 import app.vasyan.android.core.network.VasyanApiClient
+import java.io.File
+import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,14 +18,66 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal class LyricsController(
+    private val context: Context,
     private val apiClient: VasyanApiClient,
     private val scope: CoroutineScope,
     private val onLyricsUpdated: (lyrics: SyncedLyrics?, isLoading: Boolean) -> Unit,
 ) {
     private var lyricsJob: Job? = null
+    private val personalDir: File by lazy {
+        File(context.applicationContext.filesDir, "personal_lyrics").apply { mkdirs() }
+    }
 
-    fun load(track: Track) {
+    private fun personalFileFor(trackId: String): File {
+        val digest = MessageDigest.getInstance("SHA-256").digest(trackId.toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }
+        return File(personalDir, "$hex.lrc")
+    }
+
+    private fun readPersonalLrc(track: Track): SyncedLyrics? {
+        val file = runCatching { personalFileFor(track.id) }.getOrNull() ?: return null
+        if (!file.exists()) return null
+        return runCatching {
+            val raw = file.readText(Charsets.UTF_8)
+            val parsed = LyricsParser.parse(
+                raw = raw,
+                format = LyricsFormat.LRC,
+                songDurationMs = track.durationMs.takeIf { it > 0L },
+                provider = "personal"
+            )
+            parsed.takeIf { it.isSynced && it.lines.isNotEmpty() }
+        }.getOrNull()
+    }
+
+    fun savePersonalLrc(track: Track, rawLrc: String): SyncedLyrics? {
+        val parsed = LyricsParser.parse(
+            raw = rawLrc,
+            format = LyricsFormat.LRC,
+            songDurationMs = track.durationMs.takeIf { it > 0L },
+            provider = "personal"
+        )
+        if (!parsed.isSynced || parsed.lines.size < 2) return null
+        return runCatching {
+            val target = personalFileFor(track.id)
+            val tmp = File(personalDir, "${target.name}.tmp")
+            tmp.writeText(rawLrc.trim(), Charsets.UTF_8)
+            if (target.exists()) target.delete()
+            tmp.renameTo(target)
+            parsed
+        }.getOrNull()
+    }
+
+    fun load(track: Track, forceNetwork: Boolean = false) {
         lyricsJob?.cancel()
+
+        if (!forceNetwork) {
+            val personal = readPersonalLrc(track)
+            if (personal != null) {
+                onLyricsUpdated(personal, false)
+                return
+            }
+        }
+
         onLyricsUpdated(null, true)
 
         lyricsJob = scope.launch {
