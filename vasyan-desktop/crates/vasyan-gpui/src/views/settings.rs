@@ -15,6 +15,10 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
     let update_card = Some(super::updates::settings(app, cx));
     #[cfg(not(any(windows, target_os = "macos")))]
     let update_card: Option<AnyElement> = None;
+    #[cfg(target_os = "macos")]
+    let sleep_timer = Some(sleep_timer_row(app, cx));
+    #[cfg(not(target_os = "macos"))]
+    let sleep_timer: Option<AnyElement> = None;
 
     smooth_scroll_container(
         "settings-scroll",
@@ -166,7 +170,8 @@ pub fn render(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
                                                     ),
                                             ),
                                     ),
-                            ),
+                            )
+                            .children(sleep_timer),
                     ),
                 )
                 .child(
@@ -920,6 +925,59 @@ fn render_server_mode_card(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyEleme
                 ),
         )
         .into_any_element()
+}
+
+#[cfg(target_os = "macos")]
+fn sleep_timer_row(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {
+    use crate::motion;
+    use crate::views::button::ButtonSize;
+    use gpui::{Animation, AnimationExt as _};
+
+    let (selected, left) = app.sleep_timer_minutes().unwrap_or_default();
+    let status = match left {
+        0 => "Пауза на этом Mac".to_string(),
+        1 => "Пауза в течение минуты".to_string(),
+        _ => format!("Пауза через {left} мин"),
+    };
+    let choices = [
+        ("sleep-off", "Выкл.", 0),
+        ("sleep-15", "15 мин", 15),
+        ("sleep-30", "30 мин", 30),
+        ("sleep-45", "45 мин", 45),
+        ("sleep-60", "60 мин", 60),
+    ];
+    let row = div()
+        .pt_2()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(
+            div().flex().flex_col().gap(px(2.0))
+                .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme::text_primary()).child("Таймер сна"))
+                .child(div().text_xs().text_color(theme::text_secondary()).child(status)),
+        )
+        .child(div().flex().flex_wrap().gap_2().children(
+            choices.into_iter().map(|(id, label, minutes)| {
+                GlassButton::new(id, label)
+                    .size(ButtonSize::Sm)
+                    .selected(minutes == selected)
+                    .render(app, cx, cx.listener(move |this, _, _, cx| {
+                        this.set_sleep_timer(minutes, cx);
+                    }))
+            }),
+        ));
+    if app.reduced_motion {
+        row.into_any_element()
+    } else {
+        row.with_animation(
+            ("sleep-timer", u64::from(selected)),
+            Animation::new(motion::DURATION_FAST).with_easing(motion::ease_out_strong),
+            |el, t| el.opacity(0.55 + 0.45 * t),
+        ).into_any_element()
+    }
 }
 
 fn mac_material(app: &VasyanApp, cx: &Context<VasyanApp>) -> AnyElement {

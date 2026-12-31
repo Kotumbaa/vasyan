@@ -129,6 +129,8 @@ impl AudioEngine {
         let position_ms_thread = Arc::clone(&position_ms);
         let all_loaded_thread = Arc::clone(&all_loaded);
         let finished_thread = Arc::clone(&finished);
+        #[cfg(target_os = "macos")]
+        let current_epoch = Arc::clone(&epoch);
 
         thread::spawn(move || {
             let output = match AudioOutput::try_default() {
@@ -173,6 +175,12 @@ impl AudioEngine {
                             fade_in_ms,
                             reply,
                         } => {
+                            // A sleep timer can cancel a start already queued for the audio thread.
+                            #[cfg(target_os = "macos")]
+                            if epoch != current_epoch.load(Ordering::SeqCst) {
+                                let _ = reply.send(Err("Запуск отменён".to_owned()));
+                                continue;
+                            }
                             tail = None;
                             if let Some(old) = sink.take() {
                                 if fade_in_ms >= 400 && auto_play && !old.is_paused() && !old.empty() {

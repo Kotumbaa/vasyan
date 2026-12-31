@@ -381,6 +381,10 @@ impl VasyanApp {
                 if app.pending_likes.is_empty() && app.last_library_sync.is_none() {
                     app.refresh_library(true, cx);
                 }
+                #[cfg(target_os = "macos")]
+                if app.page == super::Page::Home && app.detail_stack.is_empty() {
+                    app.enqueue_missing_covers(cx);
+                }
                 cx.notify();
             });
         }).detach();

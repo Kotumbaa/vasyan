@@ -229,6 +229,10 @@ impl VasyanApp {
                 }
                 match outcome.result {
                     Ok(()) => {
+                        #[cfg(target_os = "macos")]
+                        if app.is_wave_active && let Some(current) = app.current_index {
+                            app.wave_history.started(current, app.queue.len(), app.repeat_mode);
+                        }
                         app.set_playback_state(true, false);
                         app.current_norm_gain = outcome.norm_gain;
                         if outcome.duration_ms > 0 {
@@ -373,6 +377,16 @@ impl VasyanApp {
     }
 
     pub(super) fn pause_at_current_position(&mut self) {
+        #[cfg(target_os = "macos")]
+        if self.is_buffering && self.active_stream.is_none() {
+            // Cancel initial loading. During a seek the active stream stays
+            // available and its completion handler respects the paused state.
+            self.audio.stop();
+            self.lan_incoming = None;
+            self.lan_pending_seek = None;
+            self.set_playback_state(false, false);
+            return;
+        }
         self.audio.pause();
         if !self.is_buffering {
             self.position_ms = self.audio.position_ms();

@@ -6,6 +6,10 @@ pub mod components;
 pub mod context_menu;
 pub mod feedback;
 pub mod home;
+#[cfg(target_os = "macos")]
+pub mod mac_wave;
+#[cfg(target_os = "macos")]
+mod wave_sleeve;
 pub mod icon_button;
 pub mod lan_banner;
 pub mod library;
