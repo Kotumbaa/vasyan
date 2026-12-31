@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="60" viewBox="0 0 160 60" role="img" aria-labelledby="title">
+  <title id="title">Скачать Васяна для Android (APK)</title>
+  <defs>
+    <linearGradient id="glass" x2=".28" y2="1">
+      <stop stop-color="#292c36"/><stop offset="1" stop-color="#131419"/>
+    </linearGradient>
+  </defs>
+  <rect x=".5" y=".5" width="159" height="59" rx="14" fill="url(#glass)" stroke="#40434e"/>
+  <g transform="translate(11 15)" fill="none" stroke="#f3f5fa" stroke-width="1.8" stroke-linecap="round">
+    <path d="m8 10-3-5m17 5 3-5"/>
+    <path fill="#f3f5fa" stroke="none" fill-rule="evenodd" d="M.8 22a14.2 14.2 0 0 1 28.4 0zM10 16.4a1.4 1.4 0 1 0-2.8 0 1.4 1.4 0 0 0 2.8 0m12.8 0a1.4 1.4 0 1 0-2.8 0 1.4 1.4 0 0 0 2.8 0"/>
+  </g>
+  <g font-family="-apple-system, Helvetica, Arial, sans-serif">
+    <text x="50" y="28" font-size="16" letter-spacing="-.45" font-weight="bold" fill="#fff">Android</text>
+    <text x="50" y="44" font-size="11" letter-spacing="1" font-weight="500" fill="#c1c6d3">APK</text>
+  </g>
+  <path d="M138 22v11m-5-5 5 5 5-5m-12 9h14" fill="none" stroke="#d9dde6" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

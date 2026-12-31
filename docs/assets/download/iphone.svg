@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="60" viewBox="0 0 160 60" role="img" aria-labelledby="title">
+  <title id="title">Скачать Васяна для iPhone (IPA)</title>
+  <defs>
+    <linearGradient id="glass" x2=".28" y2="1">
+      <stop stop-color="#292c36"/><stop offset="1" stop-color="#131419"/>
+    </linearGradient>
+  </defs>
+  <rect x=".5" y=".5" width="159" height="59" rx="14" fill="url(#glass)" stroke="#40434e"/>
+  <g transform="translate(11 15)" fill="none" stroke="#f3f5fa" stroke-width="1.8" stroke-linecap="round">
+    <rect x="6.5" y="1" width="17" height="28" rx="4.3"/>
+    <path d="M13 4h4m-5 22h6"/>
+  </g>
+  <g font-family="-apple-system, Helvetica, Arial, sans-serif">
+    <text x="50" y="28" font-size="16" letter-spacing="-.45" font-weight="bold" fill="#fff">iPhone</text>
+    <text x="50" y="44" font-size="11" letter-spacing="1" font-weight="500" fill="#c1c6d3">IPA</text>
+  </g>
+  <path d="M138 22v11m-5-5 5 5 5-5m-12 9h14" fill="none" stroke="#d9dde6" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
