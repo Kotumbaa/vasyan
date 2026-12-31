@@ -194,6 +194,10 @@ impl VasyanApp {
     }
 
     pub fn logout(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        {
+            self.sleep_timer = None;
+        }
         crate::playback::cancel_prefetches();
         self.cancel_wave();
         self.account_generation = self.account_generation.wrapping_add(1);
@@ -209,6 +213,8 @@ impl VasyanApp {
         self.playlist_tracks_scroll.reset();
         self.listening = Default::default();
         self.playback_core = vasyan_core::playback_core::PlaybackCore::new();
+        #[cfg(target_os = "macos")]
+        self.wave_art.clear(cx);
         self.liked_tracks.clear();
         self.pending_likes.clear();
         self.history_tracks.clear();

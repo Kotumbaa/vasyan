@@ -31,7 +31,116 @@ fn high_res_cover_url(url: &str) -> Option<String> {
     None
 }
 
-impl VasyanApp {    pub fn cover_for_track(&self, track: &Track) -> Option<Arc<RenderImage>> {
+#[cfg(target_os = "macos")]
+fn wave_cover_url<'a>(track: &'a Track, failed: &std::collections::HashMap<String, u8>) -> Option<&'a str> {
+    let cover = track.cover.as_ref()?;
+    [cover.url.as_deref(), cover.fallback_url.as_deref()]
+        .into_iter()
+        .flatten()
+        .find(|url| url.starts_with("https://") && failed.get(*url).copied().unwrap_or(0) < 2)
+}
+
+#[cfg(target_os = "macos")]
+fn wave_covers<'a>(
+    tracks: impl Iterator<Item = &'a Track>,
+    failed: &std::collections::HashMap<String, u8>,
+) -> Vec<&'a str> {
+    // Keep positions independent of download order. Albums can have different
+    // artwork URLs in the library and in history, even for the same recording.
+    const LIMIT: usize = 5;
+    let mut ids = [""; LIMIT];
+    let mut albums = [""; LIMIT];
+    let mut urls = Vec::with_capacity(LIMIT);
+    for track in tracks {
+        let id = track.id.as_str();
+        if id.starts_with("file:") || ids.contains(&id) {
+            continue;
+        }
+        let album = track.album.as_ref().map(|a| a.id.as_str()).unwrap_or("");
+        if !album.is_empty() && album != "unknown" && albums.contains(&album) {
+            continue;
+        }
+        let Some(url) = wave_cover_url(track, failed) else { continue };
+        if urls.contains(&url) {
+            continue;
+        }
+        ids[urls.len()] = id;
+        albums[urls.len()] = album;
+        urls.push(url);
+        if urls.len() == LIMIT {
+            break;
+        }
+    }
+    urls
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn wave_covers_keep_distinct_personal_art_in_order() {
+    use vasyan_core::models::{Cover, TrackAlbum};
+
+    let song = |id: &str, album: &str, image: &str| Track {
+        id: id.into(),
+        title: String::new(),
+        artists: vec![],
+        album: Some(TrackAlbum {
+            id: album.into(),
+            title: String::new(),
+        }),
+        duration_ms: 0,
+        cover: Some(Cover {
+            url: Some(format!("https://example.org/{image}")),
+            fallback_url: None,
+            width: 0,
+            height: 0,
+        }),
+    };
+    let mut tracks = [
+        song("file:1", "local", "private"),
+        song("1", "album", "a"),
+        song("2", "album", "alternate"),
+        song("3", "unknown", "a"),
+        song("1", "other", "duplicate"),
+        song("4", "unknown", "failed"),
+        song("5", "unknown", "c"),
+        song("6", "", "d"),
+        song("7", "", "e"),
+        song("8", "", "extra"),
+    ];
+    tracks[5].cover.as_mut().unwrap().fallback_url = Some("https://example.org/b".into());
+    let failed = std::collections::HashMap::from([("https://example.org/failed".into(), 2)]);
+    let covers = wave_covers(tracks.iter(), &failed);
+    assert_eq!(covers, [
+        "https://example.org/a",
+        "https://example.org/b",
+        "https://example.org/c",
+        "https://example.org/d",
+        "https://example.org/e",
+    ]);
+}
+
+impl VasyanApp {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn wave_track_art(&self, index: usize) -> Option<&str> {
+        wave_cover_url(self.queue.get(index)?, &self.cover_failed)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn wave_cover_urls(&self) -> Vec<&str> {
+        if let Some(slots) = self.wave_slots() {
+            return slots.into_iter().flatten().filter_map(|i| self.wave_track_art(i)).collect();
+        }
+        // Bound work on every redraw, including libraries made up of one album.
+        // History is optional: don't fetch it just to decorate the home page.
+        let mixes = self.mixes.iter().take(4);
+        let tracks = self.liked_tracks.iter().take(40)
+            .chain(self.history_tracks.iter().take(24))
+            .chain(mixes.clone().filter_map(|mix| mix.tracks.first()))
+            .chain(mixes.flat_map(|mix| mix.tracks.iter().skip(1).take(4)));
+        wave_covers(tracks, &self.cover_failed)
+    }
+
+    pub fn cover_for_track(&self, track: &Track) -> Option<Arc<RenderImage>> {
         track
             .cover
             .as_ref()
@@ -107,7 +216,7 @@ impl VasyanApp {    pub fn cover_for_track(&self, track: &Track) -> Option<Arc<R
         urls.len() < cap && seen.len() < ACTIVE_LIST_COVER_LIMIT
     }
 
-    pub(super) fn enqueue_missing_covers(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn enqueue_missing_covers(&mut self, cx: &mut Context<Self>) {
         const MAX_INFLIGHT_COVERS: usize = 8;
 
         let mut seen: HashSet<String> = HashSet::new();
@@ -215,6 +324,12 @@ impl VasyanApp {    pub fn cover_for_track(&self, track: &Track) -> Option<Arc<R
         if self.detail_stack.is_empty() && urls.len() < cap {
             match self.page {
                 Page::Home => {
+                    #[cfg(target_os = "macos")]
+                    for url in self.wave_cover_urls() {
+                        if !self.push_candidate_url(Some(url), &mut seen, &mut urls, false, cap) {
+                            break;
+                        }
+                    }
                     for t in self.mixes.iter().filter_map(|m| m.tracks.first())
                         .chain(self.popular.iter().skip(self.cover_start))
                     {
@@ -388,10 +503,23 @@ impl VasyanApp {    pub fn cover_for_track(&self, track: &Track) -> Option<Arc<R
             .current_track()
             .and_then(|t| t.cover.as_ref())
             .and_then(|c| c.url.clone());
+        // Loading the rest of Home shouldn't evict and reload the visible fan.
+        #[cfg(target_os = "macos")]
+        let wave = if self.page == Page::Home && self.detail_stack.is_empty() {
+            self.wave_cover_urls()
+        } else {
+            Vec::new()
+        };
         let mut entries: Vec<(String, Instant)> = self
             .cover_loaded_at
             .iter()
-            .filter(|(url, _)| keep_url.as_deref() != Some(url.as_str()))
+            .filter(|(url, _)| {
+                #[cfg(target_os = "macos")]
+                if wave.contains(&url.as_str()) {
+                    return false;
+                }
+                keep_url.as_deref() != Some(url.as_str())
+            })
             .map(|(url, ts)| (url.clone(), *ts))
             .collect();
         entries.sort_by_key(|(_, ts)| *ts);

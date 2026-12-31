@@ -93,6 +93,7 @@ impl GlassButton {
     }
 
     /// Показывает иконку только при `cond`.
+    #[cfg(not(target_os = "macos"))]
     pub fn when_icon(mut self, cond: bool, icon: &'static str) -> Self {
         self.icon = if cond { Some(icon) } else { None };
         self

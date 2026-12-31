@@ -7,6 +7,10 @@ pub mod navigation;
 mod playback;
 mod queue;
 mod search;
+#[cfg(target_os = "macos")]
+mod sleep_timer;
+#[cfg(target_os = "macos")]
+mod wave_order;
 #[cfg(any(windows, target_os = "macos"))]
 pub(crate) mod updates;
 
@@ -136,6 +140,10 @@ pub struct VasyanApp {
     pub mini_player_mode: bool,
     pub saved_window_size: Option<Size<Pixels>>,
 
+    #[cfg(target_os = "macos")]
+    pub wave_art: crate::views::mac_wave::WaveArt,
+    #[cfg(target_os = "macos")]
+    wave_history: wave_order::WaveHistory,
     pub wave_vibe: String,
     pub wave_exploration: f32,
     pub wave_error: Option<&'static str>,
@@ -201,6 +209,8 @@ pub struct VasyanApp {
     pub current_index: Option<usize>,
     pub is_playing: bool,
     pub is_buffering: bool,
+    #[cfg(target_os = "macos")]
+    sleep_timer: Option<sleep_timer::SleepTimer>,
     pub is_shuffled: bool,
     pub repeat_mode: RepeatMode,
     pub position_ms: u64,
@@ -453,6 +463,10 @@ impl VasyanApp {
             queue_open: false,
             mini_player_mode: false,
             saved_window_size: None,
+            #[cfg(target_os = "macos")]
+            wave_art: Default::default(),
+            #[cfg(target_os = "macos")]
+            wave_history: Default::default(),
             wave_vibe: settings.wave_vibe,
             settings_writer: auth::settings_writer(),
             account_generation: 0,
@@ -517,6 +531,8 @@ impl VasyanApp {
             current_index: None,
             is_playing: false,
             is_buffering: false,
+            #[cfg(target_os = "macos")]
+            sleep_timer: None,
             is_shuffled: false,
             repeat_mode: RepeatMode::Off,
             position_ms: 0,
@@ -1015,6 +1031,10 @@ impl Render for VasyanApp {
         }
         self.active_detail_snapshot = self.detail_stack.last().cloned();
 
+        #[cfg(target_os = "macos")]
+        if self.logged_in && !self.mini_player_mode && desired_key == ViewKey::Home {
+            self.update_wave_art(window, cx);
+        }
         self.step_frame_animations(window, cx);
 
         if self.logged_in && self.detail_stack.is_empty() && !self.now_playing_open {
@@ -1046,6 +1066,13 @@ impl Render for VasyanApp {
         let viewport_size = window.viewport_size();
         let viewport_w = f32::from(viewport_size.width);
         let viewport_h = f32::from(viewport_size.height);
+        let show_mini_player = self.mini_player_mode || viewport_w < 620.0 || viewport_h < 300.0;
+
+        #[cfg(target_os = "macos")]
+        if let Some(timer) = &mut self.sleep_timer {
+            let visible = desired_key == ViewKey::Settings && !show_mini_player && window.is_window_active();
+            timer.refresh_label(visible, cx);
+        }
 
         let weak_for_drag = cx.entity().downgrade();
         let drag_capture_layer = canvas(
@@ -1073,7 +1100,7 @@ impl Render for VasyanApp {
         .w(px(0.0))
         .h(px(0.0));
 
-        if self.mini_player_mode || viewport_w < 620.0 || viewport_h < 300.0 {
+        if show_mini_player {
             return div()
                 .id("vasyan-mini-shell")
                 .track_focus(&self.focus_handle)

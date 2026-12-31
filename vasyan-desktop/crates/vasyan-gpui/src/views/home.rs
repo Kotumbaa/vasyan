@@ -2,7 +2,9 @@ use crate::app::VasyanApp;
 use crate::icons;
 use crate::motion;
 use crate::theme::{self, FONT_FAMILY};
-use crate::views::button::{ButtonSize, ButtonVariant, GlassButton};
+use crate::views::button::GlassButton;
+#[cfg(not(target_os = "macos"))]
+use crate::views::button::{ButtonSize, ButtonVariant};
 use crate::views::components::{self, TrackClickAction};
 use crate::views::feedback::{AlertBanner, HeaderSize, SectionHeader};
 use crate::views::media_card::MediaCard;
@@ -20,11 +22,36 @@ const VIBES: [(&str, &str); 5] = [
     ("calm", "Спокойное"),
 ];
 
+pub(super) fn moods(app: &VasyanApp, cx: &Context<VasyanApp>) -> gpui::Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .gap_2()
+        .children(VIBES.iter().map(|(id, label)| {
+            let active = app.wave_vibe == *id;
+            let vibe_id = (*id).to_string();
+            let chip_id = format!("vibe-{id}");
+            GlassButton::new(chip_id, *label)
+                .selected(active)
+                .render(
+                    app,
+                    cx,
+                    cx.listener(move |this, _, _, cx| {
+                        this.set_wave_vibe(vibe_id.clone(), cx);
+                    }),
+                )
+        }))
+}
+
 pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyElement {
     let accent = theme::rgb_f32(app.accent_rgb, 1.0);
+    #[cfg(not(target_os = "macos"))]
     let backdrop = theme::rgb_f32(app.backdrop_rgb, 0.55);
     let two_col_tracks = viewport_w >= 1040.0;
 
+    #[cfg(target_os = "macos")]
+    let wave_banner = super::mac_wave::banner(app, viewport_w, cx);
+    #[cfg(not(target_os = "macos"))]
     let wave_banner = div()
         .w_full()
         .p_5()
@@ -107,26 +134,7 @@ pub fn render(app: &VasyanApp, viewport_w: f32, cx: &Context<VasyanApp>) -> AnyE
                     ),
                 ),
         )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .children(VIBES.iter().map(|(id, label)| {
-                    let active = app.wave_vibe == *id;
-                    let vibe_id = (*id).to_string();
-                    let chip_id = format!("vibe-{id}");
-                    GlassButton::new(chip_id, *label)
-                        .selected(active)
-                        .render(
-                            app,
-                            cx,
-                            cx.listener(move |this, _, _, cx| {
-                                this.set_wave_vibe(vibe_id.clone(), cx);
-                            }),
-                        )
-                })),
-        );
+        .child(moods(app, cx));
 
     let mixes_section = div()
         .w_full()

@@ -18,8 +18,69 @@ fn refill_resumes_only_the_exhausted_queue() {
     assert!(!resume_after_refill(None, None, 0));
 }
 
+#[cfg(target_os = "macos")]
+enum WaveCommand {
+    Start,
+    Toggle,
+    Next,
+    Refill,
+    Wait,
+}
+
+#[cfg(target_os = "macos")]
+impl VasyanApp {
+    fn wave_control(&self) -> (WaveCommand, &'static str) {
+        use WaveCommand::*;
+        if self.wave_loading || (self.is_wave_active && self.is_buffering) {
+            return (Wait, "Подбираем…");
+        }
+        let retry = self.wave_error.is_some();
+        if !self.is_wave_active || self.current_track().is_none() {
+            return (Start, if retry { "Повторить" } else { "Слушать" });
+        }
+        if self.wave_ended_at.is_some() {
+            // A song may have been queued manually after the last one finished.
+            if self.current_index.is_some_and(|i| i + 1 < self.queue.len()) {
+                return (Next, "Продолжить");
+            }
+            if self.wave_refilling {
+                return (Wait, "Подбираем…");
+            }
+            return (Refill, if retry { "Повторить" } else { "Продолжить" });
+        }
+        // A background refill must not take transport controls away. Toggle also
+        // retries the current track if its stream failed before playback began.
+        if self.is_playing {
+            (Toggle, "Пауза")
+        } else if self.active_stream.is_none() {
+            (Toggle, "Повторить")
+        } else {
+            (Toggle, "Продолжить")
+        }
+    }
+
+    pub fn wave_action(&self) -> &'static str {
+        self.wave_control().1
+    }
+
+    pub fn activate_wave(&mut self, cx: &mut Context<Self>) {
+        match self.wave_control().0 {
+            WaveCommand::Start => self.start_wave(cx),
+            WaveCommand::Toggle => self.toggle_play_pause(cx),
+            WaveCommand::Next => self.next_track(cx),
+            WaveCommand::Refill => {
+                self.wave_ended_at = self.current_index;
+                self.request_wave(true, cx);
+            }
+            WaveCommand::Wait => {}
+        }
+    }
+}
+
 impl VasyanApp {
     pub(super) fn cancel_wave(&mut self) {
+        #[cfg(target_os = "macos")]
+        self.wave_history.clear();
         self.wave_ended_at = None;
         self.wave_generation = self.wave_generation.wrapping_add(1);
         self.wave_loading = false;
@@ -110,6 +171,8 @@ impl VasyanApp {
                     app.enqueue_missing_covers(cx);
                 } else {
                     app.playback_core.start_wave(app.wave_vibe.clone(), tracks.clone());
+                    #[cfg(target_os = "macos")]
+                    app.wave_history.clear();
                     app.is_wave_active = true;
                     app.is_shuffled = false;
                     app.original_queue = tracks.clone();
@@ -172,6 +235,8 @@ impl VasyanApp {
             .map(|i| (i + 1).min(self.queue.len()))
             .unwrap_or(0);
         self.queue.insert(insert_idx, track.clone());
+        #[cfg(target_os = "macos")]
+        self.wave_history.inserted(insert_idx);
         self.original_queue.push(track);
         if let Some(cur) = self.current_index {
             self.prefetch_upcoming_from(cur);
@@ -267,9 +332,23 @@ impl VasyanApp {
         if self.queue.len() <= 1 {
             return;
         }
+        #[cfg(target_os = "macos")]
+        let current = self.current_index.filter(|&i| i < self.queue.len());
+        #[cfg(not(target_os = "macos"))]
         let current_id = self.current_track().map(|t| t.id.clone());
         self.is_shuffled = !self.is_shuffled;
         if self.is_shuffled {
+            #[cfg(target_os = "macos")]
+            let mut rest = {
+                // Keep duplicate songs in the fan and restore the exact pre-shuffle order.
+                self.original_queue = self.queue.clone();
+                let mut rest = self.queue.clone();
+                if let Some(i) = current {
+                    rest.remove(i);
+                }
+                rest
+            };
+            #[cfg(not(target_os = "macos"))]
             let mut rest: Vec<Track> = self
                 .queue
                 .iter()
@@ -289,9 +368,24 @@ impl VasyanApp {
                 rest.insert(0, cur);
                 self.current_index = Some(0);
             }
+            #[cfg(target_os = "macos")]
+            self.wave_history.reordered(&self.queue, &rest);
             self.queue = rest;
         } else {
+            #[cfg(target_os = "macos")]
+            let restored = current.and_then(|i| {
+                let id = &self.queue[i].id;
+                let occurrence = self.queue[..i].iter().filter(|t| &t.id == id).count();
+                self.original_queue.iter().enumerate().filter(|(_, t)| &t.id == id)
+                    .nth(occurrence).map(|(i, _)| i)
+            });
+            #[cfg(target_os = "macos")]
+            {
+                self.current_index = restored;
+                self.wave_history.reordered(&self.queue, &self.original_queue);
+            }
             self.queue = self.original_queue.clone();
+            #[cfg(not(target_os = "macos"))]
             if let Some(id) = current_id {
                 self.current_index = self.queue.iter().position(|t| t.id == id);
             }
