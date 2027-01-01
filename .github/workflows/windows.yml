@@ -1,19 +1,26 @@
 name: Vasyan Windows
 on:
   push:
-    branches: [windows-registration]
+    branches: [main]
+    paths: ['vasyan-desktop/**', '.github/workflows/windows.yml']
   pull_request:
     branches: [main]
     paths:
       - 'vasyan-desktop/**'
       - '.github/workflows/windows.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows:
     name: Test and build Windows x64
+    if: github.event.deleted != true
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
@@ -38,12 +45,13 @@ jobs:
           "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
           rustc --version --verbose
           cargo --version
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             vasyan-desktop/target/release
           key: windows-x64-v1-${{ hashFiles('vasyan-desktop/**/Cargo.toml', '.github/workflows/windows.yml') }}
+          restore-keys: windows-x64-v1-
       - name: Run core tests
         run: cargo test --release -p vasyan-core --lib
       - name: Build GPUI

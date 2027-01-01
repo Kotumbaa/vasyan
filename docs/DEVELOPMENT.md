@@ -11,6 +11,19 @@ cd vasyan
 
 Каждый раздел начинается в корне репозитория, если не указано иное.
 
+## GitHub Actions
+
+В [Actions](https://github.com/Kotumbaa/vasyan/actions) выберите нужную платформу и нажмите **Run workflow** для разовой проверки. При изменениях кода в `main` и в запросах на слияние запускаются проверки соответствующего компонента.
+
+| Workflow | Что проверяет | Что публикует |
+| --- | --- | --- |
+| [iOS](../.github/workflows/ios.yml) | Тесты Swift и сборка для iPhone | Неподписанный IPA и SHA-256. Релиз только при отправке тега `ios-vX.Y.Z` из истории `main`. |
+| [macOS](../.github/workflows/macos.yml) | Rust, подпись, упаковка и проверка установщиком | ZIP для Apple Silicon и SHA-256. Релиз только при отправке тега `macos-v<версия>`. |
+| [Windows](../.github/workflows/windows.yml) | Тесты ядра, сборка GPUI и проверка x64 | EXE, ZIP и SHA-256 в артефактах запуска. Релиз создаётся вручную. |
+| [Worker](../.github/workflows/worker.yml) | Проверка типов и тесты на Node.js 24 | Деплой в Cloudflare после успешных проверок при изменениях в `vasyan-worker/` на `main`. |
+
+Для проверки Worker вручную оставьте **deploy** выключенным. Для публикации выберите `main` и включите **deploy**. Правки одного лишь `worker.yml` не запускают деплой. В запросах на слияние секреты Cloudflare шагу публикации не передаются.
+
 ## iPhone
 
 Откройте `vasyan-ios/Vasyan.xcodeproj` в Xcode 26.1+ или выполните `bash vasyan-ios/ci.sh` на Mac. [Установка и подпись IPA](../vasyan-ios/README.md).

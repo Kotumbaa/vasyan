@@ -1,7 +1,7 @@
 name: Vasyan macOS
 on:
   push:
-    branches: [main, codex/macos-rust, codex/mac-native-updates]
+    branches: [main]
     tags: ['macos-v*']
     paths: ['vasyan-desktop/**', '.github/workflows/macos.yml']
   pull_request:
@@ -14,10 +14,11 @@ permissions:
 
 concurrency:
   group: macos-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   apple-silicon:
+    if: github.event.deleted != true
     runs-on: macos-26
     timeout-minutes: 45
     defaults:
@@ -29,7 +30,7 @@ jobs:
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
       CARGO_PROFILE_RELEASE_OPT_LEVEL: '2'
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: vasyan-desktop
           persist-credentials: false
@@ -40,12 +41,13 @@ jobs:
           rustc -vV
           xcrun --show-sdk-path
           echo "LIBCLANG_PATH=$(dirname "$(xcrun --find clang)")/../lib" >> "$GITHUB_ENV"
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             vasyan-desktop/target/release
           key: mac-arm64-v1-${{ hashFiles('vasyan-desktop/**/Cargo.toml', '.github/workflows/macos.yml') }}
+          restore-keys: mac-arm64-v1-
       - name: Test core and GPUI
         run: cargo test --release -p vasyan-core -p vasyan-gpui
       - name: Verify release tag
@@ -60,17 +62,19 @@ jobs:
           export VASYAN_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/vasyan-gpui/Cargo.toml)
           export VASYAN_PACKAGE="$PWD/dist/Vasyan-$VASYAN_VERSION-macos-arm64.zip"
           cargo test --release -p vasyan-core packaged_application -- --ignored
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vasyan-macos-arm64
           path: vasyan-desktop/dist/
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
 
   publish:
     needs: apple-silicon
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/macos-v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/macos-v') && github.repository == 'Kotumbaa/vasyan'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: write
       actions: read
@@ -81,6 +85,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          commit=$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)
+          [[ "$commit" == "$GITHUB_SHA" ]] || { echo "Release tag has moved"; exit 1; }
           gh run download "$GITHUB_RUN_ID" --name vasyan-macos-arm64
           version=${GITHUB_REF_NAME#macos-v}
           zip="Vasyan-$version-macos-arm64.zip"
@@ -89,6 +95,6 @@ jobs:
           if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then exit 0; fi
           gh release create "$GITHUB_REF_NAME" "$zip" "$zip.sha256" --verify-tag \
-            --title "vasyan $version · macOS Apple Silicon" --latest=false \
-            --notes "Для Mac с Apple Silicon. Локальная подпись ad hoc, без нотариализации Apple." \
-            --generate-notes "${flags[@]}"
+            --title "Васян $version · macOS" --latest=false \
+            --notes "Для Mac с Apple Silicon и macOS 13+. Подпись ad hoc, без нотариализации Apple. [Установка и возможности](https://github.com/$GH_REPO/blob/$GITHUB_REF_NAME/docs/MACOS.md)" \
+            "${flags[@]}"
